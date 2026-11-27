@@ -206,6 +206,11 @@ class REX_KERNEL_API BaseHeap {
   u32 GetUnreservedPageCount() const { return unreserved_page_count_; }
 
   u32 GetReservedPageCount() const { return GetTotalPageCount() - GetUnreservedPageCount(); }
+  /** (Battlefield 1943 Reborn patch) The longest run of unreserved pages (pages, not bytes): a heap with room overall
+   * can still fail a large allocation. */
+  u32 GetLargestUnreservedRun();
+  /** (Battlefield 1943 Reborn patch) A failed allocation, for players' logs (rate limited). */
+  void NoteAllocFailure(u32 size);
 
   u32 GetCommittedPages() const { return committed_pages_.load(std::memory_order_relaxed); }
 

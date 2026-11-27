@@ -40,6 +40,9 @@ constexpr std::pair<std::string_view, std::string_view> kNames[] = {
     {"guest_invalid_call_skip", "runtime.guest_invalid_call_skip"},
     {"job_wait_floor_ms", "runtime.job_wait_floor_ms"},
     {"window_start", "ui.window_start"},
+    {"log_max_file_size_mb", "log.max_file_size_mb"},
+    {"log_max_files", "log.max_files"},
+    {"log_file_writer_thread", "log.file_writer_thread"},
     {"cl", "kernel.command_line"},  // the guest's command line (a dedicated server's -dedicated -level ...)
 };
 

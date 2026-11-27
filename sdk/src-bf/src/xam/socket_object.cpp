@@ -782,6 +782,7 @@ int SocketObject::SendTo(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* to, u3
     return -1;
   }
   sockaddr_in nto = to ? ToHost(*to) : sockaddr_in{};
+  const sockaddr_in guest_to = nto;  // where the guest sent it, for the sent hook
   if (to) {
     ApplyAddressHook(g_net_hooks.send, nto);
   }
@@ -794,6 +795,8 @@ int SocketObject::SendTo(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* to, u3
   } while (ret == -1 && WaitToRetry(*this, SocketReady::kWrite));
   if (ret == -1) {
     SetSendError(*this);
+  } else if (to && g_net_hooks.sent) {
+    g_net_hooks.sent(guest_to.sin_addr.s_addr, guest_to.sin_port, ret);
   }
   return ret;
 }

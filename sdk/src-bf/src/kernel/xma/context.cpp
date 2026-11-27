@@ -13,6 +13,9 @@
  * Derived from https://github.com/koolkdev/libertyv/blob/master/libav_wrapper/xma2dec.c
  */
 
+#include <chrono>
+
+#include <rex/apu/diagnostics.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -84,6 +87,15 @@ bool XMAContext::Work() {
   if (!IsAllocated() || !IsEnabled()) {
     return false;
   }
+  // (Battlefield 1943 Reborn patch) the decoder's time for the audio diagnostics (rex/apu/diagnostics.h Timed::kXmaWork).
+  struct WorkTimer {
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    ~WorkTimer() {
+      rex::apu::diag::NoteTime(rex::apu::diag::Timed::kXmaWork,
+                               std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
+                                   .count());
+    }
+  } work_timer;
 
   std::lock_guard<std::mutex> lock(lock_);
   SetEnabled(false);
@@ -94,6 +106,21 @@ bool XMAContext::Work() {
 
   if (!data.output_buffer_valid) {
     return true;
+  }
+
+  if (rex::apu::diag::On() && !data.IsConsumeOnlyContext()) {
+    // (Battlefield 1943 Reborn patch) Starved: the output wants data and no input buffer is there. Counted when input
+    // comes back (the voice goes on after a gap); a voice that ended is released or reset instead (ResetDecoderState),
+    // and never counted.
+    const i64 now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch())
+                           .count();
+    if (!data.IsAnyInputBufferValid()) {
+      if (!starved_since_ms_) starved_since_ms_ = now_ms;
+    } else if (starved_since_ms_) {
+      if (now_ms - starved_since_ms_ >= 50) rex::apu::diag::NoteXmaStarved(now_ms - starved_since_ms_);
+      starved_since_ms_ = 0;
+    }
   }
 
   memory::RingBuffer output_rb = PrepareOutputRingBuffer(&data);
@@ -191,6 +218,7 @@ void XMAContext::ResetDecoderState() {
   }
   silence_pad_blocks_ = 0;
   input_stalled_ = false;
+  starved_since_ms_ = 0;
   raw_frame_.fill(0);
   decoded_frame_.fill(0);
   carry_frame_.fill(0);
@@ -749,6 +777,7 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
     u64 frame_size = combined.Peek(kBitsPerFrameHeader);
     if (frame_size == xma::kMaxFrameLength) {
       data->error_status = 4;
+      rex::apu::diag::NoteXmaBadFrame();
       return;
     }
     packet_info.current_frame_size = static_cast<u32>(frame_size);
@@ -763,6 +792,7 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
 
   if (bits_to_copy == 0) {
     REXAPU_ERROR("XMAContext {}: There are no bits to copy!", GetID());
+    rex::apu::diag::NoteXmaNoBits();
     SwapInputBuffer(data);
     return;
   }
@@ -777,6 +807,7 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
         // voice up when its first read after a mid-sound start needs more than that (up to 767 samples): about one
         // sound a minute was cut short.
         input_stalled_ = true;
+        rex::apu::diag::NoteXmaInputWait();
         return;
       }
       std::memcpy(input_buffer_.data() + kBytesPerPacketData, next_packet + kBytesPerPacketHeader,

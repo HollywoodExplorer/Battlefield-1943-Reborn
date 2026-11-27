@@ -14,6 +14,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -233,6 +234,17 @@ class REX_API Logger final : public SettingOwner, public ILogger {
               "thread",
               kInitOnly);
   REX_SETTING(bool, color, false, "Color the console", kInitOnly);
+  // Battlefield 1943 Reborn patch (its v0.10 SDK copy's log_max_file_size_mb, log_max_files,
+  // log_file_writer_thread): a log file of a set size, rotated, and written on a thread of its own.
+  REX_SETTING(i32, max_file_size_mb, 0,
+              "Megabytes of a log file before it is rotated (older ones kept as <name>.1.log ...), 0 never",
+              Range{0, 4096}, kInitOnly);
+  REX_SETTING(i32, max_files, 20, "Rotated log files kept with max_file_size_mb", Range{1, 100},
+              kInitOnly);
+  REX_SETTING(bool, file_writer_thread, false,
+              "Write the log file on a thread of its own: a line logged is handed over, never waits for the "
+              "disk (always on with a file filter, SetLogFileFilter)",
+              kInitOnly);
 
   [[nodiscard]] Result<void> AddCategories(
       std::span<const log::LogCategory* const> categories) override;
@@ -259,6 +271,21 @@ class REX_API Logger final : public SettingOwner, public ILogger {
 
   std::unique_ptr<State> state_;
 };
+
+/**
+ * Battlefield 1943 Reborn patch: a filter every line passes on its way into the log file (not the console or other
+ * sinks); it returns the line as it is to be written. Set it before the log file opens; the file is then written on a
+ * thread of its own, so the filter never runs on the thread that logged. It must not log.
+ */
+using LogFileFilter = std::function<std::string(const std::string&)>;
+REX_API void SetLogFileFilter(LogFileFilter filter);
+
+/**
+ * Battlefield 1943 Reborn patch: waits until every line logged so far is in the log file (with file_writer_thread or
+ * a file filter; otherwise at once). Takes no lock a crashed thread could hold: for crash reports. False on the
+ * timeout.
+ */
+REX_API bool DrainLogFile(std::chrono::milliseconds timeout);
 
 /** Returns the process logger, starting it on the first call. */
 REX_API Logger& GetLogger();

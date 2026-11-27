@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <format>
 #include <memory>
 #include <ranges>
@@ -16,6 +19,7 @@
 #include <spdlog/pattern_formatter.h>
 #include <spdlog/sinks/base_sink.h>
 #include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
@@ -230,6 +234,137 @@ class ConsumerSink final : public spdlog::sinks::base_sink<spdlog::details::null
 
 }  // namespace
 
+// Battlefield 1943 Reborn patch: the log file written on a thread of its own (log.file_writer_thread, or a file
+// filter set). A line is formatted where it is logged and queued; the writer passes it through the file filter (the
+// game's anonymizer, which runs regular expressions: never on the thread that logged) and into the file. flush()
+// never waits, as the flush level calls it for many lines; Drain waits for what was queued. A queue that fills (the
+// writer far behind) drops lines and says how many, instead of holding the game's threads.
+class QueuedFileSink final : public spdlog::sinks::sink {
+ public:
+  static constexpr size_t kMaxQueued = 100000;
+
+  QueuedFileSink(std::shared_ptr<spdlog::sinks::sink> file, std::function<std::string(const std::string&)> filter)
+      : file_(std::move(file)), filter_(std::move(filter)) {
+    file_->set_pattern("%v");
+    formatter_ = std::make_unique<spdlog::pattern_formatter>();
+    writer_ = std::thread([this] { Run(); });
+  }
+  ~QueuedFileSink() override {
+    {
+      std::lock_guard lock(mutex_);
+      stop_ = true;
+    }
+    wake_.notify_all();
+    if (writer_.joinable()) {
+      writer_.join();
+    }
+  }
+
+  void log(const spdlog::details::log_msg& msg) override {
+    if (!should_log(msg.level)) {
+      return;
+    }
+    spdlog::memory_buf_t buf;
+    {
+      std::lock_guard lock(format_mutex_);
+      formatter_->format(msg, buf);
+    }
+    std::string line(buf.data(), buf.size());
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+      line.pop_back();
+    }
+    {
+      std::lock_guard lock(mutex_);
+      if (queue_.size() >= kMaxQueued) {
+        ++dropped_;
+        return;
+      }
+      queue_.push_back(std::move(line));
+      ++queued_;
+    }
+    wake_.notify_one();
+  }
+  void flush() override { wake_.notify_one(); }
+  void set_pattern(const std::string& pattern) override {
+    std::lock_guard lock(format_mutex_);
+    formatter_ = MakeFormatter(pattern);
+  }
+  void set_formatter(std::unique_ptr<spdlog::formatter> formatter) override {
+    std::lock_guard lock(format_mutex_);
+    formatter_ = std::move(formatter);
+  }
+
+  /** Waits until every line queued before the call is in the file and flushed. False on the timeout. */
+  bool Drain(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    const u64 want = queued_;
+    wake_.notify_one();
+    return written_cv_.wait_for(lock, timeout, [&] { return written_ >= want || stop_; });
+  }
+
+ private:
+  void Write(const std::string& line) {
+    std::string out;
+    if (filter_) {
+      try {
+        out = filter_(line);
+      } catch (...) {
+        out = "[a log line left out: the privacy filter could not read it]";
+      }
+    } else {
+      out = line;
+    }
+    const spdlog::details::log_msg m(spdlog::string_view_t{}, spdlog::level::info, out);
+    file_->log(m);
+  }
+
+  void Run() {
+    std::deque<std::string> batch;
+    for (;;) {
+      u64 dropped = 0;
+      bool stopping = false;
+      {
+        std::unique_lock lock(mutex_);
+        wake_.wait(lock, [&] { return stop_ || !queue_.empty(); });
+        batch.swap(queue_);
+        dropped = std::exchange(dropped_, 0);
+        stopping = stop_;
+      }
+      for (const std::string& line : batch) {
+        Write(line);
+      }
+      if (dropped) {
+        Write(std::format("[log writer] {} lines left out: the log was written faster than the disk took it",
+                          dropped));
+      }
+      file_->flush();
+      {
+        std::lock_guard lock(mutex_);
+        written_ += batch.size();
+      }
+      batch.clear();
+      written_cv_.notify_all();
+      if (stopping) {
+        std::lock_guard lock(mutex_);
+        if (queue_.empty()) {
+          return;
+        }
+      }
+    }
+  }
+
+  std::shared_ptr<spdlog::sinks::sink> file_;
+  std::function<std::string(const std::string&)> filter_;
+  std::mutex format_mutex_;
+  std::unique_ptr<spdlog::formatter> formatter_;
+  std::mutex mutex_;
+  std::condition_variable wake_, written_cv_;
+  std::deque<std::string> queue_;
+  u64 queued_ = 0, written_ = 0, dropped_ = 0;
+  bool stop_ = false;
+  std::thread writer_;
+};
+
 bool IsInSinks() {
   return t_sinks_depth > 0;
 }
@@ -348,6 +483,12 @@ void Flush() {
 namespace rex {
 
 namespace {
+
+// Battlefield 1943 Reborn patch: SetLogFileFilter's filter and the queued file (DrainLogFile's, without a lock).
+std::mutex g_file_filter_mutex;
+LogFileFilter g_file_filter;
+std::shared_ptr<log::QueuedFileSink> g_queued_file;  // under sinks_mutex
+std::atomic<log::QueuedFileSink*> g_queued_file_raw{nullptr};
 
 class CategoryEntry final : public SettingOwner {
  public:
@@ -568,6 +709,10 @@ void Logger::State::FlushSinks() {
 
 void Logger::State::Flush() const {
   engine->flush();
+  // Battlefield 1943 Reborn patch: a flush puts the queued lines in the file too (v0.10's FlushLogging).
+  if (log::QueuedFileSink* queued = g_queued_file_raw.load()) {
+    queued->Drain(std::chrono::seconds(2));
+  }
 }
 
 void Logger::State::Keep(const log::Message& message) {
@@ -716,8 +861,13 @@ void Logger::State::StartFlusher(std::chrono::seconds interval) const {
 
 void Logger::State::EndSession() {
   StopFlusher();
+  if (log::QueuedFileSink* queued = g_queued_file_raw.load()) {
+    queued->Drain(std::chrono::seconds(2));
+  }
   {
     std::lock_guard lock(sinks_mutex);
+    g_queued_file_raw = nullptr;
+    g_queued_file.reset();
     file.reset();
     SetCrashFile({});
     kept.clear();
@@ -749,7 +899,27 @@ Result<void> Logger::State::OpenFile(const std::filesystem::path& log_root,
     SetCrashFile({});
     if (const auto path = log::ResolveLogFile(config); !path.empty()) {
       try {
-        auto opened = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.native(), false);
+        // Battlefield 1943 Reborn patch: rotated at max_file_size_mb, and written on a thread of its own (with the
+        // file filter) when asked.
+        std::shared_ptr<spdlog::sinks::sink> opened;
+        if (const i32 mb = owner.max_file_size_mb.Get(); mb > 0) {
+          opened = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+              path.native(), static_cast<size_t>(mb) * 1024 * 1024, static_cast<size_t>(owner.max_files.Get()), false);
+        } else {
+          opened = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.native(), false);
+        }
+        LogFileFilter filter;
+        {
+          std::lock_guard filter_lock(g_file_filter_mutex);
+          filter = g_file_filter;
+        }
+        g_queued_file_raw = nullptr;
+        g_queued_file.reset();
+        if (filter || owner.file_writer_thread.Get()) {
+          g_queued_file = std::make_shared<log::QueuedFileSink>(opened, std::move(filter));
+          g_queued_file_raw = g_queued_file.get();
+          opened = g_queued_file;
+        }
         opened->set_formatter(log::MakeFormatter(pattern));
         file = std::move(opened);
         SetCrashFile(path);
@@ -830,6 +1000,17 @@ void Logger::EndSession() {
 
 Result<void> Logger::OpenFile(const std::filesystem::path& log_root, std::string_view app_name) {
   return state_->OpenFile(log_root, app_name);
+}
+
+void SetLogFileFilter(LogFileFilter filter) {
+  std::lock_guard lock(g_file_filter_mutex);
+  g_file_filter = std::move(filter);
+}
+
+bool DrainLogFile(std::chrono::milliseconds timeout) {
+  // No lock: a crash report calls this, and the thread that crashed may hold one.
+  log::QueuedFileSink* queued = g_queued_file_raw.load();
+  return !queued || queued->Drain(timeout);
 }
 
 Logger& GetLogger() {

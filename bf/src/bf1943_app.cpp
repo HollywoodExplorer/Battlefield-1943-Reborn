@@ -1,6 +1,7 @@
 // The game's app on the SDK's TitleApp (bf1943_app.h has the map from v0.10's hooks).
 #include "bf1943_app.h"
 
+#include <atomic>
 #include <rex/system/interfaces/graphics.h>
 
 #include "generated/default/bf1943_init.h"
@@ -222,6 +223,9 @@ rex::Result<void> Bf1943App::OnSettingsSettled(rex::SettingsRegistry& settings) 
   const bool server = REXCVAR_GET(server);
   // The last run's log kept as bf1943.previous.log before this one opens over it: a crash's report sends the log of the
   // run that crashed (report.cpp).
+  // Settings > Diagnostics (diagnostics.h): what a player's log holds, its size, and its anonymizer, before it opens
+  // (the SDK opens it right after this hook). A dedicated server's log is left as it is (its admins moderate from it).
+  if (!server) bf1943::diagnostics::ApplyAtStart(UserRoot());
   if (!server) bf1943::report::KeepPreviousLog(LogFile());
   bf1943::ApplyStartupDisplaySettings(UserRoot());  // before the window is made
   bf1943::ApplyPlayerIdentity(UserRoot());          // the player's own name and XUID
@@ -250,14 +254,32 @@ void Bf1943App::WindowEvents::OnUIEvent(const rex::ui::UIEvent& event) {
   switch (event.GetType()) {
     case rex::ui::UIEvent::Type::kMinimized:
       bf1943::NoteWindowMinimized(true);
+      bf1943::diagnostics::NoteWindow("minimised");
       break;
     case rex::ui::UIEvent::Type::kRestored:
-    case rex::ui::UIEvent::Type::kFocus:
       bf1943::NoteWindowMinimized(false);
+      bf1943::diagnostics::NoteWindow("restored");
+      break;
+    case rex::ui::UIEvent::Type::kFocus: {
+      // The event says only that the focus changed: the UI system says which way.
+      const bool focused = !ui_ || ui_->IsFocused();
+      bf1943::diagnostics::NoteFocus(focused);
+      if (focused) bf1943::NoteWindowMinimized(false);
+      break;
+    }
+    case rex::ui::UIEvent::Type::kClosing:
+      NoteExit();  // the window is closing (the close button): the diagnostics' last scene and the run's summary
       break;
     default:
       break;
   }
+}
+
+// The diagnostics' last scene and the run's summary, once: at the window's close, or at the shutdown of a quit that
+// closed no window first (the menu's Quit, a driver reset).
+void Bf1943App::NoteExit() {
+  static std::atomic<bool> noted{false};
+  if (!noted.exchange(true)) bf1943::diagnostics::AtExit();
 }
 
 // The window and the UI system run: our menus and overlays, the crash reports, the renderer.
@@ -274,8 +296,10 @@ rex::Result<void> Bf1943App::OnInit() {
     REXLOG_INFO("BF install: finished, exit code {}", code);
     bf1943::install::EndInstallProcess(code);
   }
+  bf1943::diagnostics::AfterLogOpened();  // the log's header (the SDK opened it before OnInit): what is on, its size
   rex::ui::IUISystem& ui = GetUI();
   rex::ui::compat::Attach(ui);
+  window_events_.ui_ = &ui;
   rex::ui::Window* window = rex::ui::compat::GetWindow();
   rex::ui::ImGuiDrawer* drawer = rex::ui::compat::GetDrawer();
   window_listener_ = ui.AddEventListener(window_events_);
@@ -318,6 +342,14 @@ rex::Result<void> Bf1943App::OnInit() {
   bf1943::InstallPlaytestMark(window);   // R marks a moment in a watched play test (playtest_mark.cpp)
 #if defined(BF_DEV_TOOLS)
   bf1943::StartStackSampler();  // BF_DEV_STACKS
+  // BF_DEV_CLOSE_AT=<s> (tests): the game closed that long after start, as the menu's Quit does.
+  if (const char* v = std::getenv("BF_DEV_CLOSE_AT"); v && *v) {
+    const double after = std::atof(v);
+    std::thread([after] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(int64_t(after * 1000)));
+      rex::app::RequestShutdown(0);
+    }).detach();
+  }
 #endif
   return {};
 }
@@ -437,6 +469,7 @@ void Bf1943App::ReportError(std::string_view message) {
 }
 
 void Bf1943App::OnShutdown() {
+  NoteExit();
   toast_events_.Reset();
   window_listener_.Reset();
   rex::ui::compat::Detach();

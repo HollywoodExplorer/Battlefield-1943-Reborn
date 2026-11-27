@@ -956,36 +956,5 @@ void RunGameFixTest(PPCContext& ctx, uint8_t* base) {
 }  // namespace bf1943
 
 // Server sizes study (docs/SERVER-SIZES.md, 20 Nov 2026): a client joining a 63 player match died on a network object
-// id its ghost table did not hold (sub_8275D230(self r3, stream r4): an id read from the stream with the bit count at
-// +576, looked up in the table at +460 by sub_8275D0D8, the entry's +8 read from 0).
-// Issue 94 (28 Nov 2026, run issue94_retry: a local join with 30 bots, 6 ms after sub_8224D790's link was left out by
-// BF_DEV_NULL_LINK_TEST, so the same chain as the player's crash): it was given no stream (r4 0 or 1), and the bit reader (sub_826532B0 -> sub_826508B0) wrote its position at 0+0x18: a crash on the loading screen. No stream is
-// now no object (0, as an id of 0 gives), logged.
-REX_EXTERN(__imp__sub_8275D230);
-REX_HOOK_RAW(sub_8275D230) {
-  const uint32_t self = ctx.r3.u32;
-  if (ctx.r4.u32 < 0x10000) [[unlikely]] {
-    static std::atomic<uint32_t> no_stream{0};
-    const uint32_t n = ++no_stream;
-    if (n <= 10 || n % 1000 == 0)
-      REXLOG_WARN("BF game fix: sub_8275D230 (a network object's id) given no stream ({:08X}, object {:08X}, called from "
-                  "{:08X}): no object instead of a crash (issue 94; time {})",
-                  ctx.r4.u32, self, uint32_t(ctx.lr), n);
-    ctx.r3.u64 = 0;
-    return;
-  }
-  __imp__sub_8275D230(ctx, base);
-#if defined(BF_DEV_TOOLS)
-  // A failed lookup logs the id's bit count and the table's words (dev builds).
-  static std::atomic<int> told{0};
-  if (ctx.r3.u32 == 0 && told.load() < 20) {
-    ++told;
-    auto word = [&](uint32_t a) {
-      return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3];
-    };
-    REXLOG_WARN("BF ghosts: an object id not in the table (object {:08X}, id bits {}, table words {:08X} {:08X} {:08X} "
-                "{:08X} {:08X})", self, word(self + 576), word(self + 460), word(self + 464), word(self + 468),
-                word(self + 472), word(self + 476));
-  }
-#endif
-}
+// id its ghost table did not hold (sub_8275D230(self r3, stream r4)). Its hook is now Settings > Diagnostics' (diagnostics_extra.cpp,
+// every build), with the id, the caller and which kind of miss, and issue 94's guard (no stream: no object, logged).

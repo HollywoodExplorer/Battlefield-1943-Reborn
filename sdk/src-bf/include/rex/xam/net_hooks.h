@@ -26,6 +26,8 @@ struct NetHooks {
   void (*bind)(u32& address, u16& port) = nullptr;
   /** What getsockname and getpeername report: may change it. peer is false for getsockname. */
   void (*name)(u32& address, u16& port, bool peer) = nullptr;
+  /** After a datagram was sent: where the guest sent it (before send changed it) and the bytes sent (never -1). */
+  void (*sent)(u32 address, u16 port, i32 bytes) = nullptr;
 };
 
 /** Sets the hooks, replacing any before. Each may be null. Set before the title's first socket call. */

@@ -289,6 +289,10 @@ class XMAContext {
   i32 silence_pad_blocks_ = 0;
   /** Decode stopped at a frame that needs the next input buffer (not valid yet): Work waits for the next kick. */
   bool input_stalled_ = false;
+
+  // (Battlefield 1943 Reborn patch) the audio diagnostics: since when (steady clock, ms) the output has wanted data with
+  // no input buffer valid; 0: not.
+  i64 starved_since_ms_ = 0;
   /**
    * Pending limit and skip belong to the frame being assembled,
    * so they apply one decode after the frame they belong to.

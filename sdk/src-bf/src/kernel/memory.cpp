@@ -1103,8 +1103,43 @@ bool BaseHeap::Alloc(u32 size, u32 alignment, u32 allocation_type, u32 protect, 
 
   u32 low_address = heap_base_;
   u32 high_address = GetSystemRangeBase() - 1;
-  return AllocRange(low_address, high_address, size, alignment, allocation_type, protect, top_down,
-                    out_address);
+  const bool ok = AllocRange(low_address, high_address, size, alignment, allocation_type, protect, top_down,
+                             out_address);
+  if (!ok) {
+    NoteAllocFailure(size);
+  }
+  return ok;
+}
+
+// (Battlefield 1943 Reborn patch) The longest run of unreserved pages (the game's diagnostics).
+u32 BaseHeap::GetLargestUnreservedRun() {
+  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+  u32 best = 0, run = 0;
+  const u32 count = static_cast<u32>(page_table_.size());
+  for (u32 i = 0; i < count; ++i) {
+    const PageEntry& page = page_table_[i];
+    if (!page.state) {
+      best = std::max(best, ++run);
+      continue;
+    }
+    run = 0;
+    i += page.region_page_count ? page.region_page_count - 1 : 0;
+  }
+  return best;
+}
+
+// (Battlefield 1943 Reborn patch) An allocation that failed (players' logs: the game's memory running out shows as
+// these, before the game's own failure). The first 20, then at each power of two; with how much of the heap was free.
+void BaseHeap::NoteAllocFailure(u32 size) {
+  static std::atomic<u64> failures{0};
+  const u64 n = ++failures;
+  if (n > 20 && (n & (n - 1))) {
+    return;
+  }
+  REXSYS_WARN("guest memory: an allocation of {} KB failed in the heap at {:08X} ({} KB pages; {} of {} MB "
+              "unreserved); {} failure(s) so far",
+              size >> 10, heap_base_, page_size_ >> 10, (u64(GetUnreservedPageCount()) * page_size_) >> 20,
+              (u64(GetTotalPageCount()) * page_size_) >> 20, n);
 }
 
 bool BaseHeap::AllocSystemHeap(u32 size, u32 alignment, u32 allocation_type, u32 protect,
@@ -1821,6 +1856,7 @@ bool PhysicalHeap::Alloc(u32 size, u32 alignment, u32 allocation_type, u32 prote
   u32 parent_address;
   if (!parent_heap_->AllocRangeLocked(parent_heap_start, parent_heap_end, size, alignment,
                                       allocation_type, protect, top_down, &parent_address)) {
+    NoteAllocFailure(size);  // (Battlefield 1943 Reborn patch) with the size and how much was free
     REXSYS_FAIL(false, "PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
   }
 
@@ -1870,6 +1906,7 @@ bool PhysicalHeap::AllocFixed(u32 base_address, u32 size, u32 alignment, u32 all
   }
   if (!parent_heap_->AllocFixedLocked(parent_base_address, size, alignment, allocation_type,
                                       protect)) {
+    NoteAllocFailure(size);  // (Battlefield 1943 Reborn patch) with the size and how much was free
     REXSYS_FAIL(false, "PhysicalHeap::AllocFixed unable to alloc physical memory in parent heap");
   }
 
@@ -1908,6 +1945,7 @@ bool PhysicalHeap::AllocRange(u32 low_address, u32 high_address, u32 size, u32 a
   u32 parent_address;
   if (!parent_heap_->AllocRangeLocked(parent_low_address, parent_high_address, size, alignment,
                                       allocation_type, protect, top_down, &parent_address)) {
+    NoteAllocFailure(size);  // (Battlefield 1943 Reborn patch) with the size and how much was free
     REXSYS_FAIL(false, "PhysicalHeap::AllocRange unable to alloc physical memory in parent heap");
   }
 

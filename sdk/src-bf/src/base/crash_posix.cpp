@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <bit>
 #include <cstring>
 #include <format>
@@ -239,7 +241,21 @@ u64 SignalPC(void* signal_context) {
   _exit(128 + signal_number);
 }
 
+namespace {
+std::atomic<FatalSignalHook> g_fatal_hook{nullptr};
+}  // namespace
+
+void SetFatalSignalHook(FatalSignalHook hook) {
+  g_fatal_hook.store(hook);
+}
+
 void ReportFatalSignal(int signal_number, siginfo_t* info, void* signal_context) {
+  // Battlefield 1943 Reborn patch: the game's crash report first, then what was logged before the crash into the log
+  // file (written on a thread of its own with a file filter: SetLogFileFilter).
+  if (FatalSignalHook hook = g_fatal_hook.exchange(nullptr)) {
+    hook(signal_number, info, signal_context);
+    DrainLogFile(std::chrono::milliseconds(500));
+  }
   if (!detail::IsCrashReporterInstalled()) {
     return;
   }

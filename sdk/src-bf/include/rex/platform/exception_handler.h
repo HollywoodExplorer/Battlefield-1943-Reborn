@@ -495,6 +495,15 @@ REX_API u64 SignalPC(void* signal_context);
 REX_API void ReportFatalSignal(int signal_number, siginfo_t* info, void* signal_context);
 
 /**
+ * Battlefield 1943 Reborn patch (its v0.10 SDK copy's set_fatal_signal_hook): called first on every fatal signal
+ * ReportFatalSignal sees (an SDK handler that did not take it, or a rethrow), before the SDK's own report, with the
+ * signal handler's arguments (info and signal_context null when rethrown): a game's crash report. It runs in the
+ * signal handler. Null: none.
+ */
+using FatalSignalHook = void (*)(int signal_number, void* info, void* signal_context);
+REX_API void SetFatalSignalHook(FatalSignalHook hook);
+
+/**
  * Passes a signal no SDK handler claimed to the action it replaced. A default or ignored action, or
  * the same fault 64 times in a row, ends in a report and the default disposition.
  *

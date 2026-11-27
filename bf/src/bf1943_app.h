@@ -32,6 +32,7 @@
 #include "game_install.h"
 #include "private_match.h"
 #include "report.h"
+#include "diagnostics.h"
 #include "achievement_toast.h"
 
 #include <chrono>
@@ -128,7 +129,10 @@ class Bf1943App : public rex::app::TitleApp {
   // and PreGameDone() turns true when it hands the start over (GameMain runs frames until then).
   bool BeginPreGame();
   bool PreGameDone() const { return pre_game_done_; }
-  void NoteLaunched() { launched_at_ = std::chrono::steady_clock::now(); }
+  void NoteLaunched() {
+    launched_at_ = std::chrono::steady_clock::now();
+    bf1943::diagnostics::AtGameStart();  // the settings not at their defaults, with the player's saved ones applied
+  }
   // Before Shutdown: what the game registered on the title (its achievement events, OnTitleAttached) let go while the
   // title is still loaded. Shutdown unloads it (TitleApp::OnStop, final) before OnShutdown runs, and a registration
   // released after that reached the freed achievement manager (the port's quit, 25 Nov 2026: a crash in rexxam).
@@ -164,7 +168,9 @@ class Bf1943App : public rex::app::TitleApp {
    public:
     void OnUIEvent(const rex::ui::UIEvent& event) override;
     void OnInputEvent(rex::InputEvent& event) override { (void)event; }
+    rex::ui::IUISystem* ui_ = nullptr;  // which way the focus went (OnInit sets it)
   };
+  static void NoteExit();
 
   std::filesystem::path UserRoot() const { return rex::cvar::GetFlagByName("user_data_root"); }
   std::filesystem::path CacheRoot() const;

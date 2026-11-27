@@ -25,6 +25,7 @@
 #include <rex/logging.h>
 #include <rex/xam/net_hooks.h>
 
+#include "diagnostics.h"
 #include "private_match.h"
 
 REXCVAR_DEFINE_BOOL(bf_net_only_from_server, true, "BF1943",
@@ -222,6 +223,9 @@ void OnName(uint32_t& ip, uint16_t& port, bool peer) {
   port = peer ? bf1943::GuestSourcePort(ip, port) : bf1943::GuestOwnPort(port);
 }
 
+// Settings > Diagnostics > Network: our sends (their gaps), the black box's packets out.
+void OnSent(uint32_t ip, uint16_t port, int32_t bytes) { bf1943::diagnostics::NoteSend(ip, port, bytes); }
+
 // Set when the program starts, before the title's first socket call (rexxam is loaded by then: the program links it).
 const bool g_registered = [] {
   rex::xam::NetHooks hooks;
@@ -229,6 +233,7 @@ const bool g_registered = [] {
   hooks.receive = OnReceive;
   hooks.bind = OnBind;
   hooks.name = OnName;
+  hooks.sent = OnSent;
   rex::xam::SetNetHooks(hooks);
   return true;
 }();
