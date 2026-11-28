@@ -2829,6 +2829,16 @@
     if (!pm_hosting_) return;
     const double now = ImGui::GetTime();
     if (now - pm_read_at_ > 0.5) pm_read_at_ = now, pm_status_ = bf1943::ReadPrivateMatchStatus();
+    // Host online and the main backend does not answer (no internet: a Steam Deck away from home, playing with bots;
+    // or the backend down): the same match is hosted on LAN instead, with its own backend, as Host on LAN would. Only
+    // the browser and the players over the internet are missed.
+    if (!pm_lan_ && !pm_joining_ && pm_status_.state == "no backend") {
+      REXLOG_INFO("BF private match: the main backend ({}) does not answer: hosting on LAN instead", pm_status_.why);
+      EndPrivateMatch();
+      pm_lan_ = true;
+      HostPrivateMatch();
+      return;
+    }
     if (pm_joining_ && page_ == Page::kMain && MenuDriverStage() == 2) {
       REXLOG_INFO("BF private match: the player is back on the main menu: the match ends");
       EndPrivateMatch();
