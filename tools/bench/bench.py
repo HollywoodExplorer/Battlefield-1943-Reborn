@@ -187,12 +187,14 @@ def run_one(a, preset):
             cenv['BF_BENCH_FREECAM'] = a.freecam
             a.turn = 0  # the free camera instead of the soldier's view
         elif a.turn:
-            cenv['BF_BENCH_TURN'] = f'{a.turn_at},{a.turn}'
+            cenv['BF_BENCH_TURN'] = f'{a.turn_at},{a.turn}' + (f',{a.turn_swing}' if a.turn_swing else '')
+        # SDK v0.11 keeps the shader cache in the user folder, a new one each run: one cache beside the build for all runs.
         client_args = [str(exe), *common, f'--user_data_root={out / "user"}', f'--log_file={out / "bf1943.log"}',
+                       f'--cache_root={build / "bench-cache"}',
                        '--bf_online_host=127.0.0.1', '--native_x_renderer=true', '--bf_engine_d3d_path=true',
                        f'--native_x_renderer_hitch_ms={a.hitch_ms}']
         if a.mode == 'uncapped':
-            client_args += ['--bf_max_fps=0', '--vsync=false']
+            client_args += ['--bf_max_fps=0', '--native_x_renderer_present_mode=immediate']  # (SDK v0.11: no --vsync)
         client_args += a.arg
         with open(out / 'stdout.txt', 'w') as co:
             client = subprocess.Popen(client_args, cwd=build, env=cenv, stdout=co, stderr=subprocess.STDOUT,
@@ -328,6 +330,8 @@ def main():
     r.add_argument('--turn', type=float, default=0.5,
                    help='the soldier turns on the spot at this stick strength (default 0.5; 0 stands still)')
     r.add_argument('--turn-at', type=float, default=30, help='seconds after joining the turn starts (default 30)')
+    r.add_argument('--turn-swing', type=float, help='the stick swings right to left and back over this many seconds '
+                   '(a thumb on the stick: the gun\'s lag follows its changes)')
     r.add_argument('--freecam', help='<s after joining>[,orbit|flags|props[,<s a lap | m/s>]]: the game\'s free camera '
                    'on a timed path instead of the soldier (bench_freecam.cpp)')
     r.add_argument('--explode', help='<metres>[,<half angle>]: the level\'s explosive props blow up in the free '
