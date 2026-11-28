@@ -12,6 +12,9 @@
 #endif
 #include <windows.h>
 #include <winhttp.h>
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
+#include <unistd.h>
 #else
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
@@ -370,6 +373,23 @@ const System& GetSystem(const fs::path& user_dir) {
       MEMORYSTATUSEX ms{};
       ms.dwLength = sizeof(ms);
       if (GlobalMemoryStatusEx(&ms)) s.ram_gb = double(ms.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0);
+    }
+#elif defined(__APPLE__)
+    {
+      // macOS: everything from sysctl (no /proc, /etc/os-release or sysinfo).
+      auto text = [](const char* name) {
+        char buf[256] = {};
+        size_t len = sizeof(buf) - 1;
+        return sysctlbyname(name, buf, &len, nullptr, 0) == 0 ? std::string(buf) : std::string();
+      };
+      s.os = "macOS " + text("kern.osproductversion");
+      s.cpu = text("machdep.cpu.brand_string");  // "Apple M4 Max"
+      int cores = 0;
+      size_t len = sizeof(cores);
+      if (sysctlbyname("hw.physicalcpu", &cores, &len, nullptr, 0) == 0) s.cores = cores;
+      uint64_t ram = 0;
+      len = sizeof(ram);
+      if (sysctlbyname("hw.memsize", &ram, &len, nullptr, 0) == 0) s.ram_gb = double(ram) / (1024.0 * 1024.0 * 1024.0);
     }
 #else
     {

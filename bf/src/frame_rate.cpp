@@ -51,6 +51,14 @@
 #endif
 #include <windows.h>
 #include <timeapi.h>
+#elif defined(__APPLE__)
+#include <os/os_sync_wait_on_address.h>  // the futex of macOS 14.4+
+#include <sys/sysctl.h>
+#include <sched.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <ctime>
 #else
 #include <linux/futex.h>
 #include <sched.h>
@@ -442,6 +450,8 @@ void Ran() {
   if (!g_sleeping.load()) return;
 #if defined(_WIN32)
   SetEvent(Event());
+#elif defined(__APPLE__)
+  os_sync_wake_by_address_any(&g_runs, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_NONE);
 #else
   syscall(SYS_futex, reinterpret_cast<uint32_t*>(&g_runs), FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0);
 #endif
@@ -464,6 +474,13 @@ uint32_t Processors() {
   DWORD_PTR process = 0, system = 0;
   if (GetProcessAffinityMask(GetCurrentProcess(), &process, &system))
     for (; process; process &= process - 1) ++n;
+#elif defined(__APPLE__)
+  // macOS has no affinity masks. The performance cores only (perflevel0): the efficiency cores are too slow for the
+  // frame's jobs, and an M1 counted as 8 processors would poll where it should sleep.
+  int performance = 0;
+  size_t len = sizeof(performance);
+  if (sysctlbyname("hw.perflevel0.logicalcpu", &performance, &len, nullptr, 0) == 0 && performance > 0)
+    n = uint32_t(performance);
 #else
   cpu_set_t set;
   if (sched_getaffinity(0, sizeof(set), &set) == 0) n = uint32_t(CPU_COUNT(&set));
@@ -493,6 +510,11 @@ bool Sleep(uint32_t before) {
     const DWORD r = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
     woken = r == WAIT_OBJECT_0, ok = r == WAIT_OBJECT_0 || r == WAIT_OBJECT_0 + 1;
   }
+#elif defined(__APPLE__)
+  // 0.25 ms, as Linux. Returns at once when the word is no longer `before`; -1 with ETIMEDOUT on the timeout.
+  const int r = os_sync_wait_on_address_with_timeout(&g_runs, before, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_NONE,
+                                                     OS_CLOCK_MACH_ABSOLUTE_TIME, 250000);
+  woken = r >= 0, ok = r >= 0 || errno == ETIMEDOUT || errno == EINTR;
 #else
   const timespec timeout{0, 250000};
   const long r = syscall(SYS_futex, reinterpret_cast<uint32_t*>(&g_runs), FUTEX_WAIT_PRIVATE, before, &timeout,

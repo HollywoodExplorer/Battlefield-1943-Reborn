@@ -6,6 +6,10 @@
 
 cmake_minimum_required(VERSION 3.25)
 project(bf1943 LANGUAGES C CXX)
+# macOS: NativeXRenderer's Apple MetalFX scaler is Objective-C++ (third_party/native-x-renderer/src/metalfx.mm).
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -195,6 +199,17 @@ target_include_directories(bf1943 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sr
 # global access an absolute 64 bit load. The program is far under the 2 GB the default model allows, so the game's
 # own code goes back to it (the flag given last wins). King Kong found this on the ROG Ally (its commit 39064772):
 # its recompiled movie decoder went from 13 to 30 FPS. (The renderer's targets: after their add_subdirectory below.)
+# macOS: an executable exports every symbol, and dyld merges weak (template and inline) symbols across all loaded
+# images. Under SDK v0.10 the program's glslang (DiligentCore's, 16.6.0) stood in for parts of the SDK library's own:
+# its GLSL compile crashed in TIntermediate::addSwizzle<int> on the first frame. The program still carries a glslang
+# beside the SDK's libraries' (NativeXRenderer's utility shaders), so it exports only the global operators new and
+# delete: SDK v0.11 replaces them in the program (rexglue_host_alloc_stub.cpp), and a replacement reaches the system's
+# C++ library only when exported. Hidden, a string the library made with malloc was freed by the SDK's allocator: a
+# crash at the start, in cvar::ApplyEnvironment.
+if(APPLE)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/bf1943_exports.txt" "__Znw*\n__Zna*\n__Zdl*\n__Zda*\n")
+    target_link_options(bf1943 PRIVATE "-Wl,-exported_symbols_list,${CMAKE_CURRENT_BINARY_DIR}/bf1943_exports.txt")
+endif()
 if(UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     foreach(_bf_target bf1943 bf1943_recomp bf1943_recompiled)
         if(TARGET ${_bf_target})
@@ -367,4 +382,7 @@ if(WIN32)
     target_link_options(bf1943 PRIVATE "LINKER:/MANIFEST:EMBED" "LINKER:/MANIFESTUAC:NO"
                         "LINKER:/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/bf1943.manifest"
                         "LINKER:/MAP")
+endif()
+if(APPLE)
+    target_link_libraries(bf1943 PRIVATE "-framework CoreGraphics")  # src/sharp_text.cpp: the display's height
 endif()

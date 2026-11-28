@@ -11,6 +11,7 @@
 
 #include <imgui.h>
 
+#include <csignal>
 #include <fstream>
 #include <ranges>
 #include <vector>
@@ -540,6 +541,12 @@ void Bf1943App::OnShutdown() {
 // The program's start: the game's own options out of the command line (its cvars, compat/cvar.cpp) and the rest to the
 // SDK; then the pages before the game, the game, and the end.
 int Bf1943Main(Bf1943App& app, const rex::CLIArgList& args) {
+#if defined(__APPLE__)
+  // A send to a socket whose peer has gone raises SIGPIPE, and by default that ends the process with no report: on
+  // macOS a first start died so in its sign in behind the shader page (exit 141). The SDK's guest sockets set
+  // SO_NOSIGPIPE; ignored here, our own sockets' sends fail with EPIPE too.
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
   std::vector<std::string> tokens{"bf1943"};
   for (const std::string& a : args.GetAll()) tokens.push_back(a);
   std::vector<char*> argv;

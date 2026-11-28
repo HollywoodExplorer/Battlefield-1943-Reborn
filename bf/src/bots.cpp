@@ -99,6 +99,9 @@ void Rally(const Who& leader);
 }  // namespace bf1943::botchat
 namespace bf1943 {
 std::string CapturePointTitle(const std::string& name);  // capture_points.cpp: "Village" for CQ_MP_BASE_CANAL_VILLAGE
+#if defined(__APPLE__)
+std::filesystem::path ExecutableDir();                     // shader_prep.cpp: the program's own folder
+#endif
 }
 REXCVAR_DECLARE(std::string, user_data_root);
 REXCVAR_DECLARE(int32_t, bf_gm_max_players);  // gm_host.cpp: the most players a match holds
@@ -1272,6 +1275,8 @@ std::filesystem::path ProgramDir() {
   wchar_t p[MAX_PATH * 2] = {};
   const DWORD n = GetModuleFileNameW(nullptr, p, DWORD(std::size(p)));
   return n ? std::filesystem::path(p).parent_path() : std::filesystem::path();
+#elif defined(__APPLE__)
+  return bf1943::ExecutableDir();  // macOS has no /proc
 #else
   std::error_code ec;
   const std::filesystem::path p = std::filesystem::read_symlink("/proc/self/exe", ec);

@@ -77,11 +77,25 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
   channels_ = channels;
   opened_name_ = WantedName();
   target_ = WantedDevice(opened_name_);
-  stream_ = SDL_OpenAudioDeviceStream(target_, &spec, &OnPull, this);
+  // Battlefield 1943 Reborn patch (macOS): a device that is stereo by its own layout is opened in stereo. Asked after it
+  // opened (below), a device reports the layout it was opened with: an audio interface of many outputs (a Focusrite
+  // Clarett 8PreX's 28, which our SDL copy gives as stereo, SDL_coreaudio.m) was opened in 6 and played nothing.
+  const auto open = [&](SDL_AudioDeviceID target) {
+    spec.channels = static_cast<int>(channels);
+#if defined(__APPLE__)
+    SDL_AudioSpec own = {};
+    if (channels > 2 && SDL_GetAudioDeviceFormat(target, &own, nullptr) && own.channels <= 2) {
+      spec.channels = 2;
+    }
+#endif
+    channels_ = static_cast<u32>(spec.channels);
+    return SDL_OpenAudioDeviceStream(target, &spec, &OnPull, this);
+  };
+  stream_ = open(target_);
   if (!stream_ && target_ != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
     REXAPU_WARN("the audio device '{}' did not open ({}), the system default plays", opened_name_, SDL_GetError());
     target_ = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
-    stream_ = SDL_OpenAudioDeviceStream(target_, &spec, &OnPull, this);
+    stream_ = open(target_);
   }
   if (!stream_) {
     channels_ = 0;

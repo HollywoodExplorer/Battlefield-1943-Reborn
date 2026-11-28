@@ -103,6 +103,12 @@
     if (const char* v = std::getenv("BF_DEV_NO_OPEN"); v && *v == '1') return;  // tests: logged only
 #if defined(_WIN32)
     ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__APPLE__)
+    if (fork() == 0) {
+      setsid();
+      execlp("open", "open", url.c_str(), static_cast<char*>(nullptr));
+      _exit(127);
+    }
 #else
     // The desktop's own opener (in a Flatpak it asks the portal). Detached: a browser outlives the game.
     if (fork() == 0) {
@@ -330,10 +336,20 @@
     // pipelines made on this GPU) gets NVIDIA NIS, from the next start (the renderer reads it when it starts). Any
     // other GPU keeps AMD FSR 1, which runs everywhere.
     if (settings_.Get("upscaler_auto", "") == "1") {
+      settings_.values.erase("upscaler_auto");
+#if defined(__APPLE__)
+      // A Mac gets Apple MetalFX, Apple's own scaler for its GPUs (NativeXRenderer's metalfx.h: FSR 1 where it cannot
+      // run).
+      if (settings_.Get("cvar.native_x_renderer_scaling", "") == "fsr") {
+        SetCvar("native_x_renderer_scaling", "metalfx");  // saves
+        REXLOG_INFO("BF upscaler: {}: the default upscaler is Apple MetalFX from the next start", gpu);
+      } else {
+        settings_.Save();
+      }
+#else
       std::string lower = gpu;
       for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
       const bool nvidia = lower.find("nvidia") != std::string::npos;
-      settings_.values.erase("upscaler_auto");
       if (runs && nvidia && settings_.Get("cvar.native_x_renderer_scaling", "") == "fsr") {
         settings_.values["nis_support"] = value, settings_.values["nis_support_gpu"] = gpu;
         SetCvar("native_x_renderer_scaling", "nis");  // saves
@@ -344,6 +360,7 @@
         REXLOG_INFO("BF upscaler: {}: the default upscaler stays AMD FSR 1 ({})", gpu,
                     !nvidia ? "not an NVIDIA card" : !runs ? "NVIDIA NIS does not run on it" : "another upscaler is chosen");
       }
+#endif
     }
     if (settings_.Get("nis_support", "") == value && settings_.Get("nis_support_gpu", "") == gpu) return;
     settings_.values["nis_support"] = value;
