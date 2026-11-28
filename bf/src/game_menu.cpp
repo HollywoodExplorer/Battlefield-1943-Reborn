@@ -2885,13 +2885,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // BF_DEV_NO_GATE_PRECHECK=1 (tests): the list's answer is not asked, so the reservation's refusal is what shows.
     if (const char* v = std::getenv("BF_DEV_NO_GATE_PRECHECK"); v && *v == '1') needs.clear();
 #endif
-    if (!needs.empty() && update::IsNewerVersion(needs, BfVersion())) return AskToUpdate(needs, sv.name);
+    if (!needs.empty() && update::IsNewerVersion(needs, BfVersion())) return AskToUpdate(needs, sv.name, sv.gid);
     ServerNotice refusal;
     QueuePlace place;
     switch (list_.Reserve(sv.gid, &needs, &refusal, &place)) {
       case ServerList::Reserved::kYes: break;
       case ServerList::Reserved::kQueued: return EnterQueue(sv, place);  // full: a place in its queue (QueuePopup)
-      case ServerList::Reserved::kOutdated: return AskToUpdate(needs, sv.name);
+      case ServerList::Reserved::kOutdated: return AskToUpdate(needs, sv.name, sv.gid);
       case ServerList::Reserved::kRefused: return ShowNotice(refusal, sv.name);
       case ServerList::Reserved::kNo:
         REXLOG_WARN("BF join: {} could not be reserved (no answer from the server list, or the server is gone)", sv.name);
@@ -2969,14 +2969,14 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       if (answer == ServerList::Reserved::kYes) reserved_at_ = MenuTime();
       return true;
     }
-    const std::string server = joining_;
+    const std::string server = joining_, gid = joined_gid_;
     joined_gid_.clear();
     comms::NoteJoined("");
     world::NoteJoined("");
     look_join_at_ = -1;
     ach_join_ = AchJoin::kNone;
     page_ = Page::kMain, row_ = 1;  // the game runs now: our main menu, the pop-up over it
-    if (answer == ServerList::Reserved::kOutdated) AskToUpdate(needs, server);
+    if (answer == ServerList::Reserved::kOutdated) AskToUpdate(needs, server, gid);
     else ShowNotice(refusal, server);
     return false;
   }
@@ -6674,6 +6674,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // The version gate's pop-up (AskToUpdate): the version the server needs, the server that refused, and where Update
   // now goes back to when nothing could be installed.
   bool update_popup_ = false;
+  bool update_own_match_ = false;  // the match refused is the one our own Host online runs: Host offline offered
   std::string update_needs_, update_server_;
   // What's new after an update (changelog.h): waiting for the main menu and this version's shaders; open; listing
   // every version; the version run before (empty: not known); how far the notes are scrolled.
