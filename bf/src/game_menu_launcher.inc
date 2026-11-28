@@ -865,6 +865,9 @@
       AfterShaders();
 #if defined(BF_DEV_TOOLS)
       if (const char* v = std::getenv("BF_MENU_PAGE"); v && std::string(v) == "settings") page_ = Page::kSettings;
+      // BF_MENU_PAGE=private_match (tests, issue 99): Custom Match, its MATCH TIME row chosen.
+      if (const char* v = std::getenv("BF_MENU_PAGE"); v && std::string(v) == "private_match")
+        LoadPrivateMatchChoices(), page_ = Page::kPrivateMatch, pm_row_ = kPmTimeLimit, pm_error_.clear();
       if (const char* v = std::getenv("BF_MENU_TAB"); v && *v) tab_ = std::clamp(std::atoi(v), 0, int(kTabCount) - 1);
 #endif
       return;
@@ -3146,10 +3149,18 @@
         in.left = in.right = false;
       }
     }
-    auto change = [&](int row, int step) {
-      if (row == kPmTickets)
-        pm_tickets_ = kPmTicketSteps[std::clamp(PmTicketAt(pm_tickets_) + step, 0, int(std::size(kPmTicketSteps)) - 1)];
-      if (row == kPmTimeLimit) pm_time_limit_ = PmStep(kPmTimeSteps, int(std::size(kPmTimeSteps)), pm_time_limit_, step);
+    // `wrap` (a click or A, which only step forward; issue 99: MATCH TIME stuck at 120 MIN with the mouse, TICKETS at
+    // 1000): past the last choice back to the first, as the other rows' clicks go round. Left and right stop at the ends.
+    auto change = [&](int row, int step, bool wrap = false) {
+      if (row == kPmTickets) {
+        const int n = int(std::size(kPmTicketSteps)), at = PmTicketAt(pm_tickets_) + step;
+        pm_tickets_ = kPmTicketSteps[wrap ? (at % n + n) % n : std::clamp(at, 0, n - 1)];
+      }
+      if (row == kPmTimeLimit) {
+        const int n = int(std::size(kPmTimeSteps));
+        pm_time_limit_ = wrap && step > 0 && pm_time_limit_ >= kPmTimeSteps[n - 1] ? kPmTimeSteps[0]
+                                                                                : PmStep(kPmTimeSteps, n, pm_time_limit_, step);
+      }
       if (row == kPmBots) pm_bots_ = std::clamp(pm_bots_ + step, 0, pm_size_);
       if (row == kPmType && kNightOps) {
         pm_event_ = (pm_event_ + 3 + step) % 3;
@@ -3775,7 +3786,7 @@
     if (pm_col_ == 0 && in.accept && pm_row_ != kPmName && pm_row_ != kPmPassText && pm_row_ != kPmPort) clicked = pm_row_;
     if (clicked >= 0 && !editing) {
       pm_row_ = clicked, pm_col_ = 0;
-      change(clicked, 1);
+      change(clicked, 1, true);  // issue 99: round to the first past the last
     }
     if (in.back) {
       if (pm_col_ != 0) go_col(0);   // the levels or the rotation: back to the settings (it used to leave the page)
