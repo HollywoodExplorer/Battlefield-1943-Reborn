@@ -829,7 +829,7 @@ std::vector<Part> Gather(const Context& c, int type) {
       while (std::getline(in, line))
         if (line.rfind("Exception:", 0) == 0 || line.rfind("Reason:", 0) == 0) first = line;
       p.summary = crash_file.filename().string() + " \xC2\xB7 " + Age(t) + (first.empty() ? "" : " \xC2\xB7 " + first) +
-                  " \xC2\xB7 the minidump stays on your PC";
+                  " \xC2\xB7 the minidump stays on your computer";
       p.text = Details("Crash report (" + crash_file.filename().string() + ")", text);
       p.on = type == kCrash || (type != kSuggestion && AgeHours(t) < 2);
     } else {

@@ -956,7 +956,7 @@
       }
       d->AddRect(b0, b1, kit::kInk, 0, 0, st(2));
       y += st(36);
-      d->AddText(f.typed, st(15), ImVec2(x, y), kit::kInkFaint, "Your PC may be slower until this finishes.");
+      d->AddText(f.typed, st(15), ImVec2(x, y), kit::kInkFaint, "Your computer may be slower until this finishes.");
       y += st(34);
       // "Damn it, I paid for the full CPU" (King Kong's box): every core compiles, from the next start (the
       // compile threads are made with the device).
@@ -971,7 +971,7 @@
       }
       d->AddText(f.ui, st(20), ImVec2(k1.x + st(14), y + st(8)), kit::kInk, "Damn it, I paid for the full CPU");
       d->AddText(f.typed, st(14), ImVec2(k1.x + st(14), y + st(38)), kit::kInkFaint,
-                 "Uses every CPU core. Faster, but some PCs crash. From the next start.");
+                 "Uses every CPU core. Faster, but some computers crash. From the next start.");
       if (ImGui::IsMouseHoveringRect(c0, c1) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clicked = 0;
     }
     StampCorner(d, st);
@@ -2902,7 +2902,7 @@
                "PC and of every player's connection. A player's game takes the match's rate when it joins.";
       case kPmListed:
         return "Online matches. Yes: everybody sees your match on the server browser's Community tab and can join. No: only friends "
-               "you give the address to (Direct connect). A LAN match is always found by the PCs of your network.";
+               "you give the address to (Direct connect). A LAN match is always found by the computers on your network.";
       case kPmUpnp:
         return "Online matches. On, your router is asked to open the match's port and the port is chosen for you. Off, you open the "
                "port below on your router yourself.";
@@ -3769,11 +3769,11 @@
                         : "A picks it up to move it in the order (or the arrows with the mouse); X (F) takes it out.";
       } else if (pm_rot_row_ == n) {
         title = "HOST ONLINE";
-        text = "Your PC runs the match's server while you play, and you join it. Friends join from the server browser, or with Direct "
+        text = "Your computer runs the match's server while you play, and you join it. Friends join from the server browser, or with Direct "
                "connect: the pause copies the address. The match ends when you leave it.";
       } else {
         title = "HOST ON LAN";
-        text = "For the PCs of your own network, with no internet needed: your PC answers the sign-in and the match list itself, and "
+        text = "For the computers on your own network, with no internet needed: yours answers the sign-in and the match list itself, and "
                "the match is on their browser's LAN tab.";
       }
       kit::Spaced(d, f.typed, st(7.5f), ImVec2(ba.x + st(16), ba.y + st(9)), kit::kInkSection, "THE CHOSEN ROW", st(2));
@@ -3921,7 +3921,7 @@
     kit::GameText(d, kit::GameFont::kHeadline, st(26), ImVec2(band.x + st(20), band.y + st(29)), kit::kInk,
                   PmHeadline());
     kit::Wrapped(d, f.ui, st(11), ImVec2(band.x + st(20), band.y + st(64)), error.empty() ? kit::kInkFaint : kit::kRed,
-                 error.empty() ? std::string("Your PC is starting the match's server. You join it as soon as it is up.") : error,
+                 error.empty() ? std::string("Your computer is starting the match's server. You join it as soon as it is up.") : error,
                  hb.x - band.x - st(40));
     if (in.back) {
       REXLOG_INFO("BF private match: {} on the starting page", error.empty() ? "cancelled" : "back after: " + error);
@@ -4221,7 +4221,7 @@
         {0, "THE ORIGINAL GAME"},
         {1, "Battlefield 1943, by DICE, published by Electronic Arts (2009)"},
         {2, "This project is not made, endorsed or supported by Electronic Arts or DICE. No game files are included:"},
-        {2, "the game's pictures, sounds and text come from your own copy, on your PC only."},
+        {2, "the game's pictures, sounds and text come from your own copy, on your computer only."},
         {3, ""},
         {0, "BUILT WITH"},
         {2, "ReXGlue SDK (the recompiler and its runtime) and the parts it is built on"},

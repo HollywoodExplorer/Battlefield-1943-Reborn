@@ -124,7 +124,7 @@
   void SetupSettingsA1Page(ImDrawList* d, ImGuiIO& io, Input in) {
     static const char* kNames[] = {"DISPLAY", "GRAPHICS", "CONTROLS"};
     static const char* kAbout[] = {
-        "How the game fills your screen and how fast it draws. Auto detect picks these for your PC; change any row with "
+        "How the game fills your screen and how fast it draws. Auto detect picks these for your computer; change any row with "
         "left and right.",
         "The picture's quality. A preset sets every row at once: move over them with left and right, and A uses the "
         "one you are on. Medium suits a GTX 1060 or an RX 580 at 1080p, High an RTX 2060 and up. Auto detect chooses "
