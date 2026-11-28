@@ -1233,6 +1233,23 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
     }
   }
 #endif
+#if defined(BF_DEV_TOOLS)
+  // BF_DEV_POS_TRACE=<file> (tests, issue 81: rubber banding at a real ping): each pad read, the time and the local
+  // camera's position (look.cpp) as a line of the file, for the jumps back a server's corrections make.
+  if (user == 0 && state) {
+    static FILE* trace = [] {
+      const char* f = std::getenv("BF_DEV_POS_TRACE");
+      return f && *f ? std::fopen(f, "w") : nullptr;
+    }();
+    if (trace) {
+      static const auto t0 = std::chrono::steady_clock::now();
+      std::fprintf(trace, "%.4f %.3f %.3f %.3f\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
+                   bf1943::g_dev_camera[0].load(), bf1943::g_dev_camera[1].load(), bf1943::g_dev_camera[2].load());
+      static int lines = 0;
+      if (++lines % 300 == 0) std::fflush(trace);
+    }
+  }
+#endif
   if (!driver || user != 0 || !state) return;
   const bool connected = ctx.r3.u32 == 0;
   static int was_connected = -1;
