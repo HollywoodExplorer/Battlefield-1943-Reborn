@@ -215,6 +215,13 @@ struct GraphicsPreset {
   const char* name;
   std::vector<std::pair<const char*, const char*>> settings;
 };
+// The presets' upscaler, and a new install's: AMD FSR 1; on macOS Apple MetalFX, Apple's own for its GPUs (FSR 1 is
+// still offered there, and runs as before).
+#if defined(__APPLE__)
+constexpr const char* kPresetUpscaler = "metalfx";
+#else
+constexpr const char* kPresetUpscaler = "fsr";
+#endif
 const std::vector<GraphicsPreset>& GraphicsPresets() {
   // 0.4.8 (TekRantGaming, 26 Nov 2026: "graphic settings on by default on all presets"): every preset has the spatial
   // upscaler on, AMD FSR 1 at Quality (NVIDIA NIS stands in where this GPU is an NVIDIA card that runs it:
@@ -225,29 +232,29 @@ const std::vector<GraphicsPreset>& GraphicsPresets() {
   // for everyone (0.4.8 had Original, install_defaults 8).
   static const std::vector<GraphicsPreset> kPresets = {
       {"Potato",
-       {{"bf_post_aa", "off"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "off"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "0"}, {"native_ao_mode", "0"},
         {"native_gi_mode", "0"}, {"native_grass_radius", "45.000000"}, {"native_x_renderer_hd_textures", "false"},
         {"native_x_renderer_soft_shadows", "off"}, {"native_x_renderer_reflections", "false"}}},
       {"Low",
-       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "2"}, {"native_ao_mode", "0"},
         {"native_gi_mode", "0"}, {"native_grass_radius", "45.000000"}, {"native_x_renderer_hd_textures", "false"},
         {"native_x_renderer_soft_shadows", "off"}, {"native_x_renderer_reflections", "false"}}},
       {"Medium",
-       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "4"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "1"}, {"native_gi_mode", "1"}, {"native_gi_quality", "1"}, {"native_gi_distance", "1"},
         {"native_grass_radius", "180.000000"}, {"native_x_renderer_soft_shadows", "off"},
         {"native_x_renderer_reflections", "false"}}},
       {"High",
-       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "2.000000"}, {"anisotropic_override", "5"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "2"}, {"native_gi_mode", "1"}, {"native_gi_quality", "2"}, {"native_gi_distance", "2"},
         {"native_grass_radius", "1440.000000"}, {"native_x_renderer_soft_shadows", "soft"},
         {"native_x_renderer_reflections", "true"}}},
       {"Ultra",
-       {{"native_x_renderer_antialiasing", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"native_x_renderer_antialiasing", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "4.000000"}, {"anisotropic_override", "5"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "3"}, {"native_gi_mode", "1"}, {"native_gi_quality", "3"}, {"native_gi_distance", "3"},
         {"native_grass_radius", "1440.000000"}, {"native_x_renderer_soft_shadows", "soft"},
@@ -6994,7 +7001,8 @@ void NewInstallDefaults(Settings& settings) {
                              settings.Get("cvar.bf_upscaler_mode", "quality");
     settings.values.erase("cvar.native_x_renderer_soft_shadows");
     settings.values.erase("cvar.native_x_renderer_reflections");
-    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis") settings.values["cvar.native_x_renderer_scaling"] = "fsr";
+    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis")
+      settings.values["cvar.native_x_renderer_scaling"] = kPresetUpscaler;
     settings.values["cvar.bf_upscaler_mode"] = "quality";
     settings.values["upscaler_auto"] = "1";
     settings.values["install_defaults"] = "6";
@@ -7013,7 +7021,8 @@ void NewInstallDefaults(Settings& settings) {
     const bool high = preset == "High" || preset == "Ultra" ||
                       (preset.empty() && std::atof(settings.Get("cvar.native_x_renderer_shadow_scale", "0").c_str()) >= 2.0);
     for (const auto& [key, value] : GraphicsDefaults048(high)) settings.values[key] = value;
-    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis") settings.values["cvar.native_x_renderer_scaling"] = "fsr";
+    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis")
+      settings.values["cvar.native_x_renderer_scaling"] = kPresetUpscaler;
     settings.values["upscaler_auto"] = "1";
     settings.values["install_defaults"] = "7";
     settings.Save();
@@ -7070,7 +7079,7 @@ void NewInstallDefaults(Settings& settings) {
       {"cvar.native_grass", "true"}, {"cvar.native_grass_radius", "1440.000000"},
       // Upscaler AMD FSR 1 at Quality, King Kong's default (TekRantGaming, 11 Nov 2026, v0.2.1); NVIDIA NIS from the first
       // answer of an NVIDIA GPU that runs it (upscaler_auto, NoteNisSupport; 20 Nov 2026).
-      {"cvar.native_x_renderer_scaling", "fsr"}, {"cvar.bf_upscaler_mode", "quality"},
+      {"cvar.native_x_renderer_scaling", kPresetUpscaler}, {"cvar.bf_upscaler_mode", "quality"},  // macOS: MetalFX
       // Controls: camera response Modern. Gameplay: performance metrics off (the setting's own default).
       {"cvar.bf_camera_modern", "true"}, {"cvar.bf_performance_metrics", "off"}};
   for (const auto& [key, value] : kDefaults) settings.values[key] = value;
