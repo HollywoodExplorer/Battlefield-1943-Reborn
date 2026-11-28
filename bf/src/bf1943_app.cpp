@@ -9,6 +9,8 @@
 #include <imgui.h>
 
 #include <csignal>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <vector>
 
@@ -482,5 +484,15 @@ int Bf1943Main(Bf1943App& app, const rex::CLIArgList& args) {
   }
   native_x_renderer::StopPreGamePresenter();  // a launch that failed before the renderer started (else nothing to do)
   app.ReleaseTitleHooks();
+#if defined(__APPLE__)
+  // The process ends here, its static objects left as they are. Our detached threads (the weather's sounds, the world's
+  // sync, comms) run on while exit() destroys them, and on macOS a destroyed mutex refuses its next lock: libc++ throws
+  // and the quit ends in abort() (the weather's thread in the renderer's World(), an M4 Mac mini, 28 Nov 2026). The
+  // SDK's shutdown has stopped the game and flushed the log by now; our own open files are flushed here.
+  const int code = app.Shutdown();
+  std::fflush(nullptr);
+  std::_Exit(code);
+#else
   return app.Shutdown();
+#endif
 }
