@@ -7860,3 +7860,20 @@ GPU twenty times an RTX 4070 Ti) is left out of the shortest. Other platforms ar
 
 **Tested:** six starts (bench, Wake Island), every run of each logged: three on our patched MoltenVK 1.4.1, three on
 Homebrew's stock MoltenVK 1.4.2. Every run read 8.30 to 8.68 ms; the results 8.306 to 8.325 ms on both.
+
+## D260 — Pipelines compile on no more threads than this machine has, and its memory takes (2026-11-28, Claude for Battlefield 1943 Reborn)
+
+**Why:** the launcher's full CPU switch saved this machine's thread count as `native_x_renderer_compile_threads`, and
+any count above 0 was used as it was. A settings file taken to another machine kept the count: one made on a 16 thread
+M4 Max compiled on 16 threads on a 10 core M4 Mac mini and an 8 core M1 MacBook Air. Nothing weighed memory either,
+though a GPU's compiler holds a few hundred MB for one of the game's largest pipelines (Apple's ran out on the MSAA
+variants, D258).
+
+**What:** at the device's creation, a limit for this machine: its hardware threads, and one for each 512 MB of memory
+available beyond 1 GB left to the game (Windows: the physical memory available; Linux: MemAvailable; macOS: the free,
+inactive and speculative pages). Every value is held to it: 0 (D135's all but two threads, 4 to 16), a count, and the
+switch's new value -1 (all this machine takes). The switch saves -1, not a count, and a count saved before counts as
+the switch on. The log line says both: `pipelines compile on 14 threads (D135; this machine takes 16 now, D260)`.
+512 MB a thread is an estimate: a cold compile's peak measured on an 8 GB machine would set it better.
+
+**Tested:** an M4 Max (16 threads, 15.7 GB available): 0 compiled on 14 threads, -1 and 64 on 16.

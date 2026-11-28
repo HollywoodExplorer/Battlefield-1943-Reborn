@@ -917,7 +917,7 @@
     // toast or video over it.
     static const char* const kAbout = N_("Your graphics card is building every shader the game uses, once, so nothing stutters or pops "
                                          "in while you play. This happens after you install and after each update.");
-    const bool full = std::atoi(Cvar("native_x_renderer_compile_threads").c_str()) > 0;
+    const bool full = std::atoi(Cvar("native_x_renderer_compile_threads").c_str()) != 0;  // -1, or a count saved before
     Chrome(d, io, st, 0);
     Prompts(d, st, st.P(40, 720 - 26 - 40), {{kit::Button::kA, full ? TR("FULL CPU: ON") : TR("FULL CPU: OFF")}}, in, 16);
     const float fraction = p.loading && p.queued ? std::clamp(float(p.done) / float(p.queued), 0.0f, 1.0f) : -1.0f;
@@ -991,8 +991,8 @@
     StampCorner(d, st);
     if (in.accept) clicked = 0;
     if (clicked == 0) {
-      const unsigned all = std::max(4u, std::thread::hardware_concurrency());
-      SetCvar("native_x_renderer_compile_threads", full ? "0" : std::to_string(all));
+      // -1: all the threads of the machine it runs on, as many as its memory takes (D260), not a count from this one.
+      SetCvar("native_x_renderer_compile_threads", full ? "0" : "-1");
       REXLOG_INFO("BF launcher: full CPU for the shaders {}", full ? "off" : "on");
     }
   }
