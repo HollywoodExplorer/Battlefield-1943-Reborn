@@ -2806,6 +2806,16 @@
     if (!pm_hosting_) return;
     const double now = ImGui::GetTime();
     if (now - pm_read_at_ > 0.5) pm_read_at_ = now, pm_status_ = bf1943::ReadPrivateMatchStatus();
+    // Host online and the main backend does not answer (no internet: a Steam Deck away from home, playing with bots;
+    // or the backend down): the same match is hosted on LAN instead, with its own backend, as Host on LAN would. Only
+    // the browser and the players over the internet are missed.
+    if (!pm_lan_ && !pm_joining_ && pm_status_.state == "no backend") {
+      REXLOG_INFO("BF private match: the main backend ({}) does not answer: hosting on LAN instead", pm_status_.why);
+      EndPrivateMatch();
+      pm_lan_ = true;
+      HostPrivateMatch();
+      return;
+    }
     if (pm_joining_ && page_ == Page::kMain && MenuDriverStage() == 2) {
       REXLOG_INFO("BF private match: the player is back on the main menu: the match ends");
       EndPrivateMatch();
@@ -3881,15 +3891,20 @@
     const bf1943::PrivateMatchStatus& status = pm_status_;
     const double t = ImGui::GetTime() - pm_started_at_;
     std::string error;
-    if (!status.running && t > 3) error = "Your server stopped. Its log: user\\private_match\\server.log.";
-    else if (status.state == "no backend" && pm_lan_)
+#if defined(_WIN32)
+    static constexpr const char* kServerLog = "user\\private_match\\server.log";
+#else
+    static constexpr const char* kServerLog = "user/private_match/server.log";
+#endif
+    if (!status.running && t > 3) error = fmt::format("Your server stopped. Its log: {}.", kServerLog);
+    // (Host online without the main backend is hosted on LAN instead: PrivateMatchTick.)
+    else if (status.state == "no backend")
       error = "The LAN match could not start its own services: another program on this PC already uses TCP 18241, 18246 "
               "or 18250 (another match, or a test backend: the test launcher runs one). Close it and host again.";
-    else if (status.state == "no backend") error = "The main backend does not answer. Check your internet connection.";
     else if (status.state == "port in use")
       error = fmt::format("UDP {} is in use on this PC: another server runs here.", status.port);
     else if (status.state == "refused") error = "The main backend refused the match: " + status.why;
-    else if (t > 150) error = "Your server did not come up in time. Its log: user\\private_match\\server.log.";
+    else if (t > 150) error = fmt::format("Your server did not come up in time. Its log: {}.", kServerLog);
     std::vector<Cue> cues = {{kit::Button::kB, error.empty() ? "CANCEL" : "BACK"}};
     Prompts(d, st, st.P(48, 662), cues, in, 15);
     const bool registered = status.state == "registered";
