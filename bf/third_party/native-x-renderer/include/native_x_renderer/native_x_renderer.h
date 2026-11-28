@@ -33,6 +33,13 @@ inline constexpr int kVersionMinor = 6;
 // One line for the game's startup log: version and what the library does at this stage.
 const char* Describe();
 
+#if defined(__APPLE__)
+// macOS: the Vulkan loader beside the program (vulkan/lib), loaded once, with MoltenVK's driver file (vulkan/share/
+// vulkan/icd.d) named for it unless the environment names one; its handle, null if it did not load. What opens Vulkan
+// before the renderer does (the game's choice of GPU) takes the loader from here.
+void* MacVulkanLoader();
+#endif
+
 // The D3D entry points a game can report (calls.inc).
 enum class Call : uint8_t {
 #define NATIVE_X_RENDERER_CALL(id, arguments, flags) k##id,

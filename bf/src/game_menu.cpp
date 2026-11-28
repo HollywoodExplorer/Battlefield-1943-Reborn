@@ -326,14 +326,20 @@ void ApplyUpscaler(bool log, const std::string& nis_support) {
     if (log) REXLOG_INFO("BF upscaler: NVIDIA NIS does not run on this GPU (its last start found): AMD FSR 1 instead");
     scaling = "fsr";
   }
-  if (scaling == "fsr" || scaling == "nis") {
+#if !defined(__APPLE__)
+  if (scaling == "metalfx") {  // Apple MetalFX is macOS's (settings brought from a Mac)
+    rex::cvar::SetFlagByName("native_x_renderer_scaling", "fsr");
+    scaling = "fsr";
+  }
+#endif
+  if (scaling == "fsr" || scaling == "nis" || scaling == "metalfx") {
     const std::string mode = rex::cvar::GetFlagByName("bf_upscaler_mode");
     const double ratio = UpscalerRatio(mode);
     rex::cvar::SetFlagByName("native_x_renderer_upscale_ratio", fmt::format("{:.6f}", ratio));
     rex::cvar::SetFlagByName("native_x_renderer_sharpness", "-1");
     if (log)
       REXLOG_INFO("BF upscaler: {} at {} (the display's size over {:.1f}, never below 720p), its own sharpening",
-                  scaling == "fsr" ? "AMD FSR 1" : "NVIDIA NIS", mode, ratio);
+                  scaling == "fsr" ? "AMD FSR 1" : scaling == "nis" ? "NVIDIA NIS" : "Apple MetalFX", mode, ratio);
     return;
   }
   if (scaling != "bilinear") rex::cvar::SetFlagByName("native_x_renderer_scaling", "bilinear");
@@ -707,7 +713,12 @@ ShaderProgressFn FindShaderProgress() {
     if (HMODULE m = GetModuleHandleA((std::string("rexgpu-") + name + ".dll").c_str()))
       if (auto f = reinterpret_cast<ShaderProgressFn>(GetProcAddress(m, "rex_gpu_shader_storage_progress"))) return f;
 #else
-    if (void* m = dlopen((std::string("librexgpu-") + name + ".so").c_str(), RTLD_NOW | RTLD_NOLOAD)) {
+#if defined(__APPLE__)
+    constexpr const char* kLibrarySuffix = ".dylib";
+#else
+    constexpr const char* kLibrarySuffix = ".so";
+#endif
+    if (void* m = dlopen((std::string("librexgpu-") + name + kLibrarySuffix).c_str(), RTLD_NOW | RTLD_NOLOAD)) {
       auto f = reinterpret_cast<ShaderProgressFn>(dlsym(m, "rex_gpu_shader_storage_progress"));
       dlclose(m);
       if (f) return f;
@@ -4259,13 +4270,21 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                           "In a strong storm's wind the view shakes lightly and its edges blur, while you are on foot "
                           "and outside (not in a vehicle or under a roof). Off, the view stays still. Applies at once.",
                           "native_x_renderer_storm_sway"));
-    rows.push_back(Choice("Image", "MSAA",
-                          "Draws the edges of everything in the world with 2 or 4 samples in each pixel, so thin "
-                          "distant things (masts, power lines, railings) stay whole instead of breaking into dots, "
-                          "and edges are smoother. Works together with Antialiasing above. Costs frame rate and "
-                          "video memory, 4x more than 2x; the first minutes after a change can stutter while the "
-                          "game's shaders are prepared again. Applies at once.",
-                          "native_x_renderer_msaa", {{"Off", "1"}, {"2x", "2"}, {"4x", "4"}}));
+    SettingRow msaa = Choice("Image", "MSAA",
+                             "Draws the edges of everything in the world with 2 or 4 samples in each pixel, so thin "
+                             "distant things (masts, power lines, railings) stay whole instead of breaking into dots, "
+                             "and edges are smoother. Works together with Antialiasing above. Costs frame rate and "
+                             "video memory, 4x more than 2x; the first minutes after a change can stutter while the "
+                             "game's shaders are prepared again. Applies at once.",
+                             "native_x_renderer_msaa", {{"Off", "1"}, {"2x", "2"}, {"4x", "4"}});
+#if defined(__APPLE__)
+    // 27 Nov 2026 (NativeXRenderer D258): no MSAA on a Mac, the renderer draws without it whatever is set.
+    msaa.options = {"Off"};
+    msaa.index = 0;
+    msaa.disabled = true;
+    msaa.note = "Not on a Mac: Apple's shader compiler cannot build the game's shaders with MSAA.";
+#endif
+    rows.push_back(msaa);
     // The Upscaling section (13 Nov 2026): the temporal upscalers, their mode and their own sharpness. They work on
     // the 3D view before the game's post-processing, with the picture's motion, so they also steady shimmer that the
     // antialiasing above cannot. Not offered since 0.4.4 (kTemporalUpscalers): FSR 1 and NIS below stay.
@@ -4315,16 +4334,22 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     std::string scaling = Cvar("native_x_renderer_scaling");
     const bool nis_offered = settings_.Get("nis_support", "") == "1";
     if (scaling == "nis" && !nis_offered) scaling = "fsr";
-    const bool upscaler = scaling == "fsr" || scaling == "nis";
+    const bool upscaler = scaling == "fsr" || scaling == "nis" || scaling == "metalfx";
     {
       std::vector<std::pair<std::string, std::string>> choices = {{"Off", "bilinear"}, {"AMD FSR 1", "fsr"}};
       if (nis_offered) choices.push_back({"NVIDIA NIS", "nis"});
+#if defined(__APPLE__)
+      // Apple MetalFX (NativeXRenderer's metalfx.h): Apple's own scaler, on every Mac this game runs on.
+      choices.push_back({"Apple MetalFX", "metalfx"});
+      const char* which = "AMD FSR 1 and Apple MetalFX work on this Mac; MetalFX is Apple's own, made for its GPUs. ";
+#else
+      const char* which = nis_offered ? "AMD FSR 1 and NVIDIA Image Scaling (NIS) work on any graphics card. "
+                                      : "AMD FSR 1 works on any graphics card. ";
+#endif
       SettingRow r = Choice("Upscaling", "Spatial upscaler",
                             std::string("Scales the picture up to your screen and sharpens it, for a clearer image when "
                                         "the game draws fewer pixels than your screen has. ") +
-                                (nis_offered ? "AMD FSR 1 and NVIDIA Image Scaling (NIS) work on any graphics card. "
-                                             : "AMD FSR 1 works on any graphics card. ") +
-                                "Off draws the game at your display's resolution. Applies at the next start.",
+                                which + "Off draws the game at your display's resolution. Applies at the next start.",
                             "native_x_renderer_scaling", choices);
       if (Cvar("native_x_renderer_scaling") == "nis" && !nis_offered) r.index = 1;  // runs as FSR 1 here
       // The player's own pick: no automatic NVIDIA NIS after it (upscaler_auto, NoteNisSupport).
@@ -4596,6 +4621,15 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                               });
       if (!mnk) veh.disabled = true, veh.note = mnk_note;
       rows.push_back(veh);
+#if defined(__APPLE__)
+      SettingRow raw = Toggle("Keyboard & mouse", "Raw mouse input",
+                              "On: the camera follows the mouse's own movement, without macOS's pointer acceleration, so "
+                              "a hand movement always turns it the same distance. Off: macOS's pointer speed and "
+                              "acceleration apply.",
+                              "bf_mouse_raw");
+      if (!mnk) raw.disabled = true, raw.note = mnk_note;
+      rows.push_back(raw);
+#endif
       SettingRow aim = Toggle("Keyboard & mouse", "Aim",
                               "Hold: keep the right mouse button held to aim. Toggle: click once to aim and again to "
                               "stop. The controller has its own choice.",
@@ -6590,6 +6624,16 @@ void LoadMenuFonts(ImFontAtlas* atlas) {
   g_fonts.item = add("segoeui.ttf", 32);
   g_fonts.body = add("segoeui.ttf", 22);
   g_fonts.bold = add("seguisb.ttf", 32);
+#elif defined(__APPLE__)
+  // Every Mac has Arial among the system's supplemental fonts: the plain lettering, as Liberation Sans is on Linux.
+  const fs::path dir = "/System/Library/Fonts/Supplemental";
+  std::error_code ec;
+  if (fs::exists(dir / "Arial.ttf", ec) && fs::exists(dir / "Arial Bold.ttf", ec)) {
+    g_fonts.item = atlas->AddFontFromFileTTF((dir / "Arial.ttf").c_str(), 32);
+    g_fonts.body = atlas->AddFontFromFileTTF((dir / "Arial.ttf").c_str(), 22);
+    g_fonts.bold = atlas->AddFontFromFileTTF((dir / "Arial Bold.ttf").c_str(), 32);
+  }
+  if (!g_fonts.item) REXLOG_INFO("BF menu fonts: no Arial in {}: Oswald instead", dir.string());
 #else
   // Linux has none of Windows' fonts, and every distribution keeps its own in its own folders: the plain lettering
   // (the server message and chat boxes, the performance overlay) is the first of these families found under

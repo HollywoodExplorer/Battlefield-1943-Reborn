@@ -467,6 +467,8 @@ std::unique_lock<std::mutex> Lock(RecordedDraws& r) {
     if (r.mutex.try_lock()) return std::unique_lock<std::mutex>(r.mutex, std::adopt_lock);
 #if defined(__x86_64__)
     __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __builtin_arm_yield();
 #endif
   }
   return std::unique_lock<std::mutex>(r.mutex);

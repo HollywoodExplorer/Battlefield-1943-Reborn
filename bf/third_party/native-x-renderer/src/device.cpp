@@ -5,6 +5,7 @@
 
 #include "queries.h"
 
+#include <native_x_renderer/native_x_renderer.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
@@ -21,6 +22,14 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+
+#include <filesystem>
+#include <system_error>
+#endif
 
 #include "EngineFactoryVk.h"
 #include "CommandQueue.h"
@@ -49,6 +58,8 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
 #endif
 
 // D172: DiligentCore's dynamic heap, host-visible system memory held for the whole run (resident: it is mapped and
@@ -73,6 +84,11 @@ void ApplyCompilePriority(uint64_t thread, bool low) {
   SetThreadPriority(reinterpret_cast<HANDLE>(thread), low ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL);
 #elif defined(__linux__)
   setpriority(PRIO_PROCESS, id_t(thread), low ? 5 : 0);  // a thread's own nice value on Linux
+#elif defined(__APPLE__)
+  // macOS: another thread's priority is set with pthread_setschedparam. 31 is the default the game's threads run at.
+  sched_param param{};
+  param.sched_priority = low ? 20 : 31;
+  pthread_setschedparam(reinterpret_cast<pthread_t>(thread), SCHED_OTHER, &param);
 #else
   (void)thread, (void)low;
 #endif
@@ -88,6 +104,8 @@ void RegisterCompileThread() {
   thread = reinterpret_cast<uint64_t>(handle);
 #elif defined(__linux__)
   thread = uint64_t(syscall(SYS_gettid));
+#elif defined(__APPLE__)
+  thread = reinterpret_cast<uint64_t>(pthread_self());
 #endif
   std::lock_guard<std::mutex> lock(g_compile_threads_mutex);
   g_compile_threads.push_back(thread);
@@ -196,8 +214,41 @@ namespace {
 void InstallRaceCheck(Recorder* recorder, VkDevice device);  // D229 (below)
 }  // namespace
 
+#if defined(__APPLE__)
+// DiligentCore's volk opens the loader by its bare name, which finds only a loader already loaded. Under SDK v0.10 the
+// SDK's own Vulkan presenter loaded it first; under v0.11 nothing does before this renderer, and DiligentCore could not
+// load Vulkan.
+void* MacVulkanLoader() {
+  static void* const loader = []() -> void* {
+    char buffer[4096];
+    uint32_t size = sizeof(buffer);
+    if (_NSGetExecutablePath(buffer, &size) != 0) return nullptr;
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::canonical(buffer, ec).parent_path() / "vulkan";
+    const std::filesystem::path icd = dir / "share" / "vulkan" / "icd.d" / "MoltenVK_icd.json";
+    if (std::filesystem::exists(icd, ec)) {
+      setenv("VK_DRIVER_FILES", icd.c_str(), 0);
+      setenv("VK_ICD_FILENAMES", icd.c_str(), 0);
+    }
+    // Metal compiles only a few shaders at once unless asked for more, and MoltenVK does not ask: the compile threads
+    // then sit waiting on Metal's compiler, and a first start's pipelines took minutes with the cores nearly idle.
+    setenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1", 0);
+    const std::filesystem::path path = dir / "lib" / "libvulkan.1.dylib";
+    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (!handle)
+      REXLOG_WARN("[native_x_renderer] the Vulkan loader beside the program did not load ({}): {}", path.string(),
+                  dlerror());
+    return handle;
+  }();
+  return loader;
+}
+#endif
+
 bool Device::Create(void* native_window, bool half_precision) {
   window_ = native_window;
+#if defined(__APPLE__)
+  MacVulkanLoader();
+#endif
   IEngineFactoryVk* factory = GetEngineFactoryVk();
   if (!factory) {
     REXLOG_ERROR("[native_x_renderer] no DiligentCore Vulkan factory");
@@ -291,6 +342,16 @@ bool Device::Create(void* native_window, bool half_precision) {
   create_info.DynamicHeapSize = uint32_t(std::clamp(REXCVAR_GET(native_x_renderer_dynamic_heap_mb), 8, 1024)) << 20;
   create_info.DynamicHeapPageSize = 1 << 20;
   IDeviceContext* contexts[1] = {};
+#if defined(__APPLE__)
+  // Apple MetalFX (metalfx.h) takes Metal's own objects: MoltenVK hands out the Metal texture behind an image and the
+  // Metal command queue behind a queue through VK_EXT_metal_objects.
+  static std::vector<const char*> device_extensions;
+  device_extensions.assign(create_info.ppDeviceExtensionNames,
+                           create_info.ppDeviceExtensionNames + create_info.DeviceExtensionCount);
+  device_extensions.push_back("VK_EXT_metal_objects");
+  create_info.ppDeviceExtensionNames = device_extensions.data();
+  create_info.DeviceExtensionCount = uint32_t(device_extensions.size());
+#endif
   // Intel XeSS as the antialiasing (xess_*): the device made with the extensions it needs (xess.h); made without
   // them when that fails.
   if (rex::cvar::GetFlagByName("native_x_renderer_antialiasing").rfind("xess", 0) == 0) {
@@ -380,6 +441,11 @@ bool Device::CreateSwapChain() {
   if (std::getenv("NXR_FRAME_DUMP")) swap_chain_desc.Usage |= SWAP_CHAIN_USAGE_COPY_SOURCE;  // DumpFrame
 #ifdef _WIN32
   Win32NativeWindow window{static_cast<HWND>(window_)};
+#elif defined(__APPLE__)
+  // macOS: the SDL window's Metal view; DiligentCore's Vulkan swap chain makes a VkSurface on it through MoltenVK.
+  const auto* host = static_cast<const HostWindow*>(window_);
+  MacOSNativeWindow window{host->metal_view};
+  if (host->pixel_size) swap_chain_desc.Width = host->pixel_size(false), swap_chain_desc.Height = host->pixel_size(true);
 #else
   // Linux: Wayland when the window has a Wayland surface, else X11 (Xlib: display and window id).
   const auto* host = static_cast<const HostWindow*>(window_);

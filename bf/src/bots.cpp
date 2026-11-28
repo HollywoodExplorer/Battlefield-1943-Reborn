@@ -68,6 +68,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #endif
 
 #include <rex/cvar.h>
@@ -98,6 +101,9 @@ void Rally(const Who& leader);
 }  // namespace bf1943::botchat
 namespace bf1943 {
 std::string CapturePointTitle(const std::string& name);  // capture_points.cpp: "Village" for CQ_MP_BASE_CANAL_VILLAGE
+#if defined(__APPLE__)
+std::filesystem::path ExecutableDir();                     // shader_prep.cpp: the program's own folder
+#endif
 }
 REXCVAR_DECLARE(std::string, user_data_root);
 REXCVAR_DECLARE(int32_t, bf_gm_max_players);  // gm_host.cpp: the most players a match holds
@@ -218,7 +224,30 @@ bool Readable(uint32_t address, uint32_t size) {
   return bf1943::GuestCommittedReadable(memory, address, size);  // guest_readable.h (was a QueryRegionInfo walk)
 }
 
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+// macOS: the guest's 4 GB as the process maps it (mach_vm_region, region by region), readable ranges only, in guest
+// addresses. The same answer as Linux's /proc/self/maps below.
+std::vector<std::pair<uint64_t, uint64_t>> GuestHostRanges(const uint8_t* base) {
+  std::vector<std::pair<uint64_t, uint64_t>> ranges;
+  const uint64_t b = reinterpret_cast<uint64_t>(base);
+  mach_vm_address_t at = b;
+  while (at < b + 0x100000000ull) {
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info{};
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    if (mach_vm_region(mach_task_self(), &at, &size, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info),
+                       &count, &object) != KERN_SUCCESS)
+      break;
+    const uint64_t lo = at, hi = at + size;
+    at = hi;
+    if (lo >= b + 0x100000000ull) break;
+    if (!(info.protection & VM_PROT_READ) || hi <= b) continue;
+    ranges.push_back({std::max<uint64_t>(lo, b) - b, std::min<uint64_t>(hi, b + 0x100000000ull) - b});
+  }
+  return ranges;
+}
+#elif !defined(_WIN32)
 // Linux: the guest's 4 GB as the process maps it (/proc/self/maps), readable ranges only, in guest addresses (read at
 // each call: the level's scans and its kits' checks, a few times a level).
 std::vector<std::pair<uint64_t, uint64_t>> GuestHostRanges(const uint8_t* base) {
@@ -1254,6 +1283,8 @@ std::filesystem::path ProgramDir() {
   wchar_t p[MAX_PATH * 2] = {};
   const DWORD n = GetModuleFileNameW(nullptr, p, DWORD(std::size(p)));
   return n ? std::filesystem::path(p).parent_path() : std::filesystem::path();
+#elif defined(__APPLE__)
+  return bf1943::ExecutableDir();  // macOS has no /proc
 #else
   std::error_code ec;
   const std::filesystem::path p = std::filesystem::read_symlink("/proc/self/exe", ec);

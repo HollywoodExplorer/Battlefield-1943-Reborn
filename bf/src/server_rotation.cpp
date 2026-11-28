@@ -83,7 +83,9 @@ struct State {
   Clock::time_point due{}, first_tick{};
   Clock::time_point changed_at{};  // our last level change, and the level it left (a restart of it just after: dropped)
   std::string changed_from;
-} g;
+};
+// Never destroyed: the GM host's detached thread asks for the current map until the process ends (gm_host.cpp).
+State& g = *new State;
 
 std::string LevelOf(std::string key) {
   key.erase(0, key.find_first_not_of(" \t"));

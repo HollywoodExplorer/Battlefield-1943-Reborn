@@ -62,6 +62,9 @@
 #include <rex/ui/window.h>
 #if !defined(_WIN32)
 #include <SDL3/SDL.h>
+#if defined(__APPLE__)
+#include <SDL3/SDL_metal.h>
+#endif
 #endif
 
 #include "Query.h"
@@ -1541,6 +1544,22 @@ double TicksMs(uint64_t ticks) {
   }();
   return double(ticks) * ms_per_tick;
 }
+#elif defined(__aarch64__)
+// arm64 (Apple Silicon): the generic timer's virtual count, readable from user mode like the TSC, at the fixed
+// frequency in CNTFRQ_EL0 (24 MHz on Apple Silicon): no calibration loop needed.
+uint64_t Ticks() {
+  uint64_t v;
+  asm volatile("mrs %0, cntvct_el0" : "=r"(v));
+  return v;
+}
+double TicksMs(uint64_t ticks) {
+  static const double ms_per_tick = [] {
+    uint64_t f;
+    asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    return 1000.0 / double(f);
+  }();
+  return double(ticks) * ms_per_tick;
+}
 #else
 uint64_t Ticks() { return uint64_t(Pacing::Clock::now().time_since_epoch().count()); }
 double TicksMs(uint64_t ticks) { return Pacing::Ms(Pacing::Clock::duration(ticks)); }
@@ -1609,7 +1628,18 @@ namespace {
 // writes a target takes its one-sample texture, after MsaaRead or MsaaWrite here. Not with a reduced view (D49).
 uint32_t MsaaSetting() {
   const int32_t v = REXCVAR_GET(native_x_renderer_msaa);
+#if defined(__APPLE__)
+  // D258: none on Apple GPUs. Metal's shader compiler runs out of memory on the shadow receivers' pixel shaders compiled
+  // for MSAA (2x as 4x), and their draws go missing.
+  static bool said = false;
+  if (v > 1 && !said) {
+    said = true;
+    REXLOG_WARN("[native_x_renderer] MSAA {}x is not available on this GPU (D258): drawn without", v);
+  }
+  return 1;
+#else
   return g_reduced ? 1 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
+#endif
 }
 
 // The one-sample texture brought up to date from the twin: the colour's samples averaged, the depth's first taken.
@@ -4850,7 +4880,7 @@ class GpuBenchmark {
     QueryDataDuration data;
     if (query_->GetData(&data, sizeof(data), true) && data.Frequency) {
       const double ms = double(data.Duration) * 1000.0 / double(data.Frequency);
-      best_ms_ = best_ms_ < 0 ? ms : std::min(best_ms_, ms);
+      if (Plausible(ms)) best_ms_ = best_ms_ < 0 ? ms : std::min(best_ms_, ms);
       // The next run's work about 40 ms of this GPU's (four dispatches timed, the rest before them untimed): enough to
       // keep any GPU busy between frames, so its clock rises to its full (partly busy, an RTX 4070 Ti stayed at 1.3 to
       // 1.6 GHz of its 2.8, run ad3, and a slower GPU, busy throughout, would have looked faster than it is); never a
@@ -4935,6 +4965,16 @@ void main() {
     qd.Type = QUERY_TYPE_DURATION;
     device->CreateQuery(qd, &query_);
     if (!src_ || !dst_ || !query_) return false;
+#if defined(__APPLE__)
+    BufferDesc mark;
+    mark.Name = "NativeXRenderer GPU benchmark encoder break";
+    mark.Size = 16;
+    mark.Usage = USAGE_DEFAULT;
+    mark.BindFlags = BIND_UNORDERED_ACCESS;
+    mark.Mode = BUFFER_MODE_RAW;
+    device->CreateBuffer(mark, nullptr, &mark_);
+    if (!mark_) return false;
+#endif
     pso_->CreateShaderResourceBinding(&srb_, true);
     if (!srb_) return false;
     if (auto* v = srb_->GetVariableByName(SHADER_TYPE_COMPUTE, "g_src")) v->Set(src_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
@@ -4949,16 +4989,38 @@ void main() {
     // Outside the timing first, the rest of the run's burst (the caches, and the clock rising: with one, on a GPU idling
     // in the game's start, a run read 5.85 ms on one start and 11.45 on the next, run smoke123).
     for (int i = 4; i < burst_; ++i) context->DispatchCompute(groups);
+    EncoderBreak(context);
     context->BeginQuery(query_);
     for (int i = 0; i < 4; ++i) context->DispatchCompute(groups);
     context->EndQuery(query_);
+    EncoderBreak(context);
+  }
+  // D259 (macOS): a run that read less than any GPU takes is a timestamp out of place, not a time, and the shortest run
+  // is the result (two of four starts on an M4 Max each had one run of 0.002 ms among sixteen of 8.3). 0.25 ms would
+  // be a GPU twenty times an RTX 4070 Ti's speed.
+  static bool Plausible([[maybe_unused]] double ms) {
+#if defined(__APPLE__)
+    return ms >= 0.25;
+#else
+    return true;
+#endif
+  }
+  // D259: Apple GPUs take a timestamp only where a Metal encoder ends, and MoltenVK writes one at the end of the encoder open
+  // when it was asked for: the query's start and end fell in the dispatches' one compute encoder and read the same
+  // moment (0.002 ms; an RTX 4070 Ti takes 5.58). A copy is an encoder of its own (a blit), so one on each side puts
+  // the start before the timed dispatches and the end after them. Elsewhere nothing.
+  void EncoderBreak([[maybe_unused]] IDeviceContext* context) {
+#if defined(__APPLE__)
+    static constexpr uint32_t kZero[4] = {};
+    context->UpdateBuffer(mark_, 0, sizeof(kZero), kZero, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+#endif
   }
   void Finish(double ms) {
     result_ms_ = ms;
     done_.store(true);
     REXLOG_INFO("[native_x_renderer] GPU benchmark (D150): {:.3f} ms (an RTX 4070 Ti takes about {:.3f})", ms,
                 kReferenceMs);
-    pso_.Release(), srb_.Release(), src_.Release(), dst_.Release(), query_.Release();
+    pso_.Release(), srb_.Release(), src_.Release(), dst_.Release(), query_.Release(), mark_.Release();
   }
 
  public:
@@ -4975,6 +5037,7 @@ void main() {
   RefCntAutoPtr<IShaderResourceBinding> srb_;
   RefCntAutoPtr<ITexture> src_, dst_;
   RefCntAutoPtr<IQuery> query_;
+  RefCntAutoPtr<IBuffer> mark_;  // EncoderBreak's (macOS)
 } g_gpu_benchmark;
 
 // Shows the composed frame: the swap chain's Present, the frame fence, the pacing. Present ends DiligentCore's
@@ -5269,11 +5332,14 @@ struct ReplaySlot {
   std::atomic<uint32_t> state{kReplayIdle}, pending{0};
   std::atomic<bool> credited{false};
 };
-std::vector<ReplaySlot*> g_replay_slots;
+// What the replay workers use is never destroyed: they are detached and run until the process ends, and at an exit
+// that runs the static destructors (a quit by signal) a worker waking locked a destroyed mutex, which macOS reports
+// (std::system_error from mutex::lock: the program aborted).
+std::vector<ReplaySlot*>& g_replay_slots = *new std::vector<ReplaySlot*>;
 std::atomic<uint64_t> g_replays_dispatched{0}, g_replays_enqueued{0};
 std::atomic<uint32_t> g_replay_burst{0}, g_replay_sleepers{0}, g_replay_wake{0};
-std::mutex g_replay_mutex;
-std::condition_variable g_replay_cv;
+std::mutex& g_replay_mutex = *new std::mutex;
+std::condition_variable& g_replay_cv = *new std::condition_variable;
 std::vector<uint32_t> g_replay_carry;
 const StateTracker::Program* g_replay_programs[2] = {};
 const uint8_t* g_replay_base = nullptr;
@@ -5678,10 +5744,24 @@ void WaitForFullscreenSize(rex::ui::Window* window, Device& device) {
               synced ? "synced" : "SDL_SyncWindow timed out");
   device.swap_chain()->Resize(uint32_t(width), uint32_t(height));
 }
+#if defined(__APPLE__)
+SDL_MetalView g_metal_view = nullptr;
+#endif
 void* LinuxHostWindow(rex::ui::Window* window) {
   static HostWindow host;
   SDL_Window* sdl = window ? window->sdl_window() : nullptr;
   if (!sdl) return nullptr;
+#if defined(__APPLE__)
+  // macOS: MoltenVK draws to the CAMetalLayer of a Metal view on the window, made once and kept for the run: the
+  // pages' presenter before the game (PreGameHostWindow) and the renderer after it draw to the same one.
+  host = HostWindow{};
+  if (!g_metal_view) g_metal_view = SDL_Metal_CreateView(sdl);
+  if (!g_metal_view) {
+    REXLOG_ERROR("[native_x_renderer] no Metal view on the game window: {}", SDL_GetError());
+    return nullptr;
+  }
+  host.metal_view = g_metal_view;
+#else
   const SDL_PropertiesID props = SDL_GetWindowProperties(sdl);
   host = HostWindow{};
   host.display = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
@@ -5692,10 +5772,12 @@ void* LinuxHostWindow(rex::ui::Window* window) {
     host.x11_window = uint32_t(SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
     if (!host.display || !host.x11_window) return nullptr;
   }
+#endif
   g_host_window = window;
   host.pixel_size = HostPixelSize;
   host.real_pixel_size = HostRealPixelSize;
-  REXLOG_INFO("[native_x_renderer] the game window is on {}", host.wayland_surface ? "Wayland" : "X11");
+  REXLOG_INFO("[native_x_renderer] the game window is on {}",
+              host.metal_view ? "Metal" : host.wayland_surface ? "Wayland" : "X11");
   return &host;
 }
 }  // namespace

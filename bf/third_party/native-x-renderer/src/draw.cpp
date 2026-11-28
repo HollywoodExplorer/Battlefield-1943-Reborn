@@ -33,6 +33,7 @@
 #include <rex/system/kernel_state.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <bit>
 #include <cmath>
@@ -55,6 +56,7 @@
 REXCVAR_DEFINE_INT32(native_x_renderer_draw_log, 0, "NativeXRenderer",
                      "Bring-up: log the first N draws NativeXRenderer processes (primitive, indices, shaders)");
 REXCVAR_DECLARE(int32_t, anisotropic_override);  // the SDK's: forced anisotropic filtering (textures.cpp)
+REXCVAR_DECLARE(bool, native_x_renderer_soft_shadows_alpha_tested);  // shadows.cpp (D256)
 REXCVAR_DEFINE_STRING(native_x_renderer_alpha_to_coverage, "blend", "NativeXRenderer",
                       "Alpha to coverage on targets without MSAA (D69, D114): auto (blend on surfaces the game draws "
                       "with MSAA, dither on those it draws at 1x), blend (the color blended by its alpha, depth written "
@@ -421,11 +423,23 @@ bool DrawPath::Initialize(Device& device, rg::RegisterFile& registers, rex::memo
 
 void DrawPath::OpenStorage(const std::filesystem::path& storage) {
   IRenderDevice* render_device = device_->device();
+  std::vector<uint8_t> blob;  // the cache's data
+#if defined(__APPLE__)
+  // No pipeline cache on macOS. MoltenVK's holds one lock over the whole cache while it translates each shader and
+  // compiles it into a Metal library, so the compile threads made their shaders one at a time (a first start: 2839
+  // pipelines in 334 s, the cores mostly idle). Without it each shader module has a lock of its own, and the
+  // compiled shaders are kept by Metal's own cache, which a cache of ours would only repeat as MSL text.
+  // D257: the pipelines Metal could not compile here, beside the records (the cache folder goes at every update).
+  {
+    std::filesystem::path failed = storage;
+    failed += ".metal-failed";
+    pipelines_->SetFailedList(failed);
+  }
+#else
   // DiligentCore's pipeline cache: the driver's binaries of the pipelines compiled before. Vulkan ignores
   // data from another device or driver.
   pipeline_cache_path_ = storage;
   pipeline_cache_path_ += ".vkcache";
-  std::vector<uint8_t> blob;
   {
     std::ifstream file(pipeline_cache_path_, std::ios::binary);
     if (file) blob.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -441,6 +455,7 @@ void DrawPath::OpenStorage(const std::filesystem::path& storage) {
   // start that met none in play never wrote the cache.
   cache_was_empty_ = blob.empty();
   if (pipeline_cache_) pipelines_->SetCache(pipeline_cache_);
+#endif
 
   // The shaders and pipelines of earlier runs: analyzed now, translated by the workers, and the pipelines
   // created as their shaders get ready (PrepareStored, every frame).
@@ -472,7 +487,18 @@ void DrawPath::OpenStorage(const std::filesystem::path& storage) {
   }
   // Records from a device with D24_UNORM_S8_UINT depth, on one without it: its draws ask for the fallback (D103).
   const bool depth_unorm24 = DepthUnorm24Supported(render_device);
+#if defined(__APPLE__)
+  size_t multisampled = 0;
+#endif
   for (const auto& record : pipelines) {
+#if defined(__APPLE__)
+    // D258: no MSAA on Apple GPUs (renderer.cpp's MsaaSetting), so no draw takes a multisampled pipeline; and compiling
+    // the shared list's (other players' MSAA) failed for the largest, after minutes of Metal's retries.
+    if (record.state.samples > 1) {
+      ++multisampled;
+      continue;
+    }
+#endif
     // D137: an object motion pipeline: kept apart until a draw asks for object motion.
     if (record.pixel_hash == PipelineStorage::kMotionPixelHash) {
       Stored stored{shaders_->Find(xenos::ShaderType::kVertex, record.vertex_hash), record.vertex_modification,
@@ -510,6 +536,12 @@ void DrawPath::OpenStorage(const std::filesystem::path& storage) {
   REXLOG_INFO("[native_x_renderer] pipeline storage {}: {} shaders, {} translations and {} pipelines from earlier runs; "
               "pipeline cache {} KB",
               records.string(), shaders.size(), translations.size(), pipelines.size(), blob.size() >> 10);
+#if defined(__APPLE__)
+  if (multisampled) {
+    REXLOG_INFO("[native_x_renderer] {} stored multisampled pipelines left out: no MSAA on this GPU (D258)",
+                multisampled);
+  }
+#endif
 }
 
 // D134: the stored pipelines' progress at start, for a game's setup screen (StorageProgress): read on any thread.
@@ -537,6 +569,7 @@ void DrawPath::PublishStoredProgress() {
       ++i;
       continue;
     }
+    if (p->pso) pipelines_->CompileFailed(*p);  // a failure logged (and on macOS listed, D257) without a draw
     ++stored_done_;
     stored_compiling_[i] = stored_compiling_.back();
     stored_compiling_.pop_back();
@@ -566,8 +599,16 @@ void DrawPath::PrepareStored() {
   if (stored_.empty()) return;
   // A bounded number per frame: each creation is quick (DiligentCore compiles them on its threads).
   constexpr uint32_t kPerFrame = 64;
+#if defined(__APPLE__)
+  // And on macOS no more than kInFlight still compiling: the pool takes its work first come, first served, so with
+  // every stored pipeline queued at once a pipeline the screen needs now waited behind all of them (with Metal's cache
+  // cold, minutes of missing draws: the logos, a red window). Topped up every frame, the threads stay as busy.
+  constexpr size_t kInFlight = 64;
+#else
+  constexpr size_t kInFlight = SIZE_MAX;
+#endif
   uint32_t created = 0;
-  for (size_t i = 0; i < stored_.size() && created < kPerFrame;) {
+  for (size_t i = 0; i < stored_.size() && created < kPerFrame && stored_compiling_.size() < kInFlight;) {
     Stored& s = stored_[i];
     bool vertex_pending = false, pixel_pending = false;
     if (s.motion) {
@@ -3957,7 +3998,11 @@ void DrawPath::FillSystemConstants(const DrawContext& draw) {
     std::memcpy(&c.color_exp_bias[i], &bits, sizeof(bits));
   }
   // D197: the soft shadows' numbers (0 with them off: the game's own filter).
-  std::memcpy(c.soft_shadow, soft_shadow_, sizeof(c.soft_shadow));
+  // D256: not on the game's alpha tested draws, unless asked for.
+  if (colorcontrol.alpha_test_enable && !REXCVAR_GET(native_x_renderer_soft_shadows_alpha_tested))
+    std::memset(c.soft_shadow, 0, sizeof(c.soft_shadow));
+  else
+    std::memcpy(c.soft_shadow, soft_shadow_, sizeof(c.soft_shadow));
 }
 
 uint32_t DrawPath::TakePackedRead() { return textures_->TakePackedRead(); }

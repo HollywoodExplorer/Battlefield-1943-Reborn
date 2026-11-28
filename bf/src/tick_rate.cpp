@@ -31,7 +31,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#else
+#elif !defined(__APPLE__)
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -39,6 +39,9 @@
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
+#if defined(__APPLE__)
+#include <rex/memory/virtual_memory.h>  // GetPageSize, Protect
+#endif
 
 // A player's game takes the rate of the server it joins: SetTickRate, before the game's timers are made (a join
 // from the launcher); once they are made the rate is the run's, and a server of another rate is joined by starting
@@ -68,6 +71,16 @@ bool WriteReadOnly(uint8_t* host, uint32_t bits) {
   host[0] = uint8_t(bits >> 24), host[1] = uint8_t(bits >> 16), host[2] = uint8_t(bits >> 8), host[3] = uint8_t(bits);
   DWORD unused = 0;
   VirtualProtect(host, 4, old, &unused);
+  return true;
+#elif defined(__APPLE__)
+  // The host's page is put back as it was, not made read only: on Apple Silicon it is 16 KB, four of the game's
+  // pages, and one of the others can be a writable one.
+  const size_t page = rex::memory::GetPageSize();
+  uint8_t* start = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(host) & ~uintptr_t(page - 1));
+  rex::memory::PageAccess old;
+  if (!rex::memory::Protect(start, page, rex::memory::PageAccess::kReadWrite, &old)) return false;
+  host[0] = uint8_t(bits >> 24), host[1] = uint8_t(bits >> 16), host[2] = uint8_t(bits >> 8), host[3] = uint8_t(bits);
+  rex::memory::Protect(start, page, old);
   return true;
 #else
   const long page = sysconf(_SC_PAGESIZE);
