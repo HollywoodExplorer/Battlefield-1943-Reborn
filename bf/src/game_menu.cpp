@@ -778,6 +778,9 @@ class GameMenu final : public rex::ui::ImGuiDialog {
 #if defined(BF_DEV_TOOLS)
     if (!shader_progress_) {  // BF_MENU_PAGE / BF_MENU_TAB at once when there is no shader screen (screenshots)
       if (const char* v = std::getenv("BF_MENU_PAGE"); v && std::string(v) == "settings") page_ = Page::kSettings;
+      // BF_MENU_PAGE=private_match (tests, issue 99): Custom Match, its MATCH TIME row chosen.
+      if (const char* v = std::getenv("BF_MENU_PAGE"); v && std::string(v) == "private_match")
+        LoadPrivateMatchChoices(), page_ = Page::kPrivateMatch, pm_row_ = kPmTimeLimit, pm_error_.clear();
       if (const char* v = std::getenv("BF_MENU_TAB"); v && *v) tab_ = std::clamp(std::atoi(v), 0, int(kTabCount) - 1);
     }
 #endif
