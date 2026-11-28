@@ -2,6 +2,8 @@
 #include "bf1943_app.h"
 
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <rex/system/interfaces/graphics.h>
 
 #include "generated/default/bf1943_init.h"
@@ -508,5 +510,14 @@ int Bf1943Main(Bf1943App& app, const rex::CLIArgList& args) {
   }
   native_x_renderer::StopPreGamePresenter();  // a launch that failed before the renderer started (else nothing to do)
   app.ReleaseTitleHooks();
-  return app.Shutdown();
+  const int code = app.Shutdown();
+  // The process ends here, as under v0.10 (its ReXApp hard-exited at the window's close): the SDK's shutdown is done
+  // (the title stopped, the log drained and closed), and exit()'s static destructors would run under threads that
+  // never stop (detached: the diagnostics', world sync's, the renderer's replay workers, DiligentCore's pipeline
+  // compiles in the driver). In a play test of 28 Nov 2026 world sync's thread read the diagnostics' freed names during
+  // them (a crash at the quit); in menu runs the renderer's global DrawPath, destroyed while pipelines compiled,
+  // aborted in the NVIDIA driver or waited for ever. Nothing is saved by a destructor: the pipeline storage is
+  // written each frame (draw.cpp) and the log by its own thread, drained above.
+  std::fflush(nullptr);
+  std::_Exit(code);
 }
