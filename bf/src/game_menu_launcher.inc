@@ -5011,27 +5011,47 @@
 
   // ---- The version gate's pop-up (server_list.h; TekRantGaming, 13 Nov 2026: "reject and prompt outdated clicnt
   // connections give them a popup advising and a button to update now or close"). Over the page that asked to join.
-  void AskToUpdate(const std::string& needs, const std::string& server) {
+  void AskToUpdate(const std::string& needs, const std::string& server, const std::string& gid) {
     update_popup_ = true, update_needs_ = needs, update_server_ = server;
+    update_own_match_ = pm_hosting_ && gid == pm_status_.gid;
     popup_row_ = 1;  // Update now
     REXLOG_INFO("BF join: refused by the version gate: {} needs v{}, this is v{}: the update pop-up", server.empty() ? "the server" : server,
                 needs.empty() ? "?" : needs, BfVersion());
   }
   void UpdatePopup(ImDrawList* d, ImGuiIO& io, Input in) {
     const Stage st = StageOf(io);
+    // Our own Host online refused (the user, 27 Nov 2026: "That message should only show up with "Host Offline" when
+    // it's a self hosted custom game, otherwise it should be "Cancel" and "Update"").
+    const bool own = update_own_match_;
+    const char* offline = own ? " Or host offline: a match on this computer and your network, without the servers." : "";
     const std::string text =
         update_needs_.empty()
             ? fmt::format("The servers play a newer version than this game's, {}. Update now: it takes a moment, and the game "
-                          "starts again by itself.",
-                          BfVersion())
+                          "starts again by itself.{}",
+                          BfVersion(), offline)
             : fmt::format("The servers play version {}, and this game is version {}. Update now: it takes a moment, and the "
-                          "game starts again by itself.",
-                          update_needs_, BfVersion());
+                          "game starts again by itself.{}",
+                          update_needs_, BfVersion(), offline);
+    // Back closes it: with our own match the left button is Host offline, not the way out.
+    if (own && in.back) {
+      update_popup_ = false;
+      REXLOG_INFO("BF join: the update pop-up closed");
+      return;
+    }
     bool yes = false;
-    if (!Question(d, io, st, "UPDATE NEEDED", text, "Close", "Update now", in, yes)) return;
+    if (!Question(d, io, st, "UPDATE NEEDED", text, own ? "Host offline" : "Cancel", "Update now", in, yes)) return;
     update_popup_ = false;
-    REXLOG_INFO("BF join: the update pop-up answered: {}", yes ? "Update now" : "Close");
-    if (!yes) return;
+    REXLOG_INFO("BF join: the update pop-up answered: {}", yes ? "Update now" : own ? "Host offline" : "Cancel");
+    if (!yes) {
+      if (!own) return;
+      // Host offline: Custom Match's Host on LAN with its saved choices. The match has its own backend in its server,
+      // so no version gate stands in the way.
+      LoadPrivateMatchChoices();
+      pm_lan_ = true;
+      page_ = Page::kPrivateMatch, pm_row_ = kPmHost;
+      HostPrivateMatch();
+      return;
+    }
     // Update now: the update page, which shows the check, the download and the install, then starts the game again.
     update_asked_ = true;
     const auto state = update::State(update::Get().state.load());
