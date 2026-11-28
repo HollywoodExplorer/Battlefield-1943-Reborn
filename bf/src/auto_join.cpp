@@ -34,6 +34,7 @@
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 
+#include "world_sync.h"
 #include "capture_points.h"
 #include "compat/sdk_module.h"
 #include "clan_tags.h"
@@ -1220,6 +1221,18 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
   if (original) original(ctx, base);
   // Our calls into the game's menu (Flash calls, game commands) run on every player 1 read, with or without our menu.
   if (user == 0 && state) bf1943::TeamNamesTick(), bf1943::FlashCalls(ctx, base);
+#if defined(BF_DEV_TOOLS)
+  // (Before the driver's return: the dev pad's runs have no driver.) BF_DEV_WORLD_HOST=<address:port> (tests, 28 Nov 2026: the clouds on Night Ops): a match joined through the game's own
+  // menus (the dev pad's Quick Match, no launcher) never reaches the menu's JoinReserved, so its world (clock, clouds,
+  // storm) never came from the host. Once the soldier is in the level, the world is asked of that host as a join would.
+  if (static bool world_host_done = false; !world_host_done && (bf1943::LocalSeated(base) || bf1943::LocalOnFoot())) {  // the soldier is in
+    world_host_done = true;
+    if (const char* h = std::getenv("BF_DEV_WORLD_HOST"); h && *h) {
+      bf1943::world::NoteJoined(h);
+      REXLOG_INFO("BF dev world host: the world asked of {}", h);
+    }
+  }
+#endif
   if (!driver || user != 0 || !state) return;
   const bool connected = ctx.r3.u32 == 0;
   static int was_connected = -1;
