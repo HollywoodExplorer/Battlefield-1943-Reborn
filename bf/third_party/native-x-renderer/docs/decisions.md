@@ -7798,6 +7798,6 @@ available beyond 1 GB left to the game (Windows: the physical memory available; 
 inactive and speculative pages). Every value is held to it: 0 (D135's all but two threads, 4 to 16), a count, and the
 switch's new value -1 (all this machine takes). The switch saves -1, not a count, and a count saved before counts as
 the switch on. The log line says both: `pipelines compile on 14 threads (D135; this machine takes 16 now, D260)`.
-512 MB a thread is an estimate: a cold compile's peak measured on an 8 GB machine would set it better.
-
-**Tested:** an M4 Max (16 threads, 15.7 GB available): 0 compiled on 14 threads, -1 and 64 on 16.
+**Tested:** an M4 Max (16 threads, 15.7 GB available): 0 compiled on 14 threads, -1 and 64 on 16. On a cold Metal
+cache (a new app, all 2,898 pipelines compiled), the 14 threads' Metal compiler processes held 3.6 to 3.8 GB in all,
+about 265 MB each on average and 2 GB the largest: 512 MB a thread leaves room for the uneven ones.
