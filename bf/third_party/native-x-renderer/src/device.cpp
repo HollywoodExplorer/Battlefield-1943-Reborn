@@ -182,8 +182,8 @@ uint64_t AvailableMemory() {
 
 // D260: the most compilation threads this machine takes now: its hardware threads, and one for each 512 MB of memory
 // available beyond 1 GB left to the game. A Metal, NVIDIA or Mesa compiler holds a few hundred MB for one of the game's
-// largest pipelines (MoltenVK's MSAA variants ran Apple's compiler out of memory, D258). The 512 MB is an estimate, not
-// a measurement: a cold compile's peak, measured on an 8 GB machine, would set it better.
+// largest pipelines (MoltenVK's MSAA variants ran Apple's compiler out of memory, D258). Measured on a cold Metal cache
+// (an M4 Max, 14 threads): 14 compiler processes held 3.6 to 3.8 GB, about 265 MB each, the largest 2 GB.
 uint32_t CompileThreadLimit() {
   const uint32_t hardware = std::max(1u, std::thread::hardware_concurrency());
   const uint64_t available = AvailableMemory(), kept = 1ull << 30, each = 512ull << 20;
