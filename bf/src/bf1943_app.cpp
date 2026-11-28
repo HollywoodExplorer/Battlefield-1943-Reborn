@@ -5,6 +5,7 @@
 
 #include "generated/default/bf1943_init.h"
 #include "compat/cvar_bridge.h"
+#include "update.h"
 
 #include <imgui.h>
 
@@ -267,6 +268,9 @@ void Bf1943App::WindowEvents::OnUIEvent(const rex::ui::UIEvent& event) {
 rex::Result<void> Bf1943App::OnInit() {
   const bool server = REXCVAR_GET(server);
   bf1943::InstallCrashReports(UserRoot());  // first: a crash from here on leaves a report
+#if defined(__APPLE__)
+  bf1943::update::WaitForRestartingProgram();  // Metal's shader cache is the old program's until it ends
+#endif
   bf1943::RaiseTimerResolution();           // 1 ms sleeps for the game's waits and our frame limit (frame_rate.cpp)
   // --install_game (the server package's setup) or --install_progress (RecompLauncher's, which leaves the package out
   // once the game is installed; pull request 70): the game unpacked into its folder, then the process ends.
