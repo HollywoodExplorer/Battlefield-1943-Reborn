@@ -643,6 +643,50 @@ REX_HOOK_RAW(sub_826248C0) {
   }
 }
 
+// Issue 94 (0.4.8.2, 27 Nov 2026): a player's game joining a 64 slot server with 62 bots crashed on the loading screen,
+// twice, in sub_8224D790 writing guest 0x15C, from the network messages' chain (sub_82759860 <- sub_82385F38 <- ...
+// sub_8274DF08 <- sub_823ACA80). sub_8224D790(self r3, other r5) asks `other` by its vtable's first method for the
+// object it belongs to (r3), keeps that minus 152 at self+16, and writes self-128 at that object's +348 (the link both
+// ways). When the answer is none (0: what it belongs to is not there yet, in a join flooded with players) the game wrote
+// at 0+348. Now that link is left out: self+16 = 0, as the game's own code sets it then, and nothing written at 348. The
+// same call, the same registers out (r3 the answer). Logged. It is the local player's view's link (run issue94_forced:
+// left out, that player's view stays in the sky with no weapon until they join again): not good, but no crash. Asking
+// again later does not bring it (run issue94_retry2: no answer for 30 s; `other` is the message's, gone after it).
+namespace {
+std::atomic<uint32_t> g_null_links{0};
+void CallGuestFn(PPCContext& ctx, uint8_t* base, uint32_t target) { REX_CALL_INDIRECT_FUNC(target); }
+}  // namespace
+
+REX_HOOK_RAW(sub_8224D790) {
+  const uint32_t self = ctx.r3.u32, other = ctx.r5.u32;
+  PPCContext call = ctx;
+  call.r1.u64 = ctx.r1.u32 - 96;  // the game's own frame for the call
+  call.r3.u64 = other;
+  call.lr = 0x8224D7B8;
+  CallGuestFn(call, base, REX_LOAD_U32(REX_LOAD_U32(other + 0) + 0));
+  uint32_t owner = call.r3.u32;
+#if defined(BF_DEV_TOOLS)
+  // BF_DEV_NULL_LINK_TEST=<n> (dev builds): the first n answers taken as none, the case of issue 94.
+  static std::atomic<int> forced{[] {
+    const char* v = std::getenv("BF_DEV_NULL_LINK_TEST");
+    return v ? std::atoi(v) : 0;
+  }()};
+  if (owner && forced.load(std::memory_order_relaxed) > 0 && forced.fetch_sub(1) > 0) owner = 0;
+#endif
+  const uint32_t link = owner ? owner - 152 : 0;
+  REX_STORE_U32(self + 16, link);
+  if (owner) [[likely]] {
+    REX_STORE_U32(link + 348, self - 128);
+  } else {
+    const uint32_t n = ++g_null_links;
+    if (n <= 10 || n % 1000 == 0)
+      REXLOG_WARN("BF game fix: sub_8224D790 got no owner for {:08X} (of {:08X}, called from {:08X}): its link left "
+                  "out instead of a crash (issue 94; time {})",
+                  self, other, uint32_t(ctx.lr), n);
+  }
+  ctx.r3.u64 = call.r3.u64;  // r3 out as the game's: the answer
+}
+
 namespace bf1943 {
 
 #if defined(BF_DEV_TOOLS)
@@ -911,14 +955,28 @@ void RunGameFixTest(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace bf1943
 
-#if defined(BF_DEV_TOOLS)
 // Server sizes study (docs/SERVER-SIZES.md, 20 Nov 2026): a client joining a 63 player match died on a network object
-// id its ghost table did not hold (sub_8275D230: an id read with the bit count at +576, looked up in the table at
-// +460 by sub_8275D0D8, the entry's +8 read from 0). A failed lookup logs the id, the bit count and the table's words.
+// id its ghost table did not hold (sub_8275D230(self r3, stream r4): an id read from the stream with the bit count at
+// +576, looked up in the table at +460 by sub_8275D0D8, the entry's +8 read from 0).
+// Issue 94 (28 Nov 2026, run issue94_retry: a local join with 30 bots, 6 ms after sub_8224D790's link was left out by
+// BF_DEV_NULL_LINK_TEST, so the same chain as the player's crash): it was given no stream (r4 0 or 1), and the bit reader (sub_826532B0 -> sub_826508B0) wrote its position at 0+0x18: a crash on the loading screen. No stream is
+// now no object (0, as an id of 0 gives), logged.
 REX_EXTERN(__imp__sub_8275D230);
 REX_HOOK_RAW(sub_8275D230) {
   const uint32_t self = ctx.r3.u32;
+  if (ctx.r4.u32 < 0x10000) [[unlikely]] {
+    static std::atomic<uint32_t> no_stream{0};
+    const uint32_t n = ++no_stream;
+    if (n <= 10 || n % 1000 == 0)
+      REXLOG_WARN("BF game fix: sub_8275D230 (a network object's id) given no stream ({:08X}, object {:08X}, called from "
+                  "{:08X}): no object instead of a crash (issue 94; time {})",
+                  ctx.r4.u32, self, uint32_t(ctx.lr), n);
+    ctx.r3.u64 = 0;
+    return;
+  }
   __imp__sub_8275D230(ctx, base);
+#if defined(BF_DEV_TOOLS)
+  // A failed lookup logs the id's bit count and the table's words (dev builds).
   static std::atomic<int> told{0};
   if (ctx.r3.u32 == 0 && told.load() < 20) {
     ++told;
@@ -929,5 +987,5 @@ REX_HOOK_RAW(sub_8275D230) {
                 "{:08X} {:08X})", self, word(self + 576), word(self + 460), word(self + 464), word(self + 468),
                 word(self + 472), word(self + 476));
   }
-}
 #endif
+}
