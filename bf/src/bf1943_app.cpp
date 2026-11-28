@@ -8,6 +8,7 @@
 
 #include "generated/default/bf1943_init.h"
 #include "compat/cvar_bridge.h"
+#include "update.h"
 
 #include <imgui.h>
 
@@ -330,6 +331,9 @@ void Bf1943App::NoteExit() {
 rex::Result<void> Bf1943App::OnInit() {
   const bool server = REXCVAR_GET(server);
   bf1943::InstallCrashReports(UserRoot());  // first: a crash from here on leaves a report
+#if defined(__APPLE__)
+  bf1943::update::WaitForRestartingProgram();  // Metal's shader cache is the old program's until it ends
+#endif
   bf1943::RaiseTimerResolution();           // 1 ms sleeps for the game's waits and our frame limit (frame_rate.cpp)
 #if defined(BF_DEV_TOOLS)
   // BF_DEV_DEFAULTS=<name>,<name>... (tests): each cvar's default and value as the Settings pages' Reset and Restore

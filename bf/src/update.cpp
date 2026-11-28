@@ -673,6 +673,9 @@ bool SpawnSelf() {
   for (size_t i = 1; i < args.size(); ++i) argv.push_back(args[i].data());
   argv.push_back(nullptr);
   // An AppImage sets its own library path again (AppRun); the old one names the copy this program runs from.
+#if defined(__APPLE__)
+  setenv("BF_RESTARTED_BY", std::to_string(getpid()).c_str(), 1);  // WaitForRestartingProgram
+#endif
   std::vector<char*> env;
   for (char** e = environ; *e; ++e)
     if (!((appimage || launcher) && std::strncmp(*e, "LD_LIBRARY_PATH=", 16) == 0)) env.push_back(*e);
@@ -768,6 +771,28 @@ bool RestartSelf() {
   return SpawnSelf();
 #endif
 }
+
+#if defined(__APPLE__)
+void WaitForRestartingProgram() {
+  const char* by_text = std::getenv("BF_RESTARTED_BY");
+  if (!by_text || !*by_text) return;
+  const pid_t by = pid_t(std::atoi(by_text));
+  unsetenv("BF_RESTARTED_BY");  // not passed on to the private match's server or a later restart
+  // The program that started this one is its parent until it ends.
+  const auto start = std::chrono::steady_clock::now();
+  bool ended = getppid() != by;
+  while (!ended && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ended = getppid() != by;
+  }
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+  if (ended)
+    REXLOG_INFO("BF restart: the program before this one (PID {}) ended {} ms after this one started", int(by),
+                ms.count());
+  else REXLOG_WARN("BF restart: the program before this one (PID {}) still runs after 30 s: going on (its pipelines "
+                   "compile again)", int(by));
+}
+#endif
 
 void CleanUpAfterUpdate() {
 #if defined(_WIN32)
