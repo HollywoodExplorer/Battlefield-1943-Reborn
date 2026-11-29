@@ -472,9 +472,15 @@ void Bf1943App::ReportError(std::string_view message) {
   REXLOG_ERROR("BF start: {}", message);
   const std::string reason(message);
   const auto phase = GetPhase();
-  TellFailure(phase == rex::app::AppPhase::kTitleLaunch ? rex::SelfQuitCause::kModuleLaunchFailed
-                                                        : rex::SelfQuitCause::kInitFailed,
-              reason.c_str());
+  // SDK v0.11's phases: the settings and the command line first (kStart), then the modules and their drivers
+  // (kProviders: graphics, sound, input), then the window and UI (kRunning), then the title. The port told every
+  // failure before the title as "window or graphics" (an unknown start option among them).
+  using rex::app::AppPhase;
+  const rex::SelfQuitCause cause = phase == AppPhase::kTitleLaunch ? rex::SelfQuitCause::kModuleLaunchFailed
+                                   : phase == AppPhase::kStart     ? rex::SelfQuitCause::kSettingsFailed
+                                   : phase == AppPhase::kProviders ? rex::SelfQuitCause::kRuntimeSetupFailed
+                                                                   : rex::SelfQuitCause::kInitFailed;
+  TellFailure(cause, reason.c_str());
 }
 
 void Bf1943App::OnShutdown() {
