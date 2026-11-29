@@ -2,11 +2,13 @@
 #include "cvar_bridge.h"
 
 #include <atomic>
+#include <filesystem>
 #include <mutex>
 #include <set>
 #include <utility>
 
 #include <rex/logging.h>
+#include <rex/setting.h>
 #include <rex/settings_registry.h>
 
 namespace rex::cvar::bridge {
@@ -92,6 +94,11 @@ std::optional<std::string> Get(std::string_view old_name) {
   if ((!found.has_value() || !*found) && name.starts_with("keybind_"))
     found = REX_SETTINGS().Find("hid." + std::string(name));
   if (!found.has_value() || !*found) return std::nullopt;
+  // A path setting's text may name other paths ({app.root}/user, app.user_root's default): v0.10 gave the folder
+  // itself. Without --user_data_root (developer builds, a server started by hand) the game's settings, achievements and
+  // logs went into a folder literally named "{app.root}" while the SDK used the real one.
+  if ((*found)->GetType() == rex::SettingType::kPath)
+    return rex::detail::ResolveSettingPath(std::filesystem::path((*found)->GetText())).string();
   return (*found)->GetText();
 }
 
