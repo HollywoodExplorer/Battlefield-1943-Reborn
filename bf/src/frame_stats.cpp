@@ -27,6 +27,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <ctime>
 #endif
 #include "compat/sdk_module.h"
 
@@ -107,6 +108,20 @@ void NoteRecent() {
   }
 }
 
+// The whole process's processor time so far, in seconds (every thread: the game's, the renderer's, audio...).
+double ProcessCpuSeconds() {
+#if defined(_WIN32)
+  FILETIME created{}, exited{}, kernel{}, user{};
+  if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0.0;
+  const auto ticks = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+  return double(ticks(kernel) + ticks(user)) / 1e7;
+#else
+  timespec t{};
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+  return double(t.tv_sec) + double(t.tv_nsec) / 1e9;
+#endif
+}
+
 void NoteFrame() {
   static std::mutex mutex;
   static Clock::time_point last{}, window{};
@@ -135,10 +150,16 @@ void NoteFrame() {
   const float seconds = std::chrono::duration<float>(now - window).count();
   // Our limit's wait, a frame on average: the average less this is the time the frames took (the room under the cap).
   const double waited = double(bf1943::TakeLimitWaitedUs()) / 1000.0 / double(times.size());
+  // The processor time the whole process used over the same window, as cores kept busy (1.00 = one core all the time):
+  // for the CPU side of A/B runs and players' logs (handhelds).
+  static double cpu_before = ProcessCpuSeconds();
+  const double cpu_now = ProcessCpuSeconds();
+  const double cores = seconds > 0 ? (cpu_now - cpu_before) / seconds : 0.0;
+  cpu_before = cpu_now;
   REXLOG_INFO("BF FPS {:.1f}: {} frames, average {:.1f} ms, 99% {:.1f} ms, longest {:.1f} ms, {} over 50 ms; our limit "
-              "waited {:.1f} ms a frame",
+              "waited {:.1f} ms a frame; the process used {:.2f} cores",
               times.size() / seconds, times.size(), sum / times.size(),
-              sorted[std::min(sorted.size() - 1, sorted.size() * 99 / 100)], sorted.back(), long_frames, waited);
+              sorted[std::min(sorted.size() - 1, sorted.size() * 99 / 100)], sorted.back(), long_frames, waited, cores);
   times.clear();
   window = now;
 }
