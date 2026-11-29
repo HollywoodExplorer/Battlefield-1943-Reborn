@@ -1131,7 +1131,11 @@ void ScriptKeys(std::set<std::string>& down, const std::set<std::string>& now) {
     if (!now.count(k)) rex::input::mnk::SetTestKey(uint16_t(rex::ui::ParseVirtualKey(k)), false);
   for (const std::string& k : now)
     if (!down.count(k)) {
-      rex::input::mnk::SetTestKey(uint16_t(rex::ui::ParseVirtualKey(k)), true);
+      const auto key = rex::ui::ParseVirtualKey(k);
+      // The names are the SDK's, exactly ("E", "Space", "LShift"): "e" names no key and pressed nothing, silently
+      // (29 Nov 2026, the 0.4.8.5 sweep's keyboard runs).
+      if (uint16_t(key) == 0) REXLOG_WARN("BF script: \"{}\" is not a key name (the SDK's names: E, Space, LShift...)", k);
+      rex::input::mnk::SetTestKey(uint16_t(key), true);
       REXLOG_INFO("BF script: key {} down", k);
     }
   down = now;
