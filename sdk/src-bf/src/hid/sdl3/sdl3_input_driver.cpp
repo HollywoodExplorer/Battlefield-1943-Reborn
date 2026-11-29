@@ -15,6 +15,8 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <tuple>
@@ -182,6 +184,13 @@ struct SDL3InputDriver::State {
   std::atomic<bool> events_up{false};
   std::atomic<bool> gamepad_up{false};
 
+  // Battlefield 1943 Reborn patch (29 Nov 2026, SDK v0.12): the pump a read waits for (Pump).
+  std::mutex pump_mutex;
+  std::condition_variable pump_done;
+  bool pump_queued = false;
+  u64 pump_generation = 0;
+  std::chrono::steady_clock::time_point pump_posted;
+
   static bool EventWatch(void* userdata, SDL_Event* event);
   void HandleEvent(const SDL_Event& event);
   std::unique_lock<std::mutex> DrainAndLock();
@@ -193,7 +202,7 @@ struct SDL3InputDriver::State {
   void OnButtonLocked(const SDL_Event& event);
   Controller* FindByInstance(SDL_JoystickID instance);
   Controller* FindByID(PadDeviceID id);
-  void Pump() const;
+  void Pump(const std::shared_ptr<State>& self);
 };
 
 bool SDL3InputDriver::State::EventWatch(void* userdata, SDL_Event* event) {
@@ -399,11 +408,56 @@ SDL3InputDriver::State::Controller* SDL3InputDriver::State::FindByID(PadDeviceID
   return nullptr;
 }
 
-void SDL3InputDriver::State::Pump() const {
+// Battlefield 1943 Reborn patch (29 Nov 2026, SDK v0.12): v0.12 pumped SDL here with RunOnUIThread, which waits for
+// the UI thread with no limit. Every read runs under the input system's lock (InputSystem::GetState and the others,
+// input_system.cpp), and the UI thread takes that lock itself (ReleaseUIBlock, when a prompt such as the title's
+// message box or an exclusive overlay closes, and when the window closes): a guest thread's read and the UI thread
+// then wait for each other for good. Now the pump is posted (as v0.11 did) and a read waits for it at most kPumpWait,
+// so a read still sees the pad as it is now (v0.12's gain, upstream issue #615) when the UI thread is free; while a
+// pump waits longer than that (the UI thread busy), reads go on with the state they have and post no other pump, as
+// under v0.11.
+void SDL3InputDriver::State::Pump(const std::shared_ptr<State>& self) {
+  constexpr auto kPumpWait = std::chrono::milliseconds(4);
   if (!running || !events_up) {
     return;
   }
-  std::ignore = context->RunOnUIThread([] { SDL_PumpEvents(); });
+  const auto now = std::chrono::steady_clock::now();
+  u64 ticket = 0;
+  bool post = false;
+  {
+    std::lock_guard lock(pump_mutex);
+    if (pump_queued) {
+      if (now - pump_posted >= kPumpWait) {
+        return;  // the UI thread is busy: read on, as v0.11 did
+      }
+    } else {
+      pump_queued = true;
+      pump_posted = now;
+      post = true;
+    }
+    ticket = pump_generation + 1;
+  }
+  if (post) {
+    // Run at once on the UI thread itself; dropped when the UI system has stopped (then no read waits any longer).
+    context->PostToUIThread([self] {
+      SDL_PumpEvents();
+      {
+        std::lock_guard lock(self->pump_mutex);
+        self->pump_queued = false;
+        ++self->pump_generation;
+      }
+      self->pump_done.notify_all();
+    });
+  }
+  std::unique_lock lock(pump_mutex);
+  if (!pump_done.wait_until(lock, pump_posted + kPumpWait, [&] { return pump_generation >= ticket; })) {
+    static std::atomic<u64> late{0};
+    const u64 n = ++late;
+    if (n <= 3 || (n & (n - 1)) == 0) {
+      REXHID_INFO("SDL pads: the UI thread did not pump within {} ms; read on with the last state ({} time(s))",
+                  kPumpWait.count(), n);
+    }
+  }
 }
 
 SDL3InputDriver::SDL3InputDriver() : SettingOwner("hid.sdl") {}
@@ -517,7 +571,7 @@ u64 SDL3InputDriver::GetDeviceRevision() const {
   if (!state_) {
     return 0;
   }
-  state_->Pump();
+  state_->Pump(state_);
   return state_->revision.load();
 }
 
@@ -526,7 +580,7 @@ void SDL3InputDriver::EnumerateDevices(std::vector<PadDevice>& out) {
   if (!state_ || !state_->gamepad_up) {
     return;
   }
-  state_->Pump();
+  state_->Pump(state_);
   auto guard = state_->DrainAndLock();
   for (const State::Controller& controller : state_->controllers) {
     SDL_Gamepad* sdl = controller.sdl;
@@ -550,7 +604,7 @@ Result<PadState> SDL3InputDriver::GetDeviceState(PadDeviceID id) {
   if (!state_ || !state_->gamepad_up) {
     return std::unexpected(NotConnected());
   }
-  state_->Pump();
+  state_->Pump(state_);
   auto guard = state_->DrainAndLock();
   const State::Controller* controller = state_->FindByID(id);
   if (!controller) {
@@ -575,7 +629,7 @@ Result<PadCapabilities> SDL3InputDriver::GetDeviceCapabilities(PadDeviceID id) {
   if (!state_ || !state_->gamepad_up) {
     return std::unexpected(NotConnected());
   }
-  state_->Pump();
+  state_->Pump(state_);
   auto guard = state_->DrainAndLock();
   const State::Controller* controller = state_->FindByID(id);
   if (!controller) {
@@ -624,7 +678,7 @@ Result<void> SDL3InputDriver::SetDeviceVibration(PadDeviceID id, const PadVibrat
   if (!state_ || !state_->gamepad_up) {
     return std::unexpected(NotConnected());
   }
-  state_->Pump();
+  state_->Pump(state_);
   auto guard = state_->DrainAndLock();
   const State::Controller* controller = state_->FindByID(id);
   if (!controller) {

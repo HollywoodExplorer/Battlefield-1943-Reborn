@@ -493,6 +493,9 @@ void KeyboardMousePad::SetKeyState(u16 key, bool down) {
 
 // Battlefield 1943 Reborn patch (29 Nov 2026, SDK v0.12): v0.12's press latch uses the same modifier rule as
 // IsBindPressed above (a bind with no modifier latches whatever modifiers are held), not upstream's exact match.
+// It latches the SDK's own binds_ only, not the game's bind source (bf_mnk.h, which IsPressed asks): nothing calls
+// TakePadPresses today. Before anything does, latch the keys here and resolve them through the source at the read
+// (the source is the game's, and is not asked from the UI thread).
 void KeyboardMousePad::LatchPresses(u16 key) {
   const u8 live = std::to_underlying(HeldModifiers(key_down_));
   for (const auto& [index, bit] : kButtonBinds) {

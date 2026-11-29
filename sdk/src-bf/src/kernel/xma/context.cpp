@@ -491,8 +491,9 @@ void XMAContext::Consume(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA* 
 // stream's end or a real underrun.
 void XMAContext::FlushTailAtStreamEnd(memory::RingBuffer* output_rb, const XMA_CONTEXT_DATA* data) {
   WriteSilencePad(output_rb, data);
-  if (data->IsAnyInputBufferValid() || data->loop_count != 0 || !carry_valid_ ||
-      current_frame_remaining_subframes_) {
+  // SDK v0.12 (f4ed3d7): a loop end inside the packet header means no loop, so such a stream ends here too.
+  const bool loops = data->loop_count != 0 && data->loop_end >= kBitsPerPacketHeader;
+  if (data->IsAnyInputBufferValid() || loops || !carry_valid_ || current_frame_remaining_subframes_) {
     return;
   }
   const size_t frame_bytes = size_t{kBytesPerFrameChannel} << data->is_stereo;
