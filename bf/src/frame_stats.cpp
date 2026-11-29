@@ -128,8 +128,9 @@ void NoteFrame() {
   static std::vector<float> times;
   std::lock_guard<std::mutex> lock(mutex);
   const auto now = Clock::now();
+  static double cpu_before = 0.0;  // the process's CPU time at the window's start
   if (last.time_since_epoch().count()) times.push_back(std::chrono::duration<float, std::milli>(now - last).count());
-  else window = now;
+  else window = now, cpu_before = ProcessCpuSeconds();
   last = now;
   if (now - window < std::chrono::seconds(StatsOn() ? 5 : 30) || times.empty()) return;
   // BF_FRAME_TIMES=<file>: every frame's time (ms, one a line) appended there too, for the 1% and 0.1% lows of a
@@ -152,7 +153,6 @@ void NoteFrame() {
   const double waited = double(bf1943::TakeLimitWaitedUs()) / 1000.0 / double(times.size());
   // The processor time the whole process used over the same window, as cores kept busy (1.00 = one core all the time):
   // for the CPU side of A/B runs and players' logs (handhelds).
-  static double cpu_before = ProcessCpuSeconds();
   const double cpu_now = ProcessCpuSeconds();
   const double cores = seconds > 0 ? (cpu_now - cpu_before) / seconds : 0.0;
   cpu_before = cpu_now;
