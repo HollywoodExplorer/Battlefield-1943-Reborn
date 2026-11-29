@@ -7,6 +7,7 @@
 #include "compat/cvar_bridge.h"
 
 #include <imgui.h>
+#include <SDL3/SDL_video.h>
 
 #include <fstream>
 #include <vector>
@@ -252,9 +253,17 @@ void Bf1943App::WindowEvents::OnUIEvent(const rex::ui::UIEvent& event) {
       bf1943::NoteWindowMinimized(true);
       break;
     case rex::ui::UIEvent::Type::kRestored:
-    case rex::ui::UIEvent::Type::kFocus:
       bf1943::NoteWindowMinimized(false);
       break;
+    case rex::ui::UIEvent::Type::kFocus: {
+      // SDK v0.11 sends kFocus for a focus gain and a focus loss alike (sdl3_ui_driver.cpp), and a minimise brings a
+      // loss right after it: clearing the flag here undid bf_minimized_fps (Linux, the ROG Ally). The window's own
+      // state decides, as v0.10's OnWindowFocusChanged(true) did only for a gain.
+      rex::ui::Window* w = rex::ui::compat::GetWindow();
+      SDL_Window* sdl = w ? w->sdl_window() : nullptr;
+      if (sdl) bf1943::NoteWindowMinimized((SDL_GetWindowFlags(sdl) & SDL_WINDOW_MINIMIZED) != 0);
+      break;
+    }
     default:
       break;
   }
