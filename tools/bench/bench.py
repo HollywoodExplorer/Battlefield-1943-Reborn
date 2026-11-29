@@ -105,6 +105,24 @@ def cpu_snapshot(pid):
     return out
 
 
+def memory_mb(pid):
+    """A process's memory now, in MB: macOS its footprint (what Activity Monitor shows, compressed pages included),
+    Linux its resident size, elsewhere psutil's when installed; else None."""
+    if sys.platform == 'darwin':
+        r = subprocess.run(['footprint', '-p', str(pid)], capture_output=True, text=True)
+        m = re.search(r'Footprint: ([\d.]+) (KB|MB|GB)', r.stdout)
+        return round(float(m.group(1)) * {'KB': 1 / 1024, 'MB': 1, 'GB': 1024}[m.group(2)]) if m else None
+    status = Path(f'/proc/{pid}/status')
+    if status.exists():
+        m = re.search(r'VmRSS:\s+(\d+) kB', status.read_text())
+        return round(int(m.group(1)) / 1024) if m else None
+    try:
+        import psutil
+        return round(psutil.Process(pid).memory_info().rss / 2**20)
+    except Exception:
+        return None
+
+
 def stop(proc):
     if proc is None or proc.poll() is not None:
         return
@@ -225,7 +243,8 @@ def run_one(a, preset):
         meta['duration'] = round(seconds, 1)
         label = a.label or f'{build.name}-{a.mode}'
         meta.update(build=str(build.name), label=f'{label}-{preset}' if preset else label, preset=preset or '',
-                    frames0=f0, frames1=f1, wall0=w0, wall1=w1)
+                    frames0=f0, frames1=f1, wall0=w0, wall1=w1,
+                    client_mb=memory_mb(client.pid), server_mb=memory_mb(server.pid))
         (out / 'bench.json').write_text(json.dumps(meta, indent=1))
         (out / 'cpu.json').write_text(json.dumps({'before': c0, 'after': c1}))
     finally:
@@ -277,6 +296,7 @@ def summarize(d):
         out[f'over{int(th)}'] = sum(x > th for x in win)
     # The renderer's own long frame lines (native_x_renderer_hitch_ms) and DiligentCore's GPU memory pages made or
     # freed, in the window.
+    out['client_mb'], out['server_mb'] = m.get('client_mb', ''), m.get('server_mb', '')  # at the window's end
     out['renderer_hitches'] = len(log_times(d / 'bf1943.log', r'\] hitch: frame', m['wall0'], m['wall1']))
     out['gpu_page_events'] = len(log_times(d / 'bf1943.log', r'MemoryManager.*page', m['wall0'], m['wall1']))
     out['explosions'] = len(log_times(d / 'server.log', r'BF explode: \d+ of', m['wall0'], m['wall1']))
@@ -309,7 +329,7 @@ def report(d):
 
 def compare(dirs):
     keys = ['label', 'mode', 'preset', 'freecam', 'bots', 'storm', 'explode', 'fps', 'low1_fps', 'low01_fps', 'p99_ms', 'p999_ms',
-            'max_ms', 'over33', 'over50', 'renderer_hitches', 'gpu_page_events', 'explosions', 'cpu_total_cores']
+            'max_ms', 'over33', 'over50', 'renderer_hitches', 'gpu_page_events', 'explosions', 'cpu_total_cores', 'client_mb', 'server_mb']
     rows = [[str(summarize(d)[0].get(k, '')) for k in keys] + [Path(d).name] for d in dirs]
     widths = [max(len(r[i]) for r in rows + [keys + ['run']]) for i in range(len(keys) + 1)]
     for r in [keys + ['run']] + rows:
