@@ -741,6 +741,12 @@ void InstallCrashReports(const std::filesystem::path& user_root) {
   st.sa_flags = SA_SIGINFO | SA_RESTART;
   sigemptyset(&st.sa_mask);
   sigaction(kStackSignal, &st, nullptr);
+  // Called twice (OnSettingsSettled, then OnInit: see the Windows version): the second call only puts the handlers
+  // above back in front of the SDK's own crash reporter; the hang watchdog and its line are made once (two watchdogs
+  // wrote two hang reports and two black box dumps for one hang).
+  static bool installed = false;
+  if (installed) return;
+  installed = true;
   std::thread([] {
     bool written = false;
     for (;;) {
