@@ -148,9 +148,13 @@ class Bf1943App : public rex::app::TitleApp {
   // started at all, so its offscreen driver's event loop (800 wakeups a second, v0.10) is gone too.
   rex::AppSysRequirements GetRequirements() const override {
     rex::AppSysRequirements needs = TitleApp::GetRequirements();
-    if (REXCVAR_GET(server)) needs.ui = false;
+    if (REXCVAR_GET(server) || InstallOnly()) needs.ui = false;
     return needs;
   }
+  // --install_game or --install_progress: the game is unpacked and the process ends (OnInit), so it starts headless as
+  // a server does. Under SDK v0.11 the install runs after every module started: RecompLauncher's install (no --server)
+  // brought up a window, a Vulkan device and audio just to unpack files, and failed on a PC whose graphics did not start.
+  static bool InstallOnly() { return !REXCVAR_GET(install_game).empty() || REXCVAR_GET(install_progress); }
   rex::Result<void> OnInit() override;
   void OnRegisterModules(std::vector<rex::IModule*>& modules) override;
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override;

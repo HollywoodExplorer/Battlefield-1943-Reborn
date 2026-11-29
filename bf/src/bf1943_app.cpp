@@ -191,7 +191,7 @@ rex::Result<void> Bf1943App::OnConfigure(rex::SettingsRegistry& settings) {
   SetSdk(settings, "runtime.keep_guest_memory_at_exit", "true");
   // The renderer (phase 5 of the port: NativeXRenderer as the driver module rexgpu-xenos-bfnative). A dedicated server
   // draws nothing: the null Xenos driver.
-  if (server) {
+  if (server || InstallOnly()) {
     SetSdk(settings, "gpu.driver", "null");
     SetSdk(settings, "hid.mnk_mode", "false");  // a dedicated server has no player
     SetSdk(settings, "ui.driver", "none");      // and no window (GetRequirements): headless, also with a display
@@ -224,6 +224,9 @@ rex::Result<void> Bf1943App::OnSettingsSettled(rex::SettingsRegistry& settings) 
   // Before the SDK starts its modules: a crash while the graphics driver, the window or audio start leaves a report
   // (v0.10 installed them first in OnPreSetup; the port had them only from OnInit, after every module was up).
   bf1943::InstallCrashReports(UserRoot());
+  // An install-only start (--install_game, --install_progress) unpacks the game and ends in OnInit: none of the player's
+  // settings, name or graphics device are touched (v0.10 ran the install before all of this, in OnPostInitLogging).
+  if (InstallOnly()) return {};
   // The last run's log kept as bf1943.previous.log before this one opens over it: a crash's report sends the log of the
   // run that crashed (report.cpp).
   if (!server) bf1943::report::KeepPreviousLog(LogFile());
@@ -281,7 +284,7 @@ rex::Result<void> Bf1943App::OnInit() {
   // once the game is installed; pull request 70): the game unpacked into its folder, then the process ends.
   // Hotfix 0.4.8.1: the process ends hard after the install (EndInstallProcess: on SDK v0.11 an ordinary exit from
   // here never finished, and the server manager's "install the game" waited forever). Every file it wrote is closed.
-  if (!REXCVAR_GET(install_game).empty() || REXCVAR_GET(install_progress)) {
+  if (InstallOnly()) {
     const int code = bf1943::install::InstallFromCommandLine(GameDir());
     REXLOG_INFO("BF install: finished, exit code {}", code);
     bf1943::install::EndInstallProcess(code);
