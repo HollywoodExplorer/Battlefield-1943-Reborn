@@ -12,6 +12,7 @@ key is in gmhost.py), community C (a build with no manifest: hidden), and commun
     python -I tools/test_network.py [--keep] [--hold=<s>]   (--keep: leave the folder for a look; --hold: keep
         everything running that long at the end, for the manager's page; about 6 minutes in all)
 """
+import atexit
 import json
 import re
 import os
@@ -126,6 +127,9 @@ def main():
     manifest(old_pkg, os.path.join(data, 'attest', '0.4.6.7-windows.json'))
 
     procs = []
+    # Every process this test starts ends with it, also when a check raises: before, a failed run left its backend
+    # and hosts running on the test's addresses, and every later run failed against them (29 Nov 2026).
+    atexit.register(lambda: [p.kill() for p in procs if p.poll() is None])
 
     def start(args, out, env=None):
         p = subprocess.Popen(args, stdout=open(out, 'w'), stderr=subprocess.STDOUT, env=env or dict(os.environ),

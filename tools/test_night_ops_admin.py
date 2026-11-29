@@ -43,12 +43,12 @@ class Host:
         return []
 
 
-def world(night):
+def world(night, weather_system=False):
     host = Host()
     w = gmhost.World(host)
     args = types.SimpleNamespace(night=night, day_night=False, time=16.0, day_minutes=0, cloud_cover=0.35,
                                  cloud_rate=0.33, weather=0.0, fog=0.0, ground_fog=0.0, wind=0.3, cloud_height=450,
-                                 match_file='', admins='', admin_key=KEY)
+                                 match_file='', admins='', admin_key=KEY, weather_system=weather_system)
     w.configure(args)
     return w, host
 
@@ -161,8 +161,14 @@ answer(w, host, ask(change=dict(now(w), rate=0.8, wind=0.7, cloud_height=777.0),
 check('cloud rate, wind, cloud height set', near(w.rate, 0.8) and near(w.wind, 0.7) and near(w.cloud_height, 777))
 check('they hold nothing of the build', w.held == {'weather'}, w.held)
 
-# --- a regular server, as before
-r, rhost = world(False)
+# --- a regular server with its Weather switch off (D254, 28 Nov 2026): no rain or fog, also after an admin's change
+o, ohost = world(False)
+answer(o, ohost, ask(change=dict(now(o), hour=8.0, cover=0.9, weather=0.5, fog=0.2, ground_fog=0.3)))
+check('Weather off: an admin\'s rain and fog are not taken, the rest is', o.hour == 8.0 and near(o.cover, 0.9) and
+      o.weather == 0 and o.fog == 0 and o.ground_fog == 0, now(o))
+
+# --- a regular server with the weather system, as before
+r, rhost = world(False, weather_system=True)
 flags, _ = answer(r, rhost, ask(key='not-it'))
 check('a regular server never says Night Ops or held', not flags & 4 and not flags & 8, flags)
 answer(r, rhost, ask(change=dict(now(r), hour=8.0, day_night=True, cover=0.9, weather=0.5, fog=0.2), touched=T['hour']))
