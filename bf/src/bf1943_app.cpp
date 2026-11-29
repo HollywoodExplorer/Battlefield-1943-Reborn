@@ -221,6 +221,9 @@ rex::Result<void> Bf1943App::OnConfigure(rex::SettingsRegistry& settings) {
 // their one-time updates (v0.4.8's defaults), nor the previous log kept (the port's phase 8, 25 Nov 2026).
 rex::Result<void> Bf1943App::OnSettingsSettled(rex::SettingsRegistry& settings) {
   const bool server = REXCVAR_GET(server);
+  // Before the SDK starts its modules: a crash while the graphics driver, the window or audio start leaves a report
+  // (v0.10 installed them first in OnPreSetup; the port had them only from OnInit, after every module was up).
+  bf1943::InstallCrashReports(UserRoot());
   // The last run's log kept as bf1943.previous.log before this one opens over it: a crash's report sends the log of the
   // run that crashed (report.cpp).
   if (!server) bf1943::report::KeepPreviousLog(LogFile());

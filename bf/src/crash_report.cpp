@@ -290,7 +290,17 @@ LONG WINAPI OnVectored(EXCEPTION_POINTERS* ep) {
 }  // namespace
 
 // The crashes folder and the handlers; the hang watchdog starts with the first game frame.
+// SDK v0.11: called twice. First from OnSettingsSettled, before the SDK starts its modules (the graphics driver, SDL's
+// video, audio, input): the SDK's own filter (InstallCrashReporter, installed right after) hands what it does not
+// take on to ours, so a crash while they start leaves a report as under v0.10's OnPreSetup. Again from OnInit, where
+// only our filter is put back in front (as the port had it); the handlers and the watchdog are made once.
 void InstallCrashReports(const std::filesystem::path& user_root) {
+  static bool installed = false;
+  if (installed) {
+    SetUnhandledExceptionFilter(OnUnhandled);
+    return;
+  }
+  installed = true;
   g_dir = user_root / "crashes";
   g_start_ms = NowMs();
   {
