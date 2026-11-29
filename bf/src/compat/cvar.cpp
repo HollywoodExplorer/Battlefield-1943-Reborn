@@ -749,7 +749,10 @@ void FinalizeInit() {
   std::lock_guard lock(g_mutex);
   g_finalized = true;
   for (const auto& [name, values] : GetPendingValuesStorage()) {
-    (void)values;
+    // SDK v0.11+ port: a command line option none of the game's settings took went on to the SDK's parser (Init),
+    // which refuses an unknown one and ends the start: the SDK's own (--fullscreen, --mnk_mode, --user_data_root...)
+    // were all said to be unknown here in every start's log, though applied.
+    if (!values.config) continue;
     REXLOG_WARN("Config: unknown cvar '{}'", name);
   }
   for (const std::string& name : GetDroppedStorage())
