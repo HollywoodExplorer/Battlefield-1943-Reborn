@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/setting.h>
 #include <rex/settings_registry.h>
@@ -100,6 +101,28 @@ std::optional<std::string> Get(std::string_view old_name) {
   if ((*found)->GetType() == rex::SettingType::kPath)
     return rex::detail::ResolveSettingPath(std::filesystem::path((*found)->GetText())).string();
   return (*found)->GetText();
+}
+
+namespace {
+const rex::SettingBase* FindSetting(std::string_view old_name) {
+  const std::string_view name = NewName(old_name);
+  if (name.empty()) return nullptr;
+  auto found = REX_SETTINGS().Find(name);
+  if ((!found.has_value() || !*found) && name.starts_with("keybind_"))  // as Get: hid.keybind_*
+    found = REX_SETTINGS().Find("hid." + std::string(name));
+  return found.has_value() ? *found : nullptr;
+}
+}  // namespace
+
+std::optional<std::string> Default(std::string_view old_name) {
+  const rex::SettingBase* setting = FindSetting(old_name);
+  if (!setting) return std::nullopt;
+  return setting->GetDefaultText();
+}
+
+std::optional<std::string> DefaultOf(std::string_view name) {
+  if (const auto* info = rex::cvar::GetFlagInfo(name)) return info->default_value;
+  return Default(name);
 }
 
 }  // namespace rex::cvar::bridge

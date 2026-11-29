@@ -49,6 +49,7 @@
 #include <native_x_renderer/native_x_renderer.h>
 
 #include "account_key.h"
+#include "compat/cvar_bridge.h"
 #include "audio_devices.h"
 #include "capture_points.h"
 #include "clan_tags.h"
@@ -3684,11 +3685,11 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // Every Graphics setting back to the game's own default, kept aside like any change: Apply makes it so.
   void RestoreGraphicsDefaults() {
     for (const std::string& name : gfx_cvars_) {
-      const auto* info = rex::cvar::GetFlagInfo(name);
-      if (!info) continue;
+      const auto def = rex::cvar::bridge::DefaultOf(name);  // SDK names too (anisotropic_override; v0.11)
+      if (!def) continue;
       const std::string saved = settings_.Get("cvar." + name, "");
       const std::string now = saved.empty() ? rex::cvar::GetFlagByName(name) : saved;
-      if (now != info->default_value) gfx_pending_[name] = info->default_value;
+      if (now != *def) gfx_pending_[name] = *def;
       else gfx_pending_.erase(name);
     }
     REXLOG_INFO("BF settings: GRAPHICS defaults shown ({} settings differ), waiting for Apply", gfx_pending_.size());
@@ -4880,7 +4881,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       for (const auto& [infantry, label] : kBinds) {
         if (!bf1943::BindInSet(set, infantry)) continue;
         const std::string cvar = bf1943::BindCvar(set, infantry);
-        if (const auto* info = rex::cvar::GetFlagInfo(cvar)) SetCvar(cvar, info->default_value);
+        if (const auto def = rex::cvar::bridge::DefaultOf(cvar)) SetCvar(cvar, *def);  // SDK names too (v0.11)
       }
       ResetPadButtons(set);
     };

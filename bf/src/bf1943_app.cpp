@@ -10,6 +10,7 @@
 #include <SDL3/SDL_video.h>
 
 #include <fstream>
+#include <ranges>
 #include <vector>
 
 #include <rex/app/app.h>
@@ -280,6 +281,18 @@ rex::Result<void> Bf1943App::OnInit() {
   const bool server = REXCVAR_GET(server);
   bf1943::InstallCrashReports(UserRoot());  // first: a crash from here on leaves a report
   bf1943::RaiseTimerResolution();           // 1 ms sleeps for the game's waits and our frame limit (frame_rate.cpp)
+#if defined(BF_DEV_TOOLS)
+  // BF_DEV_DEFAULTS=<name>,<name>... (tests): each cvar's default and value as the Settings pages' Reset and Restore
+  // defaults see them (rex::cvar::bridge::DefaultOf: the game's cvars and the SDK's settings by their v0.10 names).
+  if (const char* v = std::getenv("BF_DEV_DEFAULTS"); v && *v) {
+    for (const auto part : std::views::split(std::string_view(v), ',')) {
+      const std::string name(part.begin(), part.end());
+      const auto def = rex::cvar::bridge::DefaultOf(name);
+      REXLOG_INFO("BF dev defaults: {} default '{}' value '{}'", name, def ? *def : std::string("(none)"),
+                  rex::cvar::GetFlagByName(name));
+    }
+  }
+#endif
   // --install_game (the server package's setup) or --install_progress (RecompLauncher's, which leaves the package out
   // once the game is installed; pull request 70): the game unpacked into its folder, then the process ends.
   // Hotfix 0.4.8.1: the process ends hard after the install (EndInstallProcess: on SDK v0.11 an ordinary exit from

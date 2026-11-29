@@ -543,7 +543,7 @@
       for (const auto& [infantry, label] : kBindActions) {
         if (!bf1943::BindInSet(set, infantry)) continue;
         const std::string cvar = bf1943::BindCvar(set, infantry);
-        if (const auto* info = rex::cvar::GetFlagInfo(cvar)) SetCvar(cvar, info->default_value);
+        if (const auto def = rex::cvar::bridge::DefaultOf(cvar)) SetCvar(cvar, *def);  // SDK names too (v0.11)
       }
       REXLOG_INFO("BF settings: the {} keys and mouse buttons back to their defaults", bf1943::BindSetName(set));
     };
