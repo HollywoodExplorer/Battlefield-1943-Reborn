@@ -550,6 +550,9 @@ void NoteGuestFrame() {
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 #include <atomic>
 #include <cerrno>
@@ -619,12 +622,31 @@ std::string Stack(void* const* frames, int n, int skip) {
   return out;
 }
 
+#if defined(__APPLE__)
+// macOS: no gettid, no /proc; the thread's 64-bit id (shown truncated) and, for the calling thread only, its name.
+pid_t CurrentTid() {
+  uint64_t id = 0;
+  pthread_threadid_np(nullptr, &id);
+  return pid_t(id);
+}
+
+std::string ThreadName(pid_t tid) {
+  char name[64] = {};
+  if (tid == CurrentTid()) pthread_getname_np(pthread_self(), name, sizeof(name));
+  return *name ? name : "?";
+}
+constexpr const char* kSystem = "macOS";
+#else
+pid_t CurrentTid() { return pid_t(syscall(SYS_gettid)); }
+
 std::string ThreadName(pid_t tid) {
   std::ifstream f("/proc/self/task/" + std::to_string(tid) + "/comm");
   std::string name;
   std::getline(f, name);
   return name.empty() ? "?" : name;
 }
+constexpr const char* kSystem = "Linux";
+#endif
 
 void WriteText(const char* kind, const std::string& text) {
   std::error_code ec;
@@ -660,12 +682,12 @@ void OnFatal(int sig, void* info_ptr, void*) {
   const auto* info = static_cast<const siginfo_t*>(info_ptr);
   void* frames[48];
   const int n = backtrace(frames, 48);
-  std::string text = fmt::format("Battlefield 1943 Reborn crash report (Linux)\nSignal: {}{}\nThread: {} ({})\nScene: {}\n",
-                                 SignalName(sig),
+  std::string text = fmt::format("Battlefield 1943 Reborn crash report ({})\nSignal: {}{}\nThread: {} ({})\nScene: {}\n",
+                                 kSystem, SignalName(sig),
                                  info && (sig == SIGSEGV || sig == SIGBUS)
                                      ? fmt::format(" at address {:X}", reinterpret_cast<uintptr_t>(info->si_addr))
                                      : std::string(),
-                                 ThreadName(pid_t(syscall(SYS_gettid))), pid_t(syscall(SYS_gettid)),
+                                 ThreadName(CurrentTid()), CurrentTid(),
                                  *diagnostics::SceneName() ? diagnostics::SceneName() : "not known yet");
   text += "Host stack (module + offset):" + Stack(frames, n, 1) + "\n";
   WriteText("crash", text);
@@ -680,6 +702,10 @@ void OnAbort(int sig, siginfo_t* info, void* uc) {
   raise(SIGABRT);
 }
 
+#if defined(__APPLE__)
+// macOS has no real-time signals nor tgkill: a hang report there has no per-thread stacks (the black box still dumps).
+std::string AllStacks() { return "Threads: their stacks are taken on Linux only\n"; }
+#else
 // A hang: every thread's stack. Each thread is sent kStackSignal; its handler puts its own stack in a slot.
 const int kStackSignal = SIGRTMAX - 1;  // the SDK's threads use SIGRTMIN and up
 struct StackSlot {
@@ -721,6 +747,7 @@ std::string AllStacks() {
   }
   return out;
 }
+#endif
 
 }  // namespace
 
@@ -736,11 +763,13 @@ void InstallCrashReports(const std::filesystem::path& user_root) {
   sa.sa_flags = SA_SIGINFO;
   sigemptyset(&sa.sa_mask);
   sigaction(SIGABRT, &sa, nullptr);
+#if !defined(__APPLE__)
   struct sigaction st{};
   st.sa_sigaction = OnStackSignal;
   st.sa_flags = SA_SIGINFO | SA_RESTART;
   sigemptyset(&st.sa_mask);
   sigaction(kStackSignal, &st, nullptr);
+#endif
   // Called twice (OnSettingsSettled, then OnInit: see the Windows version): the second call only puts the handlers
   // above back in front of the SDK's own crash reporter; the hang watchdog and its line are made once (two watchdogs
   // wrote two hang reports and two black box dumps for one hang).
@@ -757,8 +786,8 @@ void InstallCrashReports(const std::filesystem::path& user_root) {
       if (stalled > kHangMs && !written) {
         written = true;
         REXLOG_ERROR("BF hang: no game frame for {} s, writing a hang report", stalled / 1000);
-        std::string text = fmt::format("Battlefield 1943 Reborn hang report (Linux)\nNo game frame for {} s\nScene: {}\n",
-                                       stalled / 1000, *diagnostics::SceneName() ? diagnostics::SceneName() : "?");
+        std::string text = fmt::format("Battlefield 1943 Reborn hang report ({})\nNo game frame for {} s\nScene: {}\n",
+                                       kSystem, stalled / 1000, *diagnostics::SceneName() ? diagnostics::SceneName() : "?");
         text += AllStacks();
         WriteText("hang", text);
         diagnostics::BlackBoxDump(diagnostics::Trigger::kHang, fmt::format("no game frame for {} s", stalled / 1000), true);
