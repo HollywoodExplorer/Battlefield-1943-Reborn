@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <cstdint>
@@ -1178,4 +1179,27 @@ REX_HOOK_RAW(sub_8253EDF8) {
     }
   }
 #endif
+}
+
+// A frame of a second or more (29 Nov 2026, the 0.4.8.5 sweep): the game's thread held 2 s or more in a match (a
+// window dragged by its title bar, a driver reset, a long shader build; the tests held it with BF_DEV_STALL_AT or a busy
+// window thread) left the game at 20 to 25 FPS on 2.6 cores for the rest of the match, on SDK v0.11 and v0.12 alike
+// (runs gstall_5000, gstall_2000, hang_*). The timer's frame time, sub_822C49B0(timer): the time since its last frame,
+// but when that is a second or more, one frame at the game's limit instead, 1 / Game.MaxFps (sub_822C4830). With the
+// frame rate unlocked Game.MaxFps is 0 (our limit is LimitFrame's), so such a frame's time was 1 / 0, infinite: the
+// timer's frame time and its scale went infinite and then not a number ("last step inf" in BF_CALL_RATE's timer line,
+// the particle manager's "step inf"), and the match never recovered. --bf_unlock_fps=false (the game's own 30, its
+// Game.MaxFps 30) recovered at once (run gst_lock30). Here the game's own fallback is kept with a finite rate: one
+// frame of the game's tick, 1 / the tick rate.
+REX_EXTERN(__imp__sub_822C49B0);
+REX_HOOK_RAW(sub_822C49B0) {
+  __imp__sub_822C49B0(ctx, base);
+  if (std::isfinite(ctx.f1.f64) && ctx.f1.f64 >= 0.0) return;
+  const double was = ctx.f1.f64;
+  ctx.f1.f64 = 1.0 / std::max(1, bf1943::TickRate());
+  static std::atomic<uint32_t> told{0};
+  if (const uint32_t n = ++told; n <= 5 || (n & (n - 1)) == 0)
+    REXLOG_WARN("BF frame time: a frame of a second or more (a stall) had the time {} (1 / a frame limit of 0); "
+                "counted as one tick, {:.4f} s ({} time(s))",
+                was, ctx.f1.f64, n);
 }
