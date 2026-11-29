@@ -10,6 +10,7 @@
 #include <thread>
 
 #include <rex/apu/audio_driver.h>
+#include <rex/apu/diagnostics.h>
 #include <rex/logging/log_category.h>
 #include <rex/utility.h>
 
@@ -126,7 +127,7 @@ Result<void> AudioSystem::Submit(rex::apu::AudioStreamID stream, rex::apu::Audio
   if (index == 0 || index > kMaxStreams) {
     return Err(ErrorCategory::kNotFound, "unknown audio stream");
   }
-  std::lock_guard lock(state_->mutex);
+  std::unique_lock lock(state_->mutex);
   Slot& slot = state_->slots[index - 1];
   if (!slot.open) {
     return Err(ErrorCategory::kNotFound, "unknown audio stream");
@@ -138,6 +139,9 @@ Result<void> AudioSystem::Submit(rex::apu::AudioStreamID stream, rex::apu::Audio
   std::ranges::copy(frame, queued.samples.begin());
   queued.submitted = Clock::now();
   slot.queue.push_back(queued);
+  const size_t depth = slot.queue.size();
+  lock.unlock();
+  rex::apu::diag::NoteFrameIn(depth);  // (Battlefield 1943 Reborn patch) outside the lock: it may write the summary line
   return Ok();
 }
 
@@ -194,11 +198,14 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
         if (slot.queue.empty()) {
           s.underruns.fetch_add(1);
           s.pad = true;
+          rex::apu::diag::NoteSilentChunk();  // (Battlefield 1943 Reborn patch: the audio diagnostics)
           continue;
         }
         taken[i] = slot.queue.front();
         slot.queue.pop_front();
         have[i] = true;
+        rex::apu::diag::NoteFrameOut(slot.queue.size(),
+                                     int64_t{rex::apu::kAudioChannelSamples} * 1000000 / 48000);
         s.latency_sum_us += static_cast<u64>(
             std::chrono::duration_cast<std::chrono::microseconds>(now - taken[i].submitted)
                 .count());
@@ -279,8 +286,9 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
     });
   };
 
+  const u32 wanted_channels = settings_.force_stereo.Get() ? 2u : rex::apu::kAudioFrameChannels;
   if (s.driver) {
-    if (auto opened = s.driver->OpenDevice(rex::apu::kAudioFrameChannels, make_fill())) {
+    if (auto opened = s.driver->OpenDevice(wanted_channels, make_fill())) {
       s.channels = *opened;
       s.device_open = true;
     } else {
@@ -288,7 +296,7 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
       s.reopen_failed = true;
     }
   }
-  s.thread = std::thread([this, make_fill] {
+  s.thread = std::thread([this, make_fill, wanted_channels] {
     State& s = *state_;
     auto next = Clock::now() + kPeriod;
     for (;;) {
@@ -321,8 +329,7 @@ Result<void> AudioSystem::Start(rex::apu::IAudioDriver* device) {
         if (s.driver) {
           if (s.reopen_wait > 0) {
             --s.reopen_wait;
-          } else if (auto opened =
-                         s.driver->OpenDevice(rex::apu::kAudioFrameChannels, make_fill())) {
+          } else if (auto opened = s.driver->OpenDevice(wanted_channels, make_fill())) {
             s.channels = *opened;
             s.device_open = true;
             if (s.reopen_failed) {

@@ -3,6 +3,7 @@
 #include "ui_compat.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -11,6 +12,7 @@
 #include <SDL3/SDL.h>
 
 #include <rex/app/app.h>
+#include <rex/ui/display_mode.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/settings_registry.h>
@@ -110,7 +112,27 @@ Compat& CompatState() {
 
 void Window::SetTitle(std::string_view title) { SetSetting("ui.title", title); }
 
-void Window::SetFullscreen(bool fullscreen) { SetSetting("ui.fullscreen", fullscreen ? "true" : "false"); }
+void Window::SetFullscreen(bool fullscreen) {
+  SetSetting("ui.fullscreen", fullscreen ? "true" : "false");
+  // v0.11's UI system answers the change with its own fullscreen apply, posted to the UI thread, which clears an
+  // exclusive mode (ui.fullscreen_exclusive is off): Settings' Windowed to Fullscreen came out Borderless. Ours goes
+  // back on after it (posted twice, so it runs after the SDK's task whichever way that was queued).
+  if (fullscreen && ui_) {
+    IUISystem* ui = ui_;
+    ui->PostTask([this, ui] {
+      ui->PostTask([this] {
+#if defined(BF_DEV_TOOLS)
+        // BF_DEV_NO_FS_REAPPLY=1 (tests): as before the fix, to compare; the window's mode logged either way.
+        static const bool skip = std::getenv("BF_DEV_NO_FS_REAPPLY") != nullptr;
+        if (!skip) ReapplyFullscreenDisplayMode(this);
+        LogFullscreenDisplayMode(this);
+#else
+        ReapplyFullscreenDisplayMode(this);
+#endif
+      });
+    });
+  }
+}
 
 bool Window::IsFullscreen() const { return SettingText("ui.fullscreen") == "true"; }
 

@@ -8,12 +8,20 @@
 // the foreground before (for example a full-screen Plex) gets the foreground back.
 //
 // Usage: bfbg.exe <folder> [<folder> ...]   (runs until killed; logs to bfbg.log beside it)
+//
+// A folder given as +<folder> (29 Nov 2026) is a wide root, such as +F:\ for every worktree, build and package
+// folder: a bf1943.exe under it counts as a test only when its command line carries a test run's option
+// (--user_data_root, --server, --window_start, --install_game, --log_file) and it is not under a runs	estcopy
+// folder. TekRantGaming's own game, started from its shortcut or launcher, passes none of them, so it stays in front
+// wherever it lives (5 Nov: a watcher on all of runs kept pushing his copy to the back). A plain folder counts every
+// bf1943.exe under it, as before.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Management;
 using System.Text;
 
 static class BfBg {
@@ -46,6 +54,24 @@ static class BfBg {
   static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
 
   static string[] folders;
+  static readonly List<string> wideRoots = new List<string>();
+  static readonly string[] testOptions = { "--user_data_root", "--server", "--window_start", "--install_game", "--log_file" };
+
+  static string CommandLineOf(uint pid) {
+    try {
+      using (var q = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + pid))
+        foreach (ManagementObject o in q.Get()) return (o["CommandLine"] as string) ?? "";
+    } catch { }
+    return "";
+  }
+
+  static bool IsWideTest(string path, uint pid) {
+    if (path.IndexOf(@"uns	estcopy\", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+    string cmd = CommandLineOf(pid);
+    foreach (var o in testOptions)
+      if (cmd.IndexOf(o, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+    return false;
+  }
   static readonly Dictionary<string, bool> isTestByKey = new Dictionary<string, bool>();
   static IntPtr lastUserForeground = IntPtr.Zero;
   static WinEventProc keep;  // kept alive for the hook
@@ -73,6 +99,10 @@ static class BfBg {
       if (Path.GetFileName(path).Equals("bf1943.exe", StringComparison.OrdinalIgnoreCase))
         foreach (var f in folders)
           if (path.StartsWith(f, StringComparison.OrdinalIgnoreCase)) { v = true; break; }
+      if (!v && Path.GetFileName(path).Equals("bf1943.exe", StringComparison.OrdinalIgnoreCase))
+        foreach (var f in wideRoots)
+          if (path.StartsWith(f, StringComparison.OrdinalIgnoreCase)) { v = IsWideTest(path, pid); break; }
+      if (v) Log("test game: pid " + pid + " " + path);
     }
     CloseHandle(h);
     if (isTestByKey.Count > 4096) isTestByKey.Clear();
@@ -128,9 +158,12 @@ static class BfBg {
 
   static int Main(string[] args) {
     if (args.Length == 0) { Console.Error.WriteLine("usage: bfbg <folder> [<folder> ...]"); return 2; }
-    folders = args;
+    var plain = new List<string>();
+    foreach (var a in args) { if (a.StartsWith("+")) wideRoots.Add(a.Substring(1)); else plain.Add(a); }
+    folders = plain.ToArray();
     logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bfbg.log");
-    Log("watching bf1943.exe under: " + string.Join("; ", folders));
+    Log("watching bf1943.exe under: " + string.Join("; ", folders) +
+        (wideRoots.Count > 0 ? "; test runs (by their options) under: " + string.Join("; ", wideRoots) : ""));
     IntPtr fg = GetForegroundWindow();
     if (!IsTestWindow(fg)) lastUserForeground = fg;
     keep = OnEvent;

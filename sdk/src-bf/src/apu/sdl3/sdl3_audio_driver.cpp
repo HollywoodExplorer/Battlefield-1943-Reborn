@@ -1,5 +1,6 @@
 #include "apu/sdl3/sdl3_audio_driver.h"
 
+#include <rex/apu/diagnostics.h>
 #include <algorithm>
 #include <array>
 #include <format>
@@ -105,6 +106,12 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
     const char* name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(stream_));
     REXAPU_INFO("audio endpoint '{}'{}: {} ch", name ? name : "?",
                 target_ == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK ? " (system default)" : "", channels_);
+    if (rex::apu::diag::On()) {  // (Battlefield 1943 Reborn patch: the audio diagnostics)
+      int buffer_frames = 0;
+      SDL_AudioSpec format{};
+      SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &format, &buffer_frames);
+      rex::apu::diag::NoteDevice(name, int(channels_), format.freq, buffer_frames, rex::apu::kAudioChannelSamples);
+    }
   }
   if (!SDL_ResumeAudioStreamDevice(stream_)) {
     const std::string why = SDL_GetError();

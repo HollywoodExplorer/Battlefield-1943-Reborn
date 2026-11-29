@@ -10,7 +10,8 @@ the sub packets' data in the same order. Port index 7 is control: u8 0, u32 send
 import argparse
 import re
 
-LINE = re.compile(r'^\[[\d-]+ ([\d:.]+)\].*BF NET (sendto|WSARecvFrom) socket \w+ (?:length \d+ to|\d+ bytes from) '
+# SDK v0.10's "[2026-11-21 00:33:26.460] [info] ..." or SDK v0.11's "2026-11-28 17:56:52.153 I core ..." lines.
+LINE = re.compile(r'^\[?[\d-]+ ([\d:.]+)[\] ].*BF NET (sendto|WSARecvFrom) socket \w+ (?:length \d+ to|\d+ bytes from) '
                   r'([\d.]+:\d+).*? data ([0-9A-F]+)')
 
 

@@ -604,6 +604,11 @@ std::vector<std::string>& GetUnparsedStorage() {
 }
 }  // namespace
 
+std::vector<std::string>& GetDroppedStorage() {
+  static std::vector<std::string> dropped;
+  return dropped;
+}
+
 std::vector<std::string> UnparsedArgs() { return GetUnparsedStorage(); }
 
 std::vector<std::string> Init(int argc, char** argv) {
@@ -643,7 +648,38 @@ std::vector<std::string> Init(int argc, char** argv) {
   // "--name value" pair is ambiguous with a positional, so never consumed.
   std::vector<std::string> positional;
   // SDK v0.11+ port: everything the game's own options did not take, in order, for the SDK's parser (App::Init).
-  GetUnparsedStorage() = app.remaining();
+  // A v0.10 SDK option the SDK's own old names do not cover (--present_letterbox=..., --license_mask=...) goes on under
+  // its v0.11 name (cvar_bridge.cpp): v0.11 refuses an unknown option, and the game did not start at all.
+  GetUnparsedStorage().clear();
+  for (const auto& arg : app.remaining()) {
+    std::string_view view(arg);
+    if (!view.starts_with("--")) {
+      GetUnparsedStorage().push_back(arg);
+      continue;
+    }
+    view.remove_prefix(2);
+    const bool negated = view.starts_with("no-");
+    if (negated) view.remove_prefix(3);
+    const size_t eq = view.find('=');
+    const std::string_view name = view.substr(0, eq);
+    const std::string_view to = bridge::NewName(name);
+    if (to.empty() || to == name) {
+      GetUnparsedStorage().push_back(arg);
+      continue;
+    }
+    // Settings only the SDK's own Vulkan and Direct3D 12 Xenos drivers register: with the game's driver (bfnative, or
+    // the null one on a server) they do not exist, and the SDK would refuse the start for them. They did nothing for
+    // NativeXRenderer under v0.10 either (its present mode is native_x_renderer_present_mode): left out, noted.
+    if (to.starts_with("gpu.d3d12.") || to.starts_with("gpu.vulkan.")) {
+      GetDroppedStorage().push_back(std::string(name));
+      continue;
+    }
+    std::string mapped = "--";
+    if (negated) mapped += "no-";
+    mapped += to;
+    if (eq != std::string_view::npos) mapped += view.substr(eq);
+    GetUnparsedStorage().push_back(std::move(mapped));
+  }
   for (const auto& arg : app.remaining()) {
     std::string_view view(arg);
     if (!view.starts_with("--")) {
@@ -713,9 +749,15 @@ void FinalizeInit() {
   std::lock_guard lock(g_mutex);
   g_finalized = true;
   for (const auto& [name, values] : GetPendingValuesStorage()) {
-    (void)values;
+    // SDK v0.11+ port: a command line option none of the game's settings took went on to the SDK's parser (Init),
+    // which refuses an unknown one and ends the start: the SDK's own (--fullscreen, --mnk_mode, --user_data_root...)
+    // were all said to be unknown here in every start's log, though applied.
+    if (!values.config) continue;
     REXLOG_WARN("Config: unknown cvar '{}'", name);
   }
+  for (const std::string& name : GetDroppedStorage())
+    REXLOG_WARN("Command line: --{} left out (a setting of the SDK's own Vulkan or Direct3D 12 renderer, not this game's)",
+                name);
   REXLOG_DEBUG("cvar: initialization finalized");
 }
 

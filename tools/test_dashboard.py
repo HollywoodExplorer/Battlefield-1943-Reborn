@@ -224,6 +224,7 @@ def manager_part(tmp, serve=False):
         manager.PublicHandler.hits.clear()  # the limit met: the checks below ask again
     m.set_config({'public_page': {'on': True, 'port': 18297, 'names': False, 'title': ''}})
     time.sleep(5.5)
+    manager.PublicHandler.cache[:] = [0.0, b'']  # the numbers made again now (they keep 5 s): a busy PC missed it
     code, body, _ = get('/stats.json') if not serve else (0, '', {})
     if not serve:
         check('names off: the public numbers name nobody', code == 200 and not any(n in body for n in NAMES),
@@ -288,6 +289,7 @@ def community_page(m, get, serve):
     code, body, headers = get('/logo')
     check('the logo is served as a PNG', code == 200 and headers.get('Content-Type') == 'image/png', (code, headers))
     time.sleep(5.5)
+    manager.PublicHandler.cache[:] = [0.0, b'']  # the numbers made again now (they keep 5 s): a busy PC missed it
     pg = json.loads(get('/stats.json')[1]).get('page', {})
     check('the page: name, words, theme, accent, rules', pg.get('description', '').startswith('Friendly EU') and
           pg.get('theme') == 'night' and pg.get('accent') == '#d1a03a' and pg.get('rules', '').startswith('No team'), pg)
@@ -302,6 +304,7 @@ def community_page(m, get, serve):
     m.set_config({'public_page': dict(page, connect={'address': False, 'custom_address': 'hidden.example.com',
                                                      'instructions': 'Ask in Discord'})})
     time.sleep(5.5)
+    manager.PublicHandler.cache[:] = [0.0, b'']  # the numbers made again now (they keep 5 s): a busy PC missed it
     body = get('/stats.json')[1]
     check('/stats.json has only the settings the page reads', 'hidden.example.com' not in body)
     pg = json.loads(body).get('page', {})
@@ -321,6 +324,7 @@ def own_code(m, get, page):
     manager.PublicHandler.hits.clear()
     m.set_config({'public_page': dict(page, custom_css=':root { --accent: #c0392b; }\n.dcard b { color: #c0392b; }')})
     time.sleep(5.5)
+    manager.PublicHandler.cache[:] = [0.0, b'']  # the numbers made again now (they keep 5 s): a busy PC missed it
     check("the owner's CSS reaches the page", '#c0392b' in json.loads(get('/stats.json')[1])['page']['css'])
     m.set_config({'public_page': dict(page, own_site=True)})
     code, body, _ = get('/')

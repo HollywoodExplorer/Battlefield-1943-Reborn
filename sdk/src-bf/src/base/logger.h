@@ -88,6 +88,13 @@ struct Logger::State {
   /** Returns the log file descriptor, or -1 when none is open. Reads without locking. */
   int GetCrashFD() const { return crash_fd.load(std::memory_order_acquire); }
 
+  /**
+   * Battlefield 1943 Reborn patch (29 Nov 2026): the log file opened again by its path for a crash's raw output, as
+   * a rotation renames the file the descriptor was opened on. Signal safe (open and close only). POSIX; nothing on
+   * Windows, which opens no crash file.
+   */
+  void ReopenCrashFD();
+
   std::chrono::system_clock::time_point GetStartTime() const { return start_time; }
 
   [[nodiscard]] Result<void> AddCategories(std::span<const log::LogCategory* const> categories);
@@ -157,6 +164,7 @@ struct Logger::State {
   std::string rejected_pattern;
   u64 dispatch_sequence = 0;
   std::atomic<int> crash_fd{-1};
+  char crash_path[1024] = {};  // Battlefield 1943 Reborn patch: the log file's path, for ReopenCrashFD (empty: none)
   std::deque<log::CapturedMessage> kept;
   bool keeping = true;
   bool file_resolved = false;
@@ -196,6 +204,8 @@ std::tm ToLocalTime(std::time_t time);
  * @return The descriptor, or -1 where the platform reports through the logger.
  */
 int OpenCrashFile(const std::filesystem::path& path);
+/** Battlefield 1943 Reborn patch: OpenCrashFile by a plain path, signal safe (-1 on Windows and on failure). */
+int OpenCrashFileRaw(const char* path);
 
 void CloseCrashFile(int fd);
 

@@ -3,6 +3,7 @@
 #include "device.h"
 #include "xess.h"
 
+#include "diag.h"
 #include "queries.h"
 
 #include <rex/cvar.h>
@@ -36,6 +37,8 @@
 #include "RenderDeviceVk.h"
 #include "DeviceContextVk.h"
 #include "ThreadPool.hpp"
+#include "ObjectBase.hpp"
+#include "RefCntAutoPtr.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -92,6 +95,73 @@ void RegisterCompileThread() {
   std::lock_guard<std::mutex> lock(g_compile_threads_mutex);
   g_compile_threads.push_back(thread);
   ApplyCompilePriority(thread, g_compile_threads_low);
+}
+
+namespace {
+using namespace Diligent;
+// The compilation pool DiligentCore gets: its own pool behind it, every call passed on, the tasks it queued known
+// (weakly), so CancelQueuedCompiles can take the waiting ones off with the pool's own RemoveTask.
+class CompilePool final : public ObjectBase<IThreadPool> {
+ public:
+  using TBase = ObjectBase<IThreadPool>;
+  CompilePool(IReferenceCounters* counters, RefCntAutoPtr<IThreadPool> inner)
+      : TBase(counters), inner_(std::move(inner)) {}
+  IMPLEMENT_QUERY_INTERFACE_IN_PLACE(IID_ThreadPool, TBase)
+
+  bool DILIGENT_CALL_TYPE EnqueueTask(IAsyncTask* task, IAsyncTask** prerequisites, Uint32 count) override final {
+    if (task) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      // The finished ones dropped from time to time, so the list stays the size of what is waiting.
+      if (++enqueued_ % 256 == 0)
+        std::erase_if(tasks_, [](RefCntWeakPtr<IAsyncTask>& w) {
+          RefCntAutoPtr<IAsyncTask> t = w.Lock();
+          return !t || t->IsFinished();
+        });
+      tasks_.emplace_back(task);
+    }
+    return inner_->EnqueueTask(task, prerequisites, count);
+  }
+  bool DILIGENT_CALL_TYPE ReprioritizeTask(IAsyncTask* task) override final { return inner_->ReprioritizeTask(task); }
+  void DILIGENT_CALL_TYPE ReprioritizeAllTasks() override final { inner_->ReprioritizeAllTasks(); }
+  bool DILIGENT_CALL_TYPE RemoveTask(IAsyncTask* task) override final { return inner_->RemoveTask(task); }
+  void DILIGENT_CALL_TYPE WaitForAllTasks() override final { inner_->WaitForAllTasks(); }
+  Uint32 DILIGENT_CALL_TYPE GetQueueSize() override final { return inner_->GetQueueSize(); }
+  Uint32 DILIGENT_CALL_TYPE GetRunningTaskCount() const override final { return inner_->GetRunningTaskCount(); }
+  void DILIGENT_CALL_TYPE StopThreads() override final { inner_->StopThreads(); }
+  bool DILIGENT_CALL_TYPE ProcessTask(Uint32 thread_id, bool wait_for_task) override final {
+    return inner_->ProcessTask(thread_id, wait_for_task);
+  }
+
+  uint32_t CancelQueued() {
+    std::vector<RefCntWeakPtr<IAsyncTask>> tasks;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      tasks.swap(tasks_);
+    }
+    uint32_t removed = 0;
+    for (RefCntWeakPtr<IAsyncTask>& w : tasks)
+      if (RefCntAutoPtr<IAsyncTask> t = w.Lock(); t && inner_->RemoveTask(t)) ++removed;
+    return removed;
+  }
+
+ private:
+  RefCntAutoPtr<IThreadPool> inner_;
+  std::mutex mutex_;
+  std::vector<RefCntWeakPtr<IAsyncTask>> tasks_;
+  uint64_t enqueued_ = 0;
+};
+// The last device's (the pages before the game make one of their own first): held here too, so it outlives that device.
+std::mutex g_compile_pool_mutex;
+RefCntAutoPtr<CompilePool> g_compile_pool;
+}  // namespace
+
+uint32_t CancelQueuedCompiles() {
+  RefCntAutoPtr<CompilePool> pool;
+  {
+    std::lock_guard<std::mutex> lock(g_compile_pool_mutex);
+    pool = g_compile_pool;
+  }
+  return pool ? pool->CancelQueued() : 0;
 }
 
 void SetCompileThreadsLow(bool low) {
@@ -282,7 +352,11 @@ bool Device::Create(void* native_window, bool half_precision) {
   ThreadPoolCreateInfo pool_info;
   pool_info.NumThreads = compile_threads;
   pool_info.OnThreadStarted = [](Uint32) { RegisterCompileThread(); };
-  RefCntAutoPtr<IThreadPool> compile_pool = CreateThreadPool(pool_info);
+  RefCntAutoPtr<CompilePool> compile_pool{MakeNewRCObj<CompilePool>()(CreateThreadPool(pool_info))};
+  {
+    std::lock_guard<std::mutex> lock(g_compile_pool_mutex);
+    g_compile_pool = compile_pool;
+  }
   create_info.pAsyncShaderCompilationThreadPool = compile_pool;
   create_info.NumAsyncShaderCompilationThreads = compile_threads;
   REXLOG_INFO("[native_x_renderer] pipelines compile on {} threads (D135)", compile_threads);
@@ -415,6 +489,7 @@ bool Device::CreateSwapChain() {
 bool Device::RebuildSwapChain(const char* where, const char* what) {
   if (what && std::strstr(what, "DEVICE_LOST")) ReportFault();
   ++rebuilds_;
+  diag::NoteSwapChainRebuild();
   g_swap_chain_failed.store(false);
   if (!vsync_fallback_ || rebuilds_ <= 5) {
     REXLOG_ERROR("[native_x_renderer] the swap chain failed while {} ({}): made again from nothing, with V-Sync from "
@@ -1637,6 +1712,7 @@ bool Device::UpdateSize() {
     return true;
   }
   const auto& now = swap_chain_->GetDesc();
+  diag::NoteSwapChainResize(now.Width, now.Height);
   if (now.Width != width || now.Height != height) {
     refused_width_ = width, refused_height_ = height;
     if (real_size_notes_ < 5) {
@@ -1652,9 +1728,40 @@ bool Device::UpdateSize() {
   }
 #else
   swap_chain_->Resize(width, height);
+  diag::NoteSwapChainResize(width, height);
   if (g_swap_chain_failed.load()) RebuildSwapChain("resizing", "see DiligentCore's line above");
 #endif
   return true;
+}
+
+// The video memory (native_x_renderer.h QueryVideoMemory). VK_EXT_memory_budget's numbers are physical device level:
+// a GPU that has the extension reports them without the device enabling it (Vulkan 1.1).
+bool Device::QueryVideoMemory(VideoMemory* out) {
+  RefCntAutoPtr<IRenderDeviceVk> device_vk(device_, IID_RenderDeviceVk);
+  if (!device_vk || !vkGetPhysicalDeviceMemoryProperties2) return false;
+  const VkPhysicalDevice physical = device_vk->GetVkPhysicalDevice();
+  static const bool budget_ext = [physical] {
+    uint32_t count = 0;
+    if (!vkEnumerateDeviceExtensionProperties || vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr) != VK_SUCCESS)
+      return false;
+    std::vector<VkExtensionProperties> exts(count);
+    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, exts.data()) != VK_SUCCESS) return false;
+    for (const auto& e : exts)
+      if (!std::strcmp(e.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) return true;
+    return false;
+  }();
+  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+  VkPhysicalDeviceMemoryProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+  if (budget_ext) props.pNext = &budget;
+  vkGetPhysicalDeviceMemoryProperties2(physical, &props);
+  *out = {};
+  const auto& m = props.memoryProperties;
+  for (uint32_t i = 0; i < m.memoryHeapCount; ++i) {
+    if (!(m.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) continue;
+    out->heap_size += m.memoryHeaps[i].size;
+    if (budget_ext) out->used += budget.heapUsage[i], out->budget += budget.heapBudget[i];
+  }
+  return out->heap_size > 0;
 }
 
 Device::FenceState Device::GetFenceState() {

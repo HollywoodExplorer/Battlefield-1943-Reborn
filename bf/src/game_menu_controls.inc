@@ -93,7 +93,8 @@
       {"keybind_push_to_talk", "Push to talk (voice chat)"},
       {"keybind_chat_all", "Chat to everyone"},
       {"keybind_chat_team", "Chat to your team"},
-      {"keybind_chat_squad", "Chat to your squad"}};
+      {"keybind_chat_squad", "Chat to your squad"},
+      {"keybind_mark_problem", "Mark a problem for the log"}};
   // The controller's button behind each button action (the bf_remap_* settings say what each button presses).
   static constexpr std::pair<const char*, const char*> kPadOfBind[] = {
       {"keybind_a", "a"}, {"keybind_b", "b"}, {"keybind_x", "x"}, {"keybind_y", "y"},
@@ -543,7 +544,7 @@
       for (const auto& [infantry, label] : kBindActions) {
         if (!bf1943::BindInSet(set, infantry)) continue;
         const std::string cvar = bf1943::BindCvar(set, infantry);
-        if (const auto* info = rex::cvar::GetFlagInfo(cvar)) SetCvar(cvar, info->default_value);
+        if (const auto def = rex::cvar::bridge::DefaultOf(cvar)) SetCvar(cvar, *def);  // SDK names too (v0.11)
       }
       REXLOG_INFO("BF settings: the {} keys and mouse buttons back to their defaults", bf1943::BindSetName(set));
     };

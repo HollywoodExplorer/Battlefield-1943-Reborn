@@ -329,6 +329,8 @@ void DevPadSticks(uint8_t* gamepad, bool seated) {
 // stick), so there the keys stay as on foot: the zoom key zooms and W does nothing (issue 77: W aimed down the sights
 // in every gun seat, through KeyboardInVehicle's throttle). A seat not known yet counts as driving, as before.
 bool ThrottleSeat() {
+  int preview_set = 0;
+  if (bool throttle = true; SeatPreviewed(preview_set, throttle)) return throttle;  // the prompts made ahead (hud_glyphs.cpp)
   SeatInfo seat;
   return !LocalSeat(seat) || seat.kind == SeatKind::kNone || seat.throttle;
 }

@@ -8,6 +8,7 @@
 #include <rex/platform/perf.h>
 #include <rex/logging/log_category.h>
 #include <rex/apu/audio_driver.h>
+#include <rex/apu/diagnostics.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/types/status.h>
 #include <rex/kernel/function_dispatcher.h>
@@ -80,7 +81,9 @@ void WaitForGameMixer(bool& armed) {
     }
   }
   ++g_stat_waits;
-  g_stat_wait_us += u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+  const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+  g_stat_wait_us += u64(waited_us);
+  rex::apu::diag::NoteMixerWait(ok, waited_us);  // (Battlefield 1943 Reborn patch: the audio diagnostics)
   if (!ok) {
     ++g_stat_waits_out;
     armed = false;
@@ -170,9 +173,14 @@ void APU::WorkerMain() {
         WaitForGameMixer(wait_armed);
         REX_PROFILE_SCOPE_TEXT("apu", "rex::kernel::APU->client_callback");
         u64 args[] = {client_callback_arg};
+        const auto callback_start = std::chrono::steady_clock::now();
         StateOf(runtime_).GetFunctionDispatcher()->Execute(
             KernelThread::GetCallingThread()->GetThreadState(), client_callback, args,
             std::size(args));
+        // (Battlefield 1943 Reborn patch: the audio diagnostics, the render callback's time: EA's mixer filling it.)
+        rex::apu::diag::NoteTime(rex::apu::diag::Timed::kRenderCallback,
+                                 std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - callback_start).count());
         ++g_stat_frames;
         if (const auto stat_now = std::chrono::steady_clock::now(); g_stat_since == std::chrono::steady_clock::time_point{}) {
           g_stat_since = stat_now;

@@ -68,6 +68,13 @@ bool AcceptSender(sockaddr_in& from) {
   return true;
 }
 
+/** Hands a datagram's bytes to the title's data hook (its traces). */
+void NoteData(bool sent, const sockaddr_in& host, const u8* bytes, int length) {
+  if (g_net_hooks.data && length > 0) {
+    g_net_hooks.data(sent, host.sin_addr.s_addr, host.sin_port, bytes, static_cast<u32>(length));
+  }
+}
+
 /** Applies a hook that may change a host address and port. */
 template <typename Hook, typename... Args>
 void ApplyAddressHook(Hook hook, sockaddr_in& host, Args... args) {
@@ -152,6 +159,25 @@ bool IsClosed(const SocketObject& sock) {
   if (sock.event) {
     sock.event->Set();
   }
+  return true;
+}
+
+bool UnboundDatagram(const SocketObject& sock) {
+  if (sock.type != kXSockDgram || sock.bound_seen.load(std::memory_order_relaxed)) {
+    return false;
+  }
+  sockaddr_in host{};
+  i32 host_len = sizeof(host);
+  if (sock.socket.GetLocalName(reinterpret_cast<sockaddr*>(&host), &host_len) == 0 &&
+      host.sin_port != 0) {
+    sock.bound_seen.store(true, std::memory_order_relaxed);
+    return false;
+  }
+#if REX_PLATFORM_WIN32
+  SetHostError(WSAEINVAL);
+#else
+  SetHostError(EINVAL);
+#endif
   return true;
 }
 
@@ -642,6 +668,9 @@ int SocketObject::Recv(u8* buf, u32 buf_len, u32 flags) const {
   if (buf_len > kMaxSocketLength) {
     return -1;
   }
+  if (UnboundDatagram(*this)) {
+    return -1;
+  }
   int ret;
   do {
     ret = socket.Recv(buf, static_cast<i32>(buf_len), static_cast<i32>(flags));
@@ -654,6 +683,9 @@ int SocketObject::RecvFrom(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* from
   if (buf_len > kMaxSocketLength) {
     return -1;
   }
+  if (UnboundDatagram(*this)) {
+    return -1;
+  }
   sockaddr_in nfrom{};
   i32 nfromlen = sizeof(sockaddr_in);
   int ret;
@@ -663,7 +695,11 @@ int SocketObject::RecvFrom(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* from
       ret = socket.RecvFrom(buf, static_cast<i32>(buf_len), static_cast<i32>(flags),
                             reinterpret_cast<sockaddr*>(&nfrom), &nfromlen);
     } while (ret == -1 && WaitToRetry(*this, SocketReady::kRead));
-    if (ret == -1 || AcceptSender(nfrom)) {
+    if (ret == -1) {
+      break;
+    }
+    if (AcceptSender(nfrom)) {
+      NoteData(false, nfrom, buf, ret);
       break;
     }
     // Dropped by the title's hook: a peek leaves the datagram queued, so it is taken off first.
@@ -690,6 +726,12 @@ int SocketObject::RecvFrom(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* from
 
 ReceiveResult SocketObject::TryRecvFrom(u8* buf, u32 buf_len, u32 flags) const {
   ReceiveResult result;
+  if (UnboundDatagram(*this)) {
+    result.received = -1;
+    result.would_block = false;
+    result.error = rex::platform::GetSocketError();
+    return result;
+  }
   sockaddr_in nfrom{};
   i32 nfromlen = sizeof(nfrom);
   while (true) {
@@ -703,6 +745,7 @@ ReceiveResult SocketObject::TryRecvFrom(u8* buf, u32 buf_len, u32 flags) const {
       return result;
     }
     if (AcceptSender(nfrom)) {
+      NoteData(false, nfrom, buf, result.received);
       break;
     }
     // Dropped by the title's hook (see RecvFrom), then the next datagram, or would block.
@@ -782,6 +825,7 @@ int SocketObject::SendTo(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* to, u3
     return -1;
   }
   sockaddr_in nto = to ? ToHost(*to) : sockaddr_in{};
+  const sockaddr_in guest_to = nto;  // where the guest sent it, for the sent hook
   if (to) {
     ApplyAddressHook(g_net_hooks.send, nto);
   }
@@ -794,6 +838,9 @@ int SocketObject::SendTo(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* to, u3
   } while (ret == -1 && WaitToRetry(*this, SocketReady::kWrite));
   if (ret == -1) {
     SetSendError(*this);
+  } else if (to) {
+    if (g_net_hooks.sent) g_net_hooks.sent(guest_to.sin_addr.s_addr, guest_to.sin_port, ret);
+    NoteData(true, nto, buf, ret);
   }
   return ret;
 }

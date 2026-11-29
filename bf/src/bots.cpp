@@ -77,6 +77,7 @@
 #include <rex/system/xmemory.h>
 
 #include "dev_guest_memory.h"
+#include "diagnostics.h"
 #include "guest_readable.h"
 #include "player_limits.h"
 
@@ -668,8 +669,12 @@ std::string VehicleKey(const uint8_t* base, uint32_t player, uint32_t* vehicle_o
 }
 
 // A player's name: the eastl string at +0x18 (team_balance.cpp's NameOf).
+// Each name read here goes to the log's anonymizer first (29 Nov 2026, the pull request 92 review: "BF bots: <name>
+// killed ..." kept the names of players it had not been told), so the line that prints it gets [player N].
 std::string PlayerName(const uint8_t* base, uint32_t player) {
-  return GuestText(base, Load32(base, player + 0x18), Load32(base, player + 0x1C));
+  std::string name = GuestText(base, Load32(base, player + 0x18), Load32(base, player + 0x1C));
+  bf1943::diagnostics::NotePlayerName(name);
+  return name;
 }
 
 // A bot's name is its own, with no tag (TekRantGaming, 20 Nov 2026, after the scoreboards' ping: "update all bots to no

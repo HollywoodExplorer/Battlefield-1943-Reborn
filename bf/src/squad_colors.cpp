@@ -8,6 +8,13 @@
 // colours, as floats wherever they are in guest memory (the level's HUD data and its copies), become a brighter green
 // a few seconds after each level is up (a thread of its own: reading all of guest memory takes about a second), and a
 // map's icon drawn in either is drawn in the green (the hook, for any copy made later). The player's game only.
+//
+// 29 Nov 2026 (GitHub issue 102, a player: the green is too loud; TekRantGaming: "we'll make the colour an optional
+// setting"): Settings, Gameplay, HUD, Squad colour (bf_hud_squad_colour): Radar green (the default, as before), the
+// original game's own light blue, and the player's two, Shallow water #7DB1A2 and Palm green #606E3A. A change applies
+// at once in a match: the scan runs again, taking the original colours and every colour chosen before in this run to
+// the new one (the player's own copies are the squad's colour with the lowest bit of its blue flipped, so Original
+// can give them back their olive).
 
 #include <algorithm>
 #include <atomic>
@@ -40,7 +47,11 @@ REXCVAR_DECLARE(bool, server);
 REXCVAR_DEFINE_BOOL(bf_hud_squad_icons_smooth, true, "BF1943",
                     "Each squad mate's icon in the world follows him on every frame");
 REXCVAR_DEFINE_BOOL(bf_hud_squad_bright_green, true, "BF1943",
-                    "The squad's and the player's own icons on the HUD, the minimap and the maps in a brighter green");
+                    "The squad's and the player's own icons on the HUD, the minimap and the maps in bf_hud_squad_colour "
+                    "(false: the game's own colours, as bf_hud_squad_colour original)");
+REXCVAR_DEFINE_STRING(bf_hud_squad_colour, "green", "BF1943",
+                      "The squad's colour on the HUD, the minimap and the maps: green (radar green, the default), "
+                      "original (the game's own light blue), water (#7DB1A2) or palm (#606E3A)");
 
 namespace bf1943 {
 bool InMatch();      // auto_join.cpp
@@ -48,8 +59,6 @@ bool LevelLoaded();  // auto_join.cpp
 }  // namespace bf1943
 
 namespace {
-
-constexpr float kGreen[3] = {0.30f, 1.0f, 0.36f};
 
 uint32_t Load32(const uint8_t* base, uint32_t a) {
   const uint8_t* p = base + a;
@@ -88,10 +97,93 @@ bool Is(const uint8_t* base, uint32_t a, const uint32_t (&c)[3]) {
   return Load32(base, a) == c[0] && Load32(base, a + 4) == c[1] && Load32(base, a + 8) == c[2];
 }
 
-// Every copy of the two colours in guest memory, made green.
-void Scan(uint8_t* base) {
+// The Squad colour choices (bf_hud_squad_colour), in the row's order: each one's squad colour as floats, and the
+// Flash HUD squad list's 0x00RRGGBB (green's as it always was: 0.30, 1.0, 0.36 times 255, cut).
+struct Colour {
+  const char* value;
+  float rgb[3];
+  uint32_t flash;
+};
+constexpr int kOriginal = 1;
+constexpr Colour kColours[] = {
+    {"green", {0.30f, 1.0f, 0.36f}, 0x4CFF5Bu},
+    {"original", {0.510f, 0.663f, 0.875f}, 0x82A9DFu},  // its floats in guest memory are kSquadBlue's words
+    {"water", {0x7D / 255.0f, 0xB1 / 255.0f, 0xA2 / 255.0f}, 0x7DB1A2u},
+    {"palm", {0x60 / 255.0f, 0x6E / 255.0f, 0x3A / 255.0f}, 0x606E3Au},
+};
+constexpr int kColourCount = int(sizeof(kColours) / sizeof(kColours[0]));
+
+uint32_t Bits(float f) {
+  uint32_t v;
+  std::memcpy(&v, &f, 4);
+  return v;
+}
+// A choice's colour for the squad (player false) or the player's own (true), as the game's float words.
+void Words(int choice, bool player, uint32_t (&out)[3]) {
+  if (choice == kOriginal) {
+    for (int c = 0; c < 3; ++c) out[c] = player ? kPlayerOlive[c] : kSquadBlue[c];
+    return;
+  }
+  for (int c = 0; c < 3; ++c) out[c] = Bits(kColours[choice].rgb[c]);
+  if (player) out[2] ^= 1u;  // one bit apart from the squad's: drawn the same, told apart when it changes again
+}
+void StoreWords(uint8_t* base, uint32_t a, const uint32_t (&w)[3]) {
+  for (int c = 0; c < 3; ++c) {
+    uint8_t* p = base + a + 4 * c;
+    p[0] = uint8_t(w[c] >> 24), p[1] = uint8_t(w[c] >> 16), p[2] = uint8_t(w[c] >> 8), p[3] = uint8_t(w[c]);
+  }
+}
+
+// The choice now (kept by the Tick, from the cvar; -1 before the first look), and each choice that has been put into
+// guest memory in this run (a bit each; the original's colours are always there to be found).
+std::atomic<int> g_choice{-1};
+std::atomic<uint32_t> g_used{1u << kOriginal};
+
+int ChoiceFromCvar() {
+  if (!REXCVAR_GET(bf_hud_squad_bright_green)) return kOriginal;
+  const std::string v = REXCVAR_GET(bf_hud_squad_colour);
+  for (int i = 0; i < kColourCount; ++i)
+    if (v == kColours[i].value) return i;
+  return 0;  // anything else: the default green
+}
+int ChoiceNow() {
+  int c = g_choice.load(std::memory_order_relaxed);
+  if (c < 0) g_choice.store(c = ChoiceFromCvar(), std::memory_order_relaxed);
+  return c;
+}
+
+// The colours to look for when `target` goes in: the original's and those of each other choice used in this run, for
+// the squad and for the player.
+struct Known {
+  uint32_t words[2 * kColourCount][3];
+  bool player[2 * kColourCount];
+  uint32_t flash[kColourCount];
+  int n = 0, flashes = 0;
+};
+Known KnownColours(int target, uint32_t used) {
+  Known k{};
+  for (int i = 0; i < kColourCount; ++i) {
+    if (i == target || !(used & (1u << i))) continue;
+    for (int pl = 0; pl < 2; ++pl) Words(i, pl != 0, k.words[k.n]), k.player[k.n++] = pl != 0;
+    k.flash[k.flashes++] = kColours[i].flash;
+  }
+  return k;
+}
+int Find(const uint8_t* base, uint32_t a, const Known& k) {
+  for (int i = 0; i < k.n; ++i)
+    if (Is(base, a, k.words[i])) return i;
+  return -1;
+}
+
+// Every copy of the squad's and the player's colours in guest memory (the original's, or a choice's from before in
+// this run), made the chosen one's.
+void Scan(uint8_t* base, int target, uint32_t used) {
 #if defined(_WIN32)
   const auto t0 = std::chrono::steady_clock::now();
+  const Known known = KnownColours(target, used);
+  uint32_t squad_to[3], player_to[3];
+  Words(target, false, squad_to), Words(target, true, player_to);
+  const uint32_t flash_to = kColours[target].flash;
   int squad = 0, player = 0, flash = 0;
   for (uint64_t a = 0x00010000; a < 0x100000000ull;) {
     MEMORY_BASIC_INFORMATION mbi{};
@@ -105,27 +197,32 @@ void Scan(uint8_t* base) {
         const uint32_t at = uint32_t(p);
         // The Flash HUD's own copies (run hud_names3): its text fields' colour 0xFF82A9DF (alpha, red, green, blue;
         // the squad list's names) and its scripts' value 0x0082A9DF (the colour the HUD's script gives the list).
-        if (const uint32_t v = Load32(base, at); v == 0xFF82A9DF || v == 0x0082A9DF) {
-          const uint32_t g = uint32_t(kGreen[0] * 255) << 16 | uint32_t(kGreen[1] * 255) << 8 | uint32_t(kGreen[2] * 255);
-          const uint32_t nv = (v & 0xFF000000u) | g;
-          uint8_t* q = base + at;
-          q[0] = uint8_t(nv >> 24), q[1] = uint8_t(nv >> 16), q[2] = uint8_t(nv >> 8), q[3] = uint8_t(nv);
-          ++flash;
-          continue;
+        // A choice's own as the same two words, its alpha 0xFF or 0x00.
+        if (const uint32_t v = Load32(base, at); (v >> 24) == 0xFF || (v >> 24) == 0x00) {
+          bool hit = false;
+          for (int i = 0; i < known.flashes && !hit; ++i) hit = (v & 0xFFFFFFu) == known.flash[i];
+          if (hit) {
+            const uint32_t nv = (v & 0xFF000000u) | flash_to;
+            uint8_t* q = base + at;
+            q[0] = uint8_t(nv >> 24), q[1] = uint8_t(nv >> 16), q[2] = uint8_t(nv >> 8), q[3] = uint8_t(nv);
+            ++flash;
+            continue;
+          }
         }
-        const bool sq = Is(base, at, kSquadBlue), pl = !sq && Is(base, at, kPlayerOlive);
-        if (!sq && !pl) continue;
-        for (int c = 0; c < 3; ++c) StoreF(base, at + 4 * c, kGreen[c]);
-        ++(sq ? squad : player);
+        const int which = Find(base, at, known);
+        if (which < 0) continue;
+        const bool pl = known.player[which];
+        StoreWords(base, at, pl ? player_to : squad_to);
+        ++(pl ? player : squad);
       }
     if (end <= a) break;
     a = end;
   }
-  REXLOG_INFO("BF HUD: the squad's colour made green in {} places and {} of the Flash HUD's, the player's in {}, in {:.0f} ms",
-              squad, flash, player,
+  REXLOG_INFO("BF HUD: the squad's colour made {} in {} places and {} of the Flash HUD's, the player's in {}, in {:.0f} ms",
+              kColours[target].value, squad, flash, player,
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 #else
-  (void)base;
+  (void)base, (void)target, (void)used;
 #endif
 }
 
@@ -143,16 +240,39 @@ std::atomic<bool> g_scanning{false};
 
 namespace bf1943 {
 
-// Whether the squad's colour is drawn green (hud_glyphs.cpp: the squad list's kit badges in the HUD's atlas).
-bool SquadBrightGreen() { return !REXCVAR_GET(server) && REXCVAR_GET(bf_hud_squad_bright_green); }
+// The Squad colour chosen, 0 to 255, for our own drawing (comms_ui.cpp's squad chat, game_menu_map.inc's squad mates,
+// hud_glyphs.cpp's kit badges): false for Radar green, the default, which each keeps its own green for, as before.
+bool SquadColourChosen(uint8_t (&rgb)[3]) {
+  const int c = ChoiceNow();
+  if (c == 0) return false;
+  const uint32_t f = kColours[c].flash;
+  rgb[0] = uint8_t(f >> 16), rgb[1] = uint8_t(f >> 8), rgb[2] = uint8_t(f);
+  return true;
+}
+// The same for the player's own arrow (game_menu_map.inc): Original's is the game's olive, as its HUD draws it.
+bool PlayerColourChosen(uint8_t (&rgb)[3]) {
+  if (ChoiceNow() != kOriginal) return SquadColourChosen(rgb);
+  rgb[0] = 112, rgb[1] = 143, rgb[2] = 82;  // kPlayerOlive's 0.439 0.561 0.322
+  return true;
+}
+// Whether the squad's colour is drawn over the game's own (hud_glyphs.cpp: the squad list's kit badges in the HUD's
+// atlas, drawn from the game's blue), and the choice's number (its pictures are drawn again when it changes).
+bool SquadBrightGreen() { return !REXCVAR_GET(server) && ChoiceNow() != kOriginal; }
+int SquadColourIndex() { return ChoiceNow(); }
 
 // An icon a map is about to draw (flash_mouse.cpp's hook on sub_8241FA58: r4 its colour, four floats, a copy for
-// this draw): the squad's or the player's colour drawn in the green. A vehicle's icon takes the colour of who is in it
-// (run hud_kit7: the player's own jeep drawn in his colour, so green), so a squad mate's vehicle is green too.
+// this draw): the squad's or the player's colour drawn in the chosen one. A vehicle's icon takes the colour of who is
+// in it (run hud_kit7: the player's own jeep drawn in his colour, so green), so a squad mate's vehicle is too.
 void SquadColorsMapIcon(uint8_t* base, uint32_t vec) {
-  if (!REXCVAR_GET(bf_hud_squad_bright_green) || !Mapped(base, vec, 16)) return;
-  if (!Is(base, vec, kSquadBlue) && !Is(base, vec, kPlayerOlive)) return;
-  for (int c = 0; c < 3; ++c) StoreF(base, vec + 4 * c, kGreen[c]);
+  const int target = ChoiceNow();
+  const uint32_t used = g_used.load(std::memory_order_relaxed);
+  if (used == (1u << target) || !Mapped(base, vec, 16)) return;  // Original, never changed: nothing to do
+  const Known known = KnownColours(target, used);
+  const int which = Find(base, vec, known);
+  if (which < 0) return;
+  uint32_t to[3];
+  Words(target, known.player[which], to);
+  StoreWords(base, vec, to);
 }
 
 // A marker in the world about to be placed on the screen (capture_points.cpp's hook on the icon lookup from
@@ -199,20 +319,30 @@ void SquadColorsWorldMarker(uint8_t* base, uint32_t item) {
   StoreF(base, item + 0x48, feet[2]);
 }
 
-// From the pad hook (auto_join.cpp), each frame: a few seconds after a level is up, the scan, once a level.
+// From the pad hook (auto_join.cpp), each frame: a few seconds after a level is up, the scan, once a level, and again
+// at once when the Squad colour is changed in a match (Settings, Gameplay; the pause menu's Settings too).
 void SquadColorsTick(uint8_t* base) {
-  if (REXCVAR_GET(server) || !REXCVAR_GET(bf_hud_squad_bright_green)) return;
+  if (REXCVAR_GET(server)) return;
+  const int target = ChoiceFromCvar();
+  g_choice.store(target, std::memory_order_relaxed);
   static bool was_up = false;
   static std::chrono::steady_clock::time_point up_at{};
   static bool done = false;
+  static int scanned = -1;  // the choice this level's memory was last scanned for
   const bool up = InMatch() && LevelLoaded();
   if (up && !was_up) up_at = std::chrono::steady_clock::now(), done = false;
   was_up = up;
-  if (!up || done || g_scanning.load() || std::chrono::steady_clock::now() - up_at < std::chrono::seconds(4)) return;
-  done = true;
+  if (!up || g_scanning.load() || (done && scanned == target)) return;
+  if (!done && std::chrono::steady_clock::now() - up_at < std::chrono::seconds(4)) return;
+  const bool changed = done;
+  done = true, scanned = target;
+  const uint32_t used = g_used.load();
+  if (used == (1u << target)) return;  // Original, never changed in this run: the game's own colours, as they are
+  g_used.store(used | (1u << target));
+  if (changed) REXLOG_INFO("BF HUD: Squad colour changed to {} in the match", kColours[target].value);
   g_scanning = true;
-  std::thread([base] {
-    Scan(base);
+  std::thread([base, target, used] {
+    Scan(base, target, used);
     g_scanning = false;
   }).detach();
 }

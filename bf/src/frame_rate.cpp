@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <cstdint>
@@ -36,6 +37,7 @@
 #include <fmt/format.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
+#include <rex/kernel/object/kernel_thread.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 #include "player_limits.h"
@@ -580,6 +582,11 @@ REX_HOOK_RAW(sub_82609000) {
   __imp__sub_82609000(ctx, base);
   const bool ran = ctx.r3.u32 & 0xFF;
   if (wake && ran) jobwake::Ran();
+  // The game's quit (SDK v0.11): the SDK asks each guest thread to stop and waits for it, but a thread sees that only
+  // in a kernel call, and the main thread's frame wait polls here without one: every quit from a match waited out the
+  // whole 2 s (runtime.terminate_timeout_ms; "Guest thread 'Main XThread' still running after 2000 ms"). The stop is
+  // taken here as a kernel call would take it.
+  if (!ran && rex::kernel::KernelThread::IsStopPending()) rex::kernel::KernelThread::CheckStop();
 #if defined(BF_DEV_TOOLS)
   if (jobwaits::On()) jobwaits::Poll(caller, ran);
 #endif
@@ -639,29 +646,76 @@ REX_HOOK_RAW(sub_82609000) {
 // spinning or yielding (1% low 135), 219 sleeping (1% low 78, a 135 ms frame); all 16 threads 228 spinning (1% low
 // 155), 226 to 230 yielding (154 to 172), 223 to 230 sleeping (142 to 145). Two cores at 90 FPS: 1% low 73.5 spinning,
 // 84 yielding or sleeping.
+// 3 (29 Nov 2026, SDK v0.11 sweep): yielding still spins when no other thread is ready, so the render thread held most
+// of a core in every wait (profile prof_085: 59% of its samples under this loop, the thread 65% of a core). Mode 3
+// sleeps through the part of a wait that each of the last 8 waits lasted, less 1.5 ms, then yields as mode 1, so the
+// end of the wait is as quick as yielding. Wake Island, the 110 FPS this PC shows, 60 s a run, quiet PC, alternating
+// (runs u1/u3): 1.93 to 2.06 cores against 2.44 to 2.53 yielding (about 20% of the game's CPU), 1% low 80 to 82
+// against 79 to 82, p99 11.9 against 11.9 to 12.1 ms. Sleeping at every poll instead (a 0.1 ms timer, which Windows
+// makes 0.5 ms: t3p) used 1.7 cores but woke late and frames missed their present: 1% low 58, p99 16.8 ms (runs t3).
+// -1 (the default): 2 with fewer than 4 processors; with more, 3 on Windows and 1 elsewhere (3 not measured there).
 REXCVAR_DEFINE_INT32(bf_d3d_throttle_wait, -1, "BF1943",
                      "Direct3D's frame throttle while it waits for the GPU: 0 spins (the game's own), 1 yields its core "
-                     "after 32 polls, 2 sleeps between polls, -1 sleeps with fewer than 4 processors and yields with "
-                     "more");
+                     "after 32 polls, 2 sleeps between polls, 3 sleeps through the part of the wait the last waits "
+                     "lasted, then yields; -1 sleeps with fewer than 4 processors, and with more uses 3 on Windows and "
+                     "1 elsewhere");
+// One short sleep of the throttle's mode 3: a high-resolution timer asked for 0.1 ms (Windows gives its timer's
+// period, 0.5 ms on this PC: run t3p, 503 us on average); a yield when the timer cannot be made.
+static void ThrottleSleep() {
+#if defined(_WIN32)
+  static thread_local HANDLE timer =
+      CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+  LARGE_INTEGER due;
+  due.QuadPart = -1000;  // 0.1 ms, in 100 ns units
+  if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+    WaitForSingleObject(timer, INFINITE);
+    return;
+  }
+  SwitchToThread();
+#else
+  std::this_thread::sleep_for(std::chrono::microseconds(100));
+#endif
+}
+
 REX_EXTERN(__imp__sub_8216B640);
 REX_HOOK_RAW(sub_8216B640) {
   if (uint32_t(ctx.lr) == 0x82165A70u) {
+    if (rex::kernel::KernelThread::IsStopPending()) rex::kernel::KernelThread::CheckStop();  // the quit, as above
     using Clock = std::chrono::steady_clock;
     thread_local uint32_t polls = 0;
-    thread_local Clock::time_point last{};
+    thread_local Clock::time_point last{}, start{};
+    thread_local Clock::duration recent[8]{};  // the last waits' lengths (mode 3)
+    thread_local uint32_t waits = 0;
     const auto now = Clock::now();
-    if (now - last > std::chrono::milliseconds(2)) polls = 0;  // a new wait
+    if (now - last > std::chrono::milliseconds(2)) {  // a new wait
+      if (polls) recent[waits++ % 8] = last - start;
+      polls = 0, start = now;
+    }
     last = now;
     int mode = REXCVAR_GET(bf_d3d_throttle_wait);
+#if defined(_WIN32)
+    if (mode < 0) mode = jobwake::Processors() < 4 ? 2 : 3;
+#else
     if (mode < 0) mode = jobwake::Processors() < 4 ? 2 : 1;
+#endif
     if (mode > 0 && ++polls > 32) {
+      if (mode == 3) {
+        // Sleeps through the part of this wait that each of the last 8 lasted, less 1.5 ms; then yields as mode 1.
+        Clock::duration shortest = Clock::duration::zero();
+        if (waits >= 8) shortest = *std::min_element(std::begin(recent), std::end(recent));
+        if (now - start + std::chrono::microseconds(1500) < shortest) {
+          ThrottleSleep();
+        } else {
+          mode = 1;
+        }
+      }
       if (mode == 1) {
 #if defined(_WIN32)
         SwitchToThread();
 #else
         sched_yield();
 #endif
-      } else {
+      } else if (mode != 3) {
         std::this_thread::sleep_for(std::chrono::microseconds(100));
       }
     }
@@ -1125,4 +1179,27 @@ REX_HOOK_RAW(sub_8253EDF8) {
     }
   }
 #endif
+}
+
+// A frame of a second or more (29 Nov 2026, the 0.4.8.5 sweep): the game's thread held 2 s or more in a match (a
+// window dragged by its title bar, a driver reset, a long shader build; the tests held it with BF_DEV_STALL_AT or a busy
+// window thread) left the game at 20 to 25 FPS on 2.6 cores for the rest of the match, on SDK v0.11 and v0.12 alike
+// (runs gstall_5000, gstall_2000, hang_*). The timer's frame time, sub_822C49B0(timer): the time since its last frame,
+// but when that is a second or more, one frame at the game's limit instead, 1 / Game.MaxFps (sub_822C4830). With the
+// frame rate unlocked Game.MaxFps is 0 (our limit is LimitFrame's), so such a frame's time was 1 / 0, infinite: the
+// timer's frame time and its scale went infinite and then not a number ("last step inf" in BF_CALL_RATE's timer line,
+// the particle manager's "step inf"), and the match never recovered. --bf_unlock_fps=false (the game's own 30, its
+// Game.MaxFps 30) recovered at once (run gst_lock30). Here the game's own fallback is kept with a finite rate: one
+// frame of the game's tick, 1 / the tick rate.
+REX_EXTERN(__imp__sub_822C49B0);
+REX_HOOK_RAW(sub_822C49B0) {
+  __imp__sub_822C49B0(ctx, base);
+  if (std::isfinite(ctx.f1.f64) && ctx.f1.f64 >= 0.0) return;
+  const double was = ctx.f1.f64;
+  ctx.f1.f64 = 1.0 / std::max(1, bf1943::TickRate());
+  static std::atomic<uint32_t> told{0};
+  if (const uint32_t n = ++told; n <= 5 || (n & (n - 1)) == 0)
+    REXLOG_WARN("BF frame time: a frame of a second or more (a stall) had the time {} (1 / a frame limit of 0); "
+                "counted as one tick, {:.4f} s ({} time(s))",
+                was, ctx.f1.f64, n);
 }

@@ -47,6 +47,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "diagnostics.h"
 #include "guest_readable.h"
 #include "player_limits.h"
 
@@ -398,7 +399,10 @@ std::string NameOf(const uint8_t* base, uint32_t player) {
   const uint32_t begin = Load32(base, player + 0x18), end = Load32(base, player + 0x1C);
   if (end > begin && end - begin <= 64 && Readable(begin, end - begin)) {
     std::string name(reinterpret_cast<const char*>(base + begin), end - begin);
-    if (std::all_of(name.begin(), name.end(), [](char c) { return c != 0; })) return name;
+    if (std::all_of(name.begin(), name.end(), [](char c) { return c != 0; })) {
+      bf1943::diagnostics::NotePlayerName(name);  // before a line prints it (a player hosting: the log is anonymized)
+      return name;
+    }
   }
   return fmt::format("player {:08X}", player);
 }

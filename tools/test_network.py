@@ -12,6 +12,7 @@ key is in gmhost.py), community C (a build with no manifest: hidden), and commun
     python -I tools/test_network.py [--keep] [--hold=<s>]   (--keep: leave the folder for a look; --hold: keep
         everything running that long at the end, for the manager's page; about 6 minutes in all)
 """
+import atexit
 import json
 import re
 import os
@@ -89,12 +90,16 @@ def package(base, name, version, server_files):
     return root
 
 
+# The platform a host here registers with (gmhost.py build_info): the build check's files are made for it.
+PLATFORM = 'windows' if os.name == 'nt' else 'linux'
+
+
 def manifest(root, out):
     with open(os.path.join(root, 'version.txt')) as f:
         version = f.read().strip()
     files = gmhost.build_files(root)
     with open(out, 'w', encoding='utf-8') as f:
-        json.dump({'version': version, 'platform': 'windows', 'digest': gmhost.build_digest(files), 'files': files}, f)
+        json.dump({'version': version, 'platform': PLATFORM, 'digest': gmhost.build_digest(files), 'files': files}, f)
 
 
 def main():
@@ -122,10 +127,13 @@ def main():
     new_pkg = package(base, 'pkg047', '0.4.7-test', here)
     old_pkg = package(base, 'pkg0467', '0.4.6.7', {'gmhost.py': old, 'ed25519.py': old_ed})
     odd_pkg = package(base, 'pkgodd', '0.4.7-test', dict(here, **{'extra.py': '# a changed build\n'}))
-    manifest(new_pkg, os.path.join(data, 'attest', '0.4.7-test-windows.json'))
-    manifest(old_pkg, os.path.join(data, 'attest', '0.4.6.7-windows.json'))
+    manifest(new_pkg, os.path.join(data, 'attest', '0.4.7-test-%s.json' % PLATFORM))
+    manifest(old_pkg, os.path.join(data, 'attest', '0.4.6.7-%s.json' % PLATFORM))
 
     procs = []
+    # Every process this test starts ends with it, also when a check raises: before, a failed run left its backend
+    # and hosts running on the test's addresses, and every later run failed against them (29 Nov 2026).
+    atexit.register(lambda: [p.kill() for p in procs if p.poll() is None])
 
     def start(args, out, env=None):
         p = subprocess.Popen(args, stdout=open(out, 'w'), stderr=subprocess.STDOUT, env=env or dict(os.environ),

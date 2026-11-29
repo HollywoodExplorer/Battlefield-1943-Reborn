@@ -24,4 +24,11 @@ void SetTitleLaunched();
 // An SDK setting's value as text, by its v0.10 name; nothing when there is no such setting.
 std::optional<std::string> Get(std::string_view old_name);
 
+// An SDK setting's default as text, by its v0.10 name; nothing when there is no such setting.
+std::optional<std::string> Default(std::string_view old_name);
+
+// A cvar's default as text: the game's own (compat/cvar.cpp's registry), else the SDK setting's. v0.10's GetFlagInfo
+// held both; under v0.11 it finds only the game's, so a Reset skipped every SDK name (the infantry keys, keybind_*).
+std::optional<std::string> DefaultOf(std::string_view name);
+
 }  // namespace rex::cvar::bridge

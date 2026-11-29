@@ -782,10 +782,8 @@ void GuestAddressSpace::PlotProfile() {
 #endif
 }
 
-bool GuestAddressSpace::InitializeFunctionTable(u32 code_base, u32 code_size, u32 image_base,
-                                                u32 image_size) {
+bool GuestAddressSpace::InitializeFunctionTable(u32 code_base, u32 code_size, u32 table_base) {
   constexpr u32 kThunkReserveSize = kernel::FunctionDispatcher::kThunkReserveSize;
-  u32 table_base = image_base + image_size;
   u32 table_size = (code_size + kThunkReserveSize) * 2;
 
   REXSYS_DEBUG(
@@ -872,6 +870,14 @@ rex::memory::PageAccess ToPageAccess(u32 protect) {
   } else {
     return rex::memory::PageAccess::kNoAccess;
   }
+}
+
+static bool IsRawPhysicalView(const BaseHeap& heap) {
+  return heap.GetHeapType() == kernel::HeapType::kGuestPhysical && heap.GetHeapBase() == 0;
+}
+
+static rex::memory::PageAccess HostAccessFor(const BaseHeap& heap, u32 protect) {
+  return IsRawPhysicalView(heap) ? rex::memory::PageAccess::kReadWrite : ToPageAccess(protect);
 }
 
 u32 FromPageAccess(rex::memory::PageAccess protect) {
@@ -979,7 +985,7 @@ bool BaseHeap::ReapplyHostPageAccess(void* host_address, bool is_write) {
 
 bool BaseHeap::SyncHostPageAccess(u32 start_page_number, u32 end_page_number) {
   const u32 host_page_size = memory_->system_page_size_;
-  if (page_size_ >= host_page_size) {
+  if (page_size_ >= host_page_size || IsRawPhysicalView(*this)) {
     return true;
   }
 
@@ -1103,8 +1109,43 @@ bool BaseHeap::Alloc(u32 size, u32 alignment, u32 allocation_type, u32 protect, 
 
   u32 low_address = heap_base_;
   u32 high_address = GetSystemRangeBase() - 1;
-  return AllocRange(low_address, high_address, size, alignment, allocation_type, protect, top_down,
-                    out_address);
+  const bool ok = AllocRange(low_address, high_address, size, alignment, allocation_type, protect, top_down,
+                             out_address);
+  if (!ok) {
+    NoteAllocFailure(size);
+  }
+  return ok;
+}
+
+// (Battlefield 1943 Reborn patch) The longest run of unreserved pages (the game's diagnostics).
+u32 BaseHeap::GetLargestUnreservedRun() {
+  std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
+  u32 best = 0, run = 0;
+  const u32 count = static_cast<u32>(page_table_.size());
+  for (u32 i = 0; i < count; ++i) {
+    const PageEntry& page = page_table_[i];
+    if (!page.state) {
+      best = std::max(best, ++run);
+      continue;
+    }
+    run = 0;
+    i += page.region_page_count ? page.region_page_count - 1 : 0;
+  }
+  return best;
+}
+
+// (Battlefield 1943 Reborn patch) An allocation that failed (players' logs: the game's memory running out shows as
+// these, before the game's own failure). The first 20, then at each power of two; with how much of the heap was free.
+void BaseHeap::NoteAllocFailure(u32 size) {
+  static std::atomic<u64> failures{0};
+  const u64 n = ++failures;
+  if (n > 20 && (n & (n - 1))) {
+    return;
+  }
+  REXSYS_WARN("guest memory: an allocation of {} KB failed in the heap at {:08X} ({} KB pages; {} of {} MB "
+              "unreserved); {} failure(s) so far",
+              size >> 10, heap_base_, page_size_ >> 10, (u64(GetUnreservedPageCount()) * page_size_) >> 20,
+              (u64(GetTotalPageCount()) * page_size_) >> 20, n);
 }
 
 bool BaseHeap::AllocSystemHeap(u32 size, u32 alignment, u32 allocation_type, u32 protect,
@@ -1196,9 +1237,9 @@ bool BaseHeap::AllocFixedLocked(u32 base_address, u32 size, u32 alignment, u32 a
     auto alloc_type = (allocation_type & kernel::kMemoryAllocationCommit)
                           ? rex::memory::AllocationType::kCommit
                           : rex::memory::AllocationType::kReserve;
-    void* result =
-        rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
-                                page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
+    void* result = rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+                                           page_count << page_size_shift_, alloc_type,
+                                           HostAccessFor(*this, protect));
     if (!result) {
       memory_->ReleaseBudgetPages(title_pages);
       REXSYS_FAIL(false, "BaseHeap::AllocFixed failed to alloc range from host");
@@ -1351,9 +1392,9 @@ bool BaseHeap::AllocRangeLocked(u32 low_address, u32 high_address, u32 size, u32
     auto alloc_type = (allocation_type & kernel::kMemoryAllocationCommit)
                           ? rex::memory::AllocationType::kCommit
                           : rex::memory::AllocationType::kReserve;
-    void* result =
-        rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
-                                page_count << page_size_shift_, alloc_type, ToPageAccess(protect));
+    void* result = rex::memory::AllocFixed(TranslateRelative(start_page_number << page_size_shift_),
+                                           page_count << page_size_shift_, alloc_type,
+                                           HostAccessFor(*this, protect));
     if (!result) {
       memory_->ReleaseBudgetPages(title_pages);
       REXSYS_FAIL(false, "BaseHeap::Alloc failed to alloc range from host");
@@ -1448,7 +1489,7 @@ bool BaseHeap::ReleaseLocked(u32 base_address, u32* out_region_size) {
   if (page_size_ == rex::memory::GetPageSize() ||
       ((base_page_entry.region_page_count << page_size_shift_) % rex::memory::GetPageSize() == 0 &&
        ((base_page_number << page_size_shift_) % rex::memory::GetPageSize() == 0))) {
-    if (GetRuntimeSettings().protect_on_release.Get()) {
+    if (GetRuntimeSettings().protect_on_release.Get() && !IsRawPhysicalView(*this)) {
       if (!rex::memory::Protect(TranslateRelative(base_page_number << page_size_shift_),
                                 base_page_entry.region_page_count << page_size_shift_,
                                 rex::memory::PageAccess::kNoAccess, nullptr)) {
@@ -1517,7 +1558,7 @@ bool BaseHeap::ReleaseRangeLocked(u32 address, u32 size, u32* out_address, u32* 
   if (page_size_ == rex::memory::GetPageSize() ||
       (range_bytes % rex::memory::GetPageSize() == 0 &&
        ((first_page << page_size_shift_) % rex::memory::GetPageSize() == 0))) {
-    if (GetRuntimeSettings().protect_on_release.Get()) {
+    if (GetRuntimeSettings().protect_on_release.Get() && !IsRawPhysicalView(*this)) {
       if (!rex::memory::Protect(TranslateRelative(first_page << page_size_shift_), range_bytes,
                                 rex::memory::PageAccess::kNoAccess, nullptr)) {
         REXSYS_WARN("BaseHeap::ReleaseRange failed due to host VirtualProtect failure");
@@ -1619,7 +1660,7 @@ bool BaseHeap::ProtectLocked(u32 address, u32 size, u32 protect, u32* old_protec
   }
 
   // Guest pages smaller than host pages are reconciled after the page table update.
-  if (page_size_ >= memory_->system_page_size_) {
+  if (page_size_ >= memory_->system_page_size_ && !IsRawPhysicalView(*this)) {
     const u32 page_count = end_page_number - start_page_number + 1;
     memory::PageAccess old_protect_access;
     if (!rex::memory::Protect(TranslateRelative(start_page_number << page_size_shift_),
@@ -1821,6 +1862,7 @@ bool PhysicalHeap::Alloc(u32 size, u32 alignment, u32 allocation_type, u32 prote
   u32 parent_address;
   if (!parent_heap_->AllocRangeLocked(parent_heap_start, parent_heap_end, size, alignment,
                                       allocation_type, protect, top_down, &parent_address)) {
+    NoteAllocFailure(size);  // (Battlefield 1943 Reborn patch) with the size and how much was free
     REXSYS_FAIL(false, "PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
   }
 
@@ -1870,6 +1912,7 @@ bool PhysicalHeap::AllocFixed(u32 base_address, u32 size, u32 alignment, u32 all
   }
   if (!parent_heap_->AllocFixedLocked(parent_base_address, size, alignment, allocation_type,
                                       protect)) {
+    NoteAllocFailure(size);  // (Battlefield 1943 Reborn patch) with the size and how much was free
     REXSYS_FAIL(false, "PhysicalHeap::AllocFixed unable to alloc physical memory in parent heap");
   }
 
@@ -1908,6 +1951,7 @@ bool PhysicalHeap::AllocRange(u32 low_address, u32 high_address, u32 size, u32 a
   u32 parent_address;
   if (!parent_heap_->AllocRangeLocked(parent_low_address, parent_high_address, size, alignment,
                                       allocation_type, protect, top_down, &parent_address)) {
+    NoteAllocFailure(size);  // (Battlefield 1943 Reborn patch) with the size and how much was free
     REXSYS_FAIL(false, "PhysicalHeap::AllocRange unable to alloc physical memory in parent heap");
   }
 

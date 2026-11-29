@@ -12,6 +12,7 @@
 // - Linux: ports below 1024 move up by kHostPortShift on the host, and back for the guest;
 // - test runs (BF_LOOPBACK_ONLY=1, tools\run_game.ps1) bind to 127.0.0.1, so Windows Firewall never asks.
 // Addresses and ports below are the host's, in network byte order.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -25,6 +26,7 @@
 #include <rex/logging.h>
 #include <rex/xam/net_hooks.h>
 
+#include "diagnostics.h"
 #include "private_match.h"
 
 REXCVAR_DEFINE_BOOL(bf_net_only_from_server, true, "BF1943",
@@ -218,9 +220,33 @@ void OnBind(uint32_t& ip, uint16_t& port) {
               ip != guest_ip ? " at " + FormatAddress(ip, port) : std::string());
 }
 
+// BF_NET_DUMP=1 with BF_NET_TRACE=1 (tests: tools/run_dedicated_test.ps1 -Dump, tools/tunnel_dump.py): every datagram
+// sent or received, whole (up to 4096 bytes), in v0.10's line shape. The port's v0.11 socket code left this out.
+bool DumpOn() {
+  static const bool on = [] {
+    const char* v = std::getenv("BF_NET_DUMP");
+    return TraceOn() && v && *v && *v != '0';
+  }();
+  return on;
+}
+
+void OnData(bool sent, uint32_t ip, uint16_t port, const uint8_t* bytes, uint32_t length) {
+  if (!DumpOn()) return;
+  std::string hex;
+  hex.reserve(size_t(std::min<uint32_t>(length, 4096)) * 2);
+  for (uint32_t i = 0; i < length && i < 4096; ++i) hex += fmt::format("{:02X}", bytes[i]);
+  if (sent)
+    REXLOG_INFO("BF NET sendto socket host length {} to {} data {}", length, FormatAddress(ip, port), hex);
+  else
+    REXLOG_INFO("BF NET WSARecvFrom socket host {} bytes from {} data {}", length, FormatAddress(ip, port), hex);
+}
+
 void OnName(uint32_t& ip, uint16_t& port, bool peer) {
   port = peer ? bf1943::GuestSourcePort(ip, port) : bf1943::GuestOwnPort(port);
 }
+
+// Settings > Diagnostics > Network: our sends (their gaps), the black box's packets out.
+void OnSent(uint32_t ip, uint16_t port, int32_t bytes) { bf1943::diagnostics::NoteSend(ip, port, bytes); }
 
 // Set when the program starts, before the title's first socket call (rexxam is loaded by then: the program links it).
 const bool g_registered = [] {
@@ -229,6 +255,8 @@ const bool g_registered = [] {
   hooks.receive = OnReceive;
   hooks.bind = OnBind;
   hooks.name = OnName;
+  hooks.sent = OnSent;
+  hooks.data = OnData;
   rex::xam::SetNetHooks(hooks);
   return true;
 }();

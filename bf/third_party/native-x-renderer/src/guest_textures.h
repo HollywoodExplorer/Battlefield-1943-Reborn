@@ -18,10 +18,15 @@
 #include <rex/graphics/xenos.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include <native_x_renderer/native_x_renderer.h>  // TextureUpscaleFn (D200)
 
@@ -111,9 +116,48 @@ class GuestTextures final : public rex::graphics::TextureCache {
   // D142, D160: the game's patcher over a texture whose base level is loaded (`again`: offered again, its data the
   // same); the textures it took are kept in `patched_` for RepatchTextures.
   void Patch(HostTexture& texture, bool again);
-  void PatchHd(HostTexture& texture, bool again);  // the HD pack's picture of a patched texture, patched at its size
+  // The HD pack's (or the upscaler's) picture of a patched texture, patched at its size. `picture`: a hash of the
+  // patcher's picture at the game's size (with the texture's content it names the HD picture exactly), 0 none.
+  void PatchHd(HostTexture& texture, bool again, uint64_t picture);
+  // 27 Nov 2026 (a match's log: the button prompts switching between on foot and seated made 4 HD atlases again each
+  // time, about 78 ms on this thread, 55 of 64 the same picture as before): the patched HD pictures kept by `picture`
+  // and content, so a picture seen before is put back at once. At most kHdCacheEntries, the least recently used out.
+  struct CachedHd {
+    Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
+    bool own = false;
+    uint64_t used = 0;
+  };
+  static constexpr size_t kHdCacheEntries = 32;
+  std::unordered_map<uint64_t, CachedHd> hd_patch_cache_;
+  uint64_t hd_cache_clock_ = 0;
+  void KeepHd(uint64_t key, Diligent::RefCntAutoPtr<Diligent::ITexture> texture, bool own);  // into the cache, LRU out
   std::unordered_set<HostTexture*> patched_;
   uint32_t repatched_ = 0;  // the RepatchTextures count last served
+  // PrepareTexturePictures (29 Nov 2026): the HD pictures of the patcher's other states, drawn on a worker from a copy
+  // of each texture's guest data and put in the cache above on this thread (their upload), one at a time.
+  struct PrepareJob {
+    uint32_t width = 0, height = 0, address = 0;
+    size_t hashed = 0;           // the bytes of `guest` its content key is of (PatchHd's)
+    std::vector<uint8_t> guest;  // its guest data when it was asked for: the worker never reads guest memory
+  };
+  struct PreparedHd {
+    uint64_t key = 0, content = 0;  // the cache's key; the content key (as PatchHd's log names it)
+    uint32_t width = 0, height = 0, address = 0, variant = 0;  // the game's texture's size and address
+    uint32_t hd_width = 0, hd_height = 0;                      // the HD picture's
+    bool own = false;                                          // the upscaler's (else the pack's)
+    std::vector<std::vector<uint8_t>> chain;                   // the HD picture's levels, RGBA
+  };
+  void ServePrepared();  // RequestTextures: a made picture uploaded, the worker started for what is new
+  void MakePrepared(std::vector<PrepareJob> jobs, std::vector<uint32_t> variants, std::unordered_set<uint64_t> known);
+  std::thread prepare_thread_;
+  std::atomic<bool> prepare_busy_{false};
+  std::mutex prepared_mutex_;
+  std::vector<PreparedHd> prepared_;              // made, to be uploaded (prepared_mutex_)
+  std::atomic<bool> prepared_waiting_{false};     // `prepared_` holds one (read at each draw without the lock)
+  std::unordered_set<HostTexture*> prepare_new_;  // taken by the patcher at a load since the worker last started
+  uint32_t prepare_generation_ = 0;               // the PrepareTexturePictures list last served
+  std::chrono::steady_clock::time_point prepared_upload_at_{};
+  std::chrono::steady_clock::time_point patched_at_{};  // the patcher's last texture taken at a load
   // D149: the HD pack's texture for a game texture's current data, or null.
   Diligent::ITextureView* HdView(HostTexture& texture);
   Diligent::ITextureView* Upscaled(HostTexture& texture, TextureUpscaleFn upscale);  // D200

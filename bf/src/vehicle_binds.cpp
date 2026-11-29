@@ -186,8 +186,25 @@ std::string BindCvar(int set, std::string_view infantry_cvar) {
   return std::string(kPrefix) + kSetPrefix[set] + std::string(action);
 }
 
+namespace {
+thread_local int t_preview_set = -1;  // SeatPreview's seat on this thread (-1: none)
+thread_local bool t_preview_throttle = true;
+}  // namespace
+
+SeatPreview::SeatPreview(int set, bool throttle) : set_(t_preview_set), throttle_(t_preview_throttle) {
+  t_preview_set = set, t_preview_throttle = throttle;
+}
+SeatPreview::~SeatPreview() { t_preview_set = set_, t_preview_throttle = throttle_; }
+
+bool SeatPreviewed(int& set, bool& throttle) {
+  if (t_preview_set < 0) return false;
+  set = t_preview_set, throttle = t_preview_throttle;
+  return true;
+}
+
 // Worked out at most every 10 ms on each thread (the driver asks for 25 binds at each read).
 int ActiveBindSet() {
+  if (t_preview_set >= 0) return t_preview_set;  // SeatPreview: no seat read, nothing logged
   thread_local Clock::time_point at{};
   thread_local int set = kBindInfantry;
   const auto now = Clock::now();

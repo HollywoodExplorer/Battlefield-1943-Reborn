@@ -20,7 +20,23 @@ int SocketClose(SocketHandle handle) {
   return close(static_cast<int>(handle));
 }
 
+// Battlefield 1943 Reborn patch (from our v0.10 SDK's socket_posix.cpp): the guest's ioctlsocket commands are Winsock's
+// numbers and its argument a big endian u_long in guest memory. POSIX ioctl knows neither: FIONREAD is 0x541B on Linux,
+// so the game's FIONREAD (sub_8280BA68, sub_8265B3D8) failed on every Linux client and server. FIONBIO is handled in
+// SocketObject::IOControl before it gets here.
 int SocketIOCTL(SocketHandle handle, u32 cmd, u8* arg) {
+  constexpr u32 kWinsockFionread = 0x4004667F;  // _IOR('f', 127, u_long)
+  if (cmd == kWinsockFionread) {
+    int available = 0;
+    if (ioctl(static_cast<int>(handle), FIONREAD, &available) < 0) {
+      return -1;
+    }
+    if (arg) {  // big endian, as the guest reads it
+      const u32 value = static_cast<u32>(available);
+      arg[0] = u8(value >> 24), arg[1] = u8(value >> 16), arg[2] = u8(value >> 8), arg[3] = u8(value);
+    }
+    return 0;
+  }
   return ioctl(static_cast<int>(handle), cmd, arg);
 }
 

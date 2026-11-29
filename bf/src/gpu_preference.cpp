@@ -31,6 +31,14 @@
 #include <dxgi1_6.h>
 #endif
 
+// The graphics device choice, the game's own cvars again (as v0.10's SDK had them: -1 automatic). Under SDK v0.11 the
+// port bridged them to gpu.vulkan.device / gpu.d3d12.adapter, which only the SDK's Vulkan and D3D12 Xenos drivers
+// register: with the game's bfnative driver neither exists, so every read gave 0 ("the player's vulkan_device = 0" on
+// a fresh install), the high-performance GPU was never chosen on hybrid laptops, the choice's write was refused, and
+// NativeXRenderer forced device 0 (device.cpp, D161) in place of DiligentCore's discrete-first choice.
+REXCVAR_DEFINE_INT32(vulkan_device, -1, "GPU", "Vulkan device index (-1 for auto selection)");
+REXCVAR_DEFINE_INT32(d3d12_adapter, -1, "GPU", "Direct3D 12 adapter index (-1 for auto selection)");
+
 namespace bf1943 {
 namespace {
 
