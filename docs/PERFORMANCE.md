@@ -194,6 +194,21 @@ is offered); the Linux AppImage built for glibc 2.35 (Ubuntu 22.04, Mint 21, Deb
 longest gaps). Not changed after measuring: the renderer's spins on many cores (no difference), memory (the console
 game's own), the GPU time of the presets (on this card the renderer's "GPU time" is mostly the GPU waiting for draws).
 
+## The game's render thread in Direct3D's throttle, 29 November 2026 (SDK v0.11 sweep)
+
+Wake Island at the 110 FPS this PC shows, 60 s a run, quiet PC, runs alternating. Yielding (bf_d3d_throttle_wait 1,
+the default on 4 or more processors until now) still spins when no other thread is ready: the game's render thread
+held most of a core while it waited for the renderer. Mode 3, now the default there on Windows, sleeps through the
+part of each wait that the last 8 waits all lasted, less 1.5 ms, then yields as before.
+
+| bf_d3d_throttle_wait | cores (process) | 1% low | p99 |
+|---|---|---|---|
+| 1, yield (before) | 2.44 to 2.53 | 79 to 82 FPS | 11.9 to 12.1 ms |
+| 3, sleep through the usual part of the wait (now) | 1.93 to 2.06 | 80 to 82 FPS | 11.9 ms |
+| a 0.1 ms timer at every poll (tried, not kept: Windows sleeps 0.5 ms, frames miss their present) | 1.69 to 1.79 | 57 to 59 FPS | 16.8 to 16.9 ms |
+
+Linux keeps mode 1 by default (mode 3 not measured there).
+
 ## Linux compared with Windows
 
 On the same CPU the idle Linux server (WSL) now costs less than the Windows one did before change 2, and about the
