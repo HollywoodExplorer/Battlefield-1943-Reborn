@@ -33,6 +33,7 @@ REXCVAR_DEFINE_BOOL(bf_achievement_popups, true, "BF1943/Audio", "A popup and a 
 REXCVAR_DEFINE_BOOL(bf_achievement_sound, true, "BF1943/Audio",
                     "The chime with an achievement's popup (off: the popup alone, silent)");
 REXCVAR_DEFINE_DOUBLE(bf_achievement_volume, 80.0, "BF1943/Audio", "How loud the achievement chime is, 0 to 100 (%)");
+REXCVAR_DECLARE(double, bf_master_volume);  // audio_settings.cpp
 
 namespace bf1943 {
 namespace fs = std::filesystem;
@@ -468,6 +469,14 @@ void PlayAchievementSound() {
     return;
   }
 #endif
+  // Under the master volume too, as the menu sounds are (game_menu.cpp's MenuSoundGain: master x menu sounds): it
+  // played at its own volume whatever the master said, so a game muted at Master 0 (and every test run, which keeps
+  // the PC silent that way) still chimed at 80% on the default device.
+  const double master = std::clamp(REXCVAR_GET(bf_master_volume), 0.0, 100.0) / 100.0;
+  if (master <= 0.0) {
+    REXLOG_INFO("BF achievements: the chime not played (the master volume is 0)");
+    return;
+  }
   if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
     REXLOG_WARN("BF achievements: SDL's audio did not start ({})", SDL_GetError());
     return;
@@ -480,9 +489,11 @@ void PlayAchievementSound() {
   // On the Game sound output device (Settings > Audio, audio_devices.h).
   stream = audio_devices::OpenStream(audio_devices::Role::kGame, spec, nullptr, nullptr, "the achievement chime");
   if (stream) {
+    SDL_SetAudioStreamGain(stream, float(master));
     SDL_PutAudioStreamData(stream, pcm, int(pcm_len));
     SDL_FlushAudioStream(stream);
-    REXLOG_INFO("BF achievements: the chime plays ({} ms, volume {}%)", 1000ull * pcm_len / std::max(1, spec.freq * spec.channels * 2), volume);
+    REXLOG_INFO("BF achievements: the chime plays ({} ms, volume {}%, master {:.0f}%)",
+                1000ull * pcm_len / std::max(1, spec.freq * spec.channels * 2), volume, master * 100.0);
   } else {
     REXLOG_WARN("BF achievements: no sound device for the chime ({})", SDL_GetError());
   }
