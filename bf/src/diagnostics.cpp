@@ -81,6 +81,7 @@ std::shared_ptr<const report::LogScrubRules> g_rules;  // set before the filter,
 bool g_rules_failed = false;
 std::mutex g_anon_mutex;  // the names (game threads add them; the writer reads them)
 std::string g_own_name;                                 // lower case
+std::vector<std::string> g_own_names;                   // every name the player has had this run, longest first
 std::vector<std::pair<std::string, int>> g_players;     // other players' names (lower case), their numbers
 std::mutex g_ip_mutex;    // the addresses' numbers (the writer, and the self test)
 std::map<std::string, int> g_ips;                       // addresses as written, their numbers
@@ -103,14 +104,40 @@ void ReplaceName(std::string& text, std::string& low, const std::string& name, c
   }
 }
 
-// Where the message starts after the file pattern's "[date time] [level] [category] [tN] ".
-size_t MessageStart(const std::string& line) {
+// Where the message starts, and its level's letter (W, E, C for warnings, errors, critical; 0 when unknown). The file
+// pattern of SDK v0.11 and later: "2026-11-29 15:33:34.380 I core       t23388 " (the date and time, the level's letter,
+// the category padded, the thread); SDK v0.10's: "[date time] [level] [category] [tN] ". (29 Nov 2026, the 0.4.8.5
+// sweep: only v0.10's was known here, so the warnings were never counted.)
+size_t MessageStart(const std::string& line, char* level = nullptr) {
+  if (level) *level = 0;
+  const auto digit = [&](size_t i) { return i < line.size() && std::isdigit(static_cast<unsigned char>(line[i])); };
+  if (line.size() > 27 && digit(0) && digit(3) && line[4] == '-' && line[10] == ' ' && line[13] == ':' &&
+      line[19] == '.' && line[23] == ' ' && line[25] == ' ') {
+    size_t at = line.find_first_not_of(' ', 26);  // the category
+    if (at == std::string::npos) return 0;
+    at = line.find(' ', at);
+    if (at == std::string::npos) return 0;
+    at = line.find_first_not_of(' ', at);  // the thread, "t<digits> "
+    if (at == std::string::npos || line[at] != 't' || !digit(at + 1)) return 0;
+    size_t end = at + 1;
+    while (digit(end)) ++end;
+    if (end >= line.size() || line[end] != ' ') return 0;
+    if (level) *level = line[24];
+    return end + 1;
+  }
   if (line.empty() || line[0] != '[') return 0;
   size_t at = 0;
   for (int i = 0; i < 4; ++i) {
     const size_t close = line.find("] ", at);
     if (close == std::string::npos) return 0;
     at = close + 2;
+  }
+  if (level) {
+    const std::string head = line.substr(0, at);
+    *level = head.find("] [warning] ") != std::string::npos    ? 'W'
+             : head.find("] [error] ") != std::string::npos    ? 'E'
+             : head.find("] [critical] ") != std::string::npos ? 'C'
+                                                                : 0;
   }
   return at;
 }
@@ -135,13 +162,24 @@ void AddName(const std::string& name, bool own) {
       "info", "debug", "core", "gpu", "apu", "cpu", "kernel", "client", "local", "remote", "default", "empty", "null",
       "true", "false", "yes", "no", "on", "off", "us", "japan", "marine", "marines", "soldier", "vehicle", "plane",
       "tank", "jeep", "boat", "flag", "base", "spawn", "deploy", "kit", "rifle", "infantry", "pilot", "gunner"};
-  if (kWords.count(base) || base.find_first_not_of("0123456789") == std::string::npos) return;
+  // A tagged name whose own part is such a word ("[TAG]Pilot"): the tagged form only (29 Nov 2026, the 0.4.8.5 sweep:
+  // it was left whole).
+  const bool word = kWords.count(base) || base.find_first_not_of("0123456789") == std::string::npos;
+  if (word && key == base) return;
+  if (word) base = key;
   std::lock_guard lock(g_anon_mutex);
   if (own) {
+    // Every name the player has had this run (29 Nov 2026, the 0.4.8.5 sweep: a name taken online and changed, "X is
+    // taken online; playing as Y", left X in every later line).
+    if (std::find(g_own_names.begin(), g_own_names.end(), base) == g_own_names.end()) {
+      g_own_names.push_back(base);
+      std::stable_sort(g_own_names.begin(), g_own_names.end(),
+                       [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+    }
     g_own_name = base;
     return;
   }
-  if (base == g_own_name) return;
+  if (std::find(g_own_names.begin(), g_own_names.end(), base) != g_own_names.end()) return;
   int number = 0;
   bool have_key = false, have_base = false;
   for (const auto& p : g_players) {
@@ -544,17 +582,31 @@ void SelfTest() {
   decltype(g_players) players;
   decltype(g_ips) ips;
   std::string own;
+  std::vector<std::string> owns;
   int next = 1;
   {
     std::scoped_lock lock(g_anon_mutex, g_ip_mutex);
-    players.swap(g_players), ips.swap(g_ips), own.swap(g_own_name), std::swap(next, g_next_player);
+    players.swap(g_players), ips.swap(g_ips), own.swap(g_own_name), owns.swap(g_own_names);
+    std::swap(next, g_next_player);
   }
-  AddName("SoldierOne", true);
+  AddName("TakenName", true);   // the name asked for, taken online...
+  AddName("SoldierOne", true);  // ...and the one played as: both are the player's
   AddName("[ABC]Enemy_7", false);
   AddName("Medic", false);
-  AddName("Server", false);  // the host's own entry: an everyday word, never a name to replace
+  AddName("Server", false);       // the host's own entry: an everyday word, never a name to replace
+  AddName("[XYZ]Pilot", false);   // a tagged everyday word: the tagged form only
   const std::string p = "[2026-11-26 10:00:00.000] [info] [core] [t12] ";
+  const std::string q = "2026-11-29 15:33:34.380 I core       t23388 ";  // SDK v0.11 and later
+  // Where the message starts, in both patterns.
+  if (char lv = 0; MessageStart(q + "x", &lv) != q.size() || lv != 'I')
+    failures += "  MessageStart missed the v0.11 pattern\n";
+  if (char lv = 0; MessageStart("2026-11-29 15:33:34.380 W net        t7 x", &lv) != 40 || lv != 'W')
+    failures += "  MessageStart missed a warning's level\n";
+  if (MessageStart(p + "x") != p.size()) failures += "  MessageStart missed the v0.10 pattern\n";
   const std::pair<std::string, std::string> cases[] = {
+      {q + "BF name: TakenName is taken online; playing as SoldierOne", q + "BF name: [you] is taken online; playing as [you]"},
+      {q + "BF account: takenname", q + "BF account: [you]"},
+      {q + "BF comms: chat all [XYZ]Pilot: (2 characters); Pilot landed", q + "BF comms: chat all [player 3]: (2 characters); Pilot landed"},
       {p + "BF LIVE: playing as SoldierOne (id 0001E240)", p + "BF LIVE: playing as [you] (id 0001E240)"},
       {p + "BF comms: chat all [ABC]Enemy_7: (5 characters)", p + "BF comms: chat all [player 1]: (5 characters)"},
       {p + "enemy_7 and MEDIC joined", p + "[player 1] and [player 2] joined"},
@@ -571,7 +623,8 @@ void SelfTest() {
   }
   {
     std::scoped_lock lock(g_anon_mutex, g_ip_mutex);
-    players.swap(g_players), ips.swap(g_ips), own.swap(g_own_name), std::swap(next, g_next_player);
+    players.swap(g_players), ips.swap(g_ips), own.swap(g_own_name), owns.swap(g_own_names);
+    std::swap(next, g_next_player);
   }
   if (scrub && failures.empty()) REXLOG_INFO("BF diagnostics: log self test passed");
   else REXLOG_ERROR("BF diagnostics: log self test FAILED:\n{}", failures);
@@ -667,14 +720,12 @@ void NotePlayerName(const std::string& name) {
 }
 
 std::string AnonymizeLine(const std::string& line) {
-  const size_t from = MessageStart(line);
-  // Warnings and errors counted by kind (the scene's line and the run's summary): our fix-ups firing among them.
-  if (from && (line.find("] [warning] ") < from || line.find("] [error] ") < from || line.find("] [critical] ") < from))
-    CountWarning(line.substr(from));
+  char level = 0;
+  const size_t from = MessageStart(line, &level);
   std::string msg = line.substr(from), low = Lower(msg);
   {
     std::lock_guard lock(g_anon_mutex);
-    ReplaceName(msg, low, g_own_name, "[you]");
+    for (const std::string& own : g_own_names) ReplaceName(msg, low, own, "[you]");
     for (const auto& [name, n] : g_players) ReplaceName(msg, low, name, "[player " + std::to_string(n) + "]");
   }
   if (g_rules) {
@@ -684,6 +735,9 @@ std::string AnonymizeLine(const std::string& line) {
       return "[ip " + std::to_string(it->second) + "]";
     });
   }
+  // Warnings and errors counted by kind (the scene's line and the run's summary): our fix-ups firing among them. From
+  // the message as anonymized: a kind (its digits made '#') never keeps a name, an address or a key.
+  if (from && (level == 'W' || level == 'E' || level == 'C')) CountWarning(msg);
   return line.substr(0, from) + msg;
 }
 

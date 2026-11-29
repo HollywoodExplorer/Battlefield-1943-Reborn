@@ -108,6 +108,33 @@ std::string ReadFile(const fs::path& p, size_t max = 1 << 24) {
   s.resize(size_t(f.gcount()));
   return s;
 }
+// A log file whole, or when larger than `max` its start (an eighth) and its end (the rest): the lines around a problem
+// are the newest (29 Nov 2026, the 0.4.8.5 sweep: a log over 48 MB was sent without them).
+std::string ReadHeadTail(const fs::path& p, size_t max) {
+  std::error_code ec;
+  const uintmax_t size = fs::file_size(p, ec);
+  if (ec || size <= max) return ReadFile(p, max);
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return {};
+  const size_t head = max / 8, tail = max - head;
+  std::string s(head, '\0');
+  f.read(s.data(), std::streamsize(head));
+  s.resize(size_t(f.gcount()));
+  s += "\n[... " + std::to_string((size - head - tail) >> 10) + " KB of this file left out ...]\n";
+  f.clear();
+  f.seekg(std::streamoff(size - tail));
+  std::string t(tail, '\0');
+  f.read(t.data(), std::streamsize(tail));
+  t.resize(size_t(f.gcount()));
+  return s + t;
+}
+// A log this version wrote, anonymized as it was written: its start says so (diagnostics.cpp's "BF diagnostics: on:"
+// line). A log an older version wrote (bf1943.previous.log after an update from 0.4.8.4 or before) has the players'
+// names and chat as they were, which the report's scrub does not know: it is never sent (29 Nov 2026, the 0.4.8.5
+// sweep).
+bool LogAnonymized(const fs::path& log) {
+  return ReadFile(log, size_t(4) << 20).find("anonymized as it is written") != std::string::npos;
+}
 void WriteFile(const fs::path& p, const std::string& s) {
   std::ofstream f(p, std::ios::binary | std::ios::trunc);
   f.write(s.data(), std::streamsize(s.size()));
@@ -467,7 +494,7 @@ std::vector<fs::path> WholeLogFiles(const fs::path& log, bool this_run) {
   std::vector<fs::path> files;
   std::error_code ec;
   if (this_run)
-    for (int n = 9; n >= 1; --n) {
+    for (int n = 30; n >= 1; --n) {  // the "small" log size keeps 20 parts (diagnostics.cpp g_log_files); it was 9 here
       const fs::path part = log.parent_path() / (log.stem().string() + "." + std::to_string(n) + log.extension().string());
       if (fs::exists(part, ec) && fs::last_write_time(part, ec) >= g_run_started && !ec) files.push_back(part);
     }
@@ -1022,16 +1049,22 @@ std::vector<Part> Gather(const Context& c, int type) {
     // The run that crashed: its log was kept as bf1943.previous.log at this start (KeepPreviousLog); a crash report
     // from before this run started points there.
     std::error_code ec;
+    bool older = false;  // the run that crashed was logged by an older version: its log is not sent
     if (!crash_file.empty() && fs::exists(prev, ec)) {
       const auto crash_t = fs::last_write_time(crash_file, ec);
       const auto prev_t = fs::last_write_time(prev, ec);
-      if (!ec && crash_t <= prev_t + std::chrono::minutes(2)) use = prev;
+      if (!ec && crash_t <= prev_t + std::chrono::minutes(2)) {
+        if (LogAnonymized(prev)) use = prev;
+        else older = true;
+      }
     }
     const std::string text = Scrub(Tail(use, kLogLines, kLogBytes), sc);
     p.available = !text.empty();
     const int lines = int(std::count(text.begin(), text.end(), '\n'));
     p.summary = "The last " + std::to_string(lines) + " lines of " + use.filename().string() +
-                (use == prev ? " (the run that crashed)" : " (this run)");
+                (use == prev ? " (the run that crashed)"
+                 : older     ? " (this run: the run that crashed was logged by an older version, not anonymized)"
+                             : " (this run)");
     p.text = Details("Log: the last " + std::to_string(lines) + " lines of " + use.filename().string(), text);
     p.on = p.available && type != kSuggestion;
     parts.push_back(p);
@@ -1048,7 +1081,7 @@ std::vector<Part> Gather(const Context& c, int type) {
     for (const fs::path& f : files) raw += size_t(fs::file_size(f, ec));
     for (const fs::path& f : files) {
       if (files.size() > 1) all += "----- " + f.filename().string() + " -----\n";
-      all += ReadFile(f, kWholeLogRawMax);
+      all += ReadHeadTail(f, kWholeLogRawMax);
     }
     // Its start (the system, the settings) and its newest part, as large as fits once compressed.
     all = Scrub(all, sc);
