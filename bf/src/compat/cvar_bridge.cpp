@@ -28,8 +28,6 @@ constexpr std::pair<std::string_view, std::string_view> kNames[] = {
     {"store_shaders", "gpu.xenos.store_shaders"},
     {"vulkan_allow_present_mode_immediate", "gpu.vulkan.allow_present_mode_immediate"},
     {"vulkan_allow_present_mode_mailbox", "gpu.vulkan.allow_present_mode_mailbox"},
-    {"vulkan_device", "gpu.vulkan.device"},
-    {"d3d12_adapter", "gpu.d3d12.adapter"},
     {"fullscreen", "ui.fullscreen"},
     {"log_file", "log.file_name"},
     {"mnk_mode", "hid.mnk_mode"},
