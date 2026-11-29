@@ -32,6 +32,7 @@ constexpr std::pair<std::string_view, std::string_view> kNames[] = {
     {"vulkan_allow_present_mode_immediate", "gpu.vulkan.allow_present_mode_immediate"},
     {"vulkan_allow_present_mode_mailbox", "gpu.vulkan.allow_present_mode_mailbox"},
     {"fullscreen", "ui.fullscreen"},
+    {"vsync", "gpu.vsync"},  // tools/bench/bench.py's uncapped runs pass --vsync=false (v0.11 refused the start)
     {"log_file", "log.file_name"},
     {"mnk_mode", "hid.mnk_mode"},
     {"mnk_mouse", "hid.mnk_mouse"},
