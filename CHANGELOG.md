@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.4.8.5 (29 November 2026): a hotfix
+
+Earlier versions update to it by themselves, and the servers only let the newest version in. Every update builds your
+shaders again from scratch at the first start.
+
+**New**
+- **Squad colour** (Settings > Gameplay): your squad and your own icon on the HUD, the minimap and the maps, the squad
+  list and squad chat in Radar green (the default), Original (the Xbox 360 game's light blue), Shallow water or Palm
+  green. Asked for in [issue 102](../../issues/102).
+- **Settings > Diagnostics:** better logs for bug reports. The log is anonymized as it is written (your name and other
+  players' names never reach it), a black box keeps the last 30 seconds of frames when something goes wrong, and F10
+  marks a problem in the log. Each area can be turned off. By [@SmokeDoggy044](https://github.com/SmokeDoggy044) ([pull request 92](../../pull/92)).
+
+**Fixed**
+- **No more 20 FPS for the rest of a match after a freeze.** A pause of a second or more (dragging the window, a driver
+  reset, a long shader build) could leave the game at 20 to 25 FPS until the match ended. It now runs at full speed
+  again within seconds.
+- **No stutter getting in and out of vehicles:** the HUD's button pictures are kept instead of made again. By
+  [@SmokeDoggy044](https://github.com/SmokeDoggy044) ([pull request 93](../../pull/93)). With keyboard and mouse, the first vehicle of a run no longer stutters either.
+- **Quitting from a match is instant, not 2 seconds,** and the game always closes, even while shaders are still
+  being built.
+- **Bug reports:** a report never sends a log from an older version, every name you have used is anonymized, and
+  large logs keep their newest lines.
+- **About 20% less CPU:** the game's render thread sleeps while it waits for the graphics card.
+- **The menu music and the start-up music follow the Master and Music volumes,** and the achievement sound follows the
+  Master volume.
+- **Settings:** Reset puts the infantry keys back, and Restore defaults also restores the texture filtering.
+- **Windowed to Fullscreen** keeps your fullscreen resolution instead of ending up borderless.
+- **Laptops with two graphics chips** use the faster one again.
+- **Menus:** Custom Match shows one Early Playtest stamp, and Settings > Graphics names each section once.
+- **The game is built on ReXGlue SDK v0.12.0.**
+
+**Linux**
+- **A crash no longer leaves the game hanging;** it closes and the crash report is in the log.
+- **The frame limit while minimised holds** through the focus change that follows.
+
+**For server hosts**
+- **A server that crashes on Linux ends at once,** so the manager restarts it, and its report is in the server's log.
+
+**Thanks**
+- Thanks to SmokeDoggy044 for Settings > Diagnostics and the vehicle stutter fix ([pull requests 92](../../pull/92) and [93](../../pull/93)), to the
+  player who asked for the squad colours ([issue 102](../../issues/102)), and to everyone who tested and reported.
+
 ## 0.4.8.4 (28 November 2026): a hotfix
 
 Earlier versions update to it by themselves, and the servers only let the newest version in. Every update builds your
