@@ -235,7 +235,20 @@ rex::Result<void> Bf1943App::OnSettingsSettled(rex::SettingsRegistry& settings) 
   bf1943::ApplyPlayerIdentity(UserRoot());          // the player's own name and XUID
 #if defined(BF_DEV_TOOLS)
   // In the developer build a gpu.driver on the command line or in bf1943.toml still wins (vulkan: reference frames).
-  if (!server) SetSdk(settings, "gpu.driver", bf1943::StartupGpuPlugin(UserRoot()) == "xenos" ? "vulkan" : "bfnative");
+  if (!server) {
+    const bool sdk_xenos = bf1943::StartupGpuPlugin(UserRoot()) == "xenos";
+    SetSdk(settings, "gpu.driver", sdk_xenos ? "vulkan" : "bfnative");
+    // The bfnative driver draws nothing itself: NativeXRenderer draws the game, and our menus and overlays are built
+    // from its frames (UISystem::DrawOverlays). Under v0.10 a developer build without --native_x_renderer=true
+    // --bf_engine_d3d_path=true drew with the SDK's own GPU path; under v0.11 its window stayed black and our menu never
+    // ran a frame, so tools/run_game.ps1's menu driver
+    // waited at stage 2 for good. As the player's build, they are on.
+    // (The driver as it stands: a gpu.driver on the command line or in bf1943.toml still wins over ours.)
+    if (rex::cvar::bridge::Get("gpu.driver").value_or("") == "bfnative") {
+      rex::cvar::SetFlagByName("native_x_renderer", "true");
+      rex::cvar::SetFlagByName("bf_engine_d3d_path", "true");
+    }
+  }
 #else
   (void)settings;
 #endif
