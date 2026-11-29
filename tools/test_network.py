@@ -90,12 +90,16 @@ def package(base, name, version, server_files):
     return root
 
 
+# The platform a host here registers with (gmhost.py build_info): the build check's files are made for it.
+PLATFORM = 'windows' if os.name == 'nt' else 'linux'
+
+
 def manifest(root, out):
     with open(os.path.join(root, 'version.txt')) as f:
         version = f.read().strip()
     files = gmhost.build_files(root)
     with open(out, 'w', encoding='utf-8') as f:
-        json.dump({'version': version, 'platform': 'windows', 'digest': gmhost.build_digest(files), 'files': files}, f)
+        json.dump({'version': version, 'platform': PLATFORM, 'digest': gmhost.build_digest(files), 'files': files}, f)
 
 
 def main():
@@ -123,8 +127,8 @@ def main():
     new_pkg = package(base, 'pkg047', '0.4.7-test', here)
     old_pkg = package(base, 'pkg0467', '0.4.6.7', {'gmhost.py': old, 'ed25519.py': old_ed})
     odd_pkg = package(base, 'pkgodd', '0.4.7-test', dict(here, **{'extra.py': '# a changed build\n'}))
-    manifest(new_pkg, os.path.join(data, 'attest', '0.4.7-test-windows.json'))
-    manifest(old_pkg, os.path.join(data, 'attest', '0.4.6.7-windows.json'))
+    manifest(new_pkg, os.path.join(data, 'attest', '0.4.7-test-%s.json' % PLATFORM))
+    manifest(old_pkg, os.path.join(data, 'attest', '0.4.6.7-%s.json' % PLATFORM))
 
     procs = []
     # Every process this test starts ends with it, also when a check raises: before, a failed run left its backend
