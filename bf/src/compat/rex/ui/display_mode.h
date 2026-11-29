@@ -53,4 +53,12 @@ DisplayMode GetCurrentDisplayMode(int monitor, const Window* window);
 bool SetFullscreenDisplayMode(Window* window, int monitor, int width, int height, float refresh_rate,
                               DisplayMode* chosen = nullptr);
 
+// Puts the last exclusive mode SetFullscreenDisplayMode set back on the window (nothing after a borderless one).
+// SDK v0.11+: a change of ui.fullscreen makes the SDK's UI driver apply its own fullscreen mode (ui.fullscreen_exclusive,
+// off: borderless), over the one set here. Window::SetFullscreen calls it after the SDK's apply. On the UI thread.
+void ReapplyFullscreenDisplayMode(Window* window);
+
+// Logs the window's fullscreen state and mode (developer builds' checks of the above).
+void LogFullscreenDisplayMode(Window* window);
+
 }  // namespace rex::ui

@@ -4,6 +4,8 @@
 #include <rex/ui/display_mode.h>
 
 #include <cmath>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +19,14 @@ namespace rex::ui {
 namespace {
 
 SDL_Window* SdlWindowOf(const Window* window) { return window ? window->sdl_window() : nullptr; }
+
+// The exclusive mode last set by SetFullscreenDisplayMode (none: borderless), for ReapplyFullscreenDisplayMode.
+std::mutex g_exclusive_mutex;
+std::optional<SDL_DisplayMode> g_exclusive_mode;
+void NoteExclusiveMode(const SDL_DisplayMode* mode) {
+  std::lock_guard lock(g_exclusive_mutex);
+  g_exclusive_mode = mode ? std::optional<SDL_DisplayMode>(*mode) : std::nullopt;
+}
 
 // `monitor` as the monitor cvar (1-based, SDL's order); 0 or out of range: the window's display.
 SDL_DisplayID DisplayFor(int monitor, SDL_Window* window) {
@@ -104,6 +114,7 @@ bool SetFullscreenDisplayMode(Window* window, int monitor, int width, int height
   }
   if (width <= 0 || height <= 0) {
     SDL_SetWindowFullscreenMode(sdl_window, nullptr);
+    NoteExclusiveMode(nullptr);
     return true;
   }
   const SDL_DisplayID display = DisplayFor(monitor, sdl_window);
@@ -135,17 +146,47 @@ bool SetFullscreenDisplayMode(Window* window, int monitor, int width, int height
                                                       int(std::lround(height / density)), refresh_rate, true, &mode)) {
     REXLOG_WARN("Fullscreen mode {}x{}: the display has no such mode ({})", width, height, SDL_GetError());
     SDL_SetWindowFullscreenMode(sdl_window, nullptr);
+    NoteExclusiveMode(nullptr);
     return false;
   }
   if (!SDL_SetWindowFullscreenMode(sdl_window, &mode)) {
     REXLOG_WARN("Fullscreen mode {}x{}: {}", width, height, SDL_GetError());
     SDL_SetWindowFullscreenMode(sdl_window, nullptr);
+    NoteExclusiveMode(nullptr);
     return false;
   }
+  NoteExclusiveMode(&mode);
   if (chosen) {
     *chosen = ToPixels(mode);
   }
   return true;
+}
+
+void ReapplyFullscreenDisplayMode(Window* window) {
+  SDL_Window* sdl_window = SdlWindowOf(window);
+  if (!sdl_window) return;
+  std::optional<SDL_DisplayMode> mode;
+  {
+    std::lock_guard lock(g_exclusive_mutex);
+    mode = g_exclusive_mode;
+  }
+  if (!mode) return;
+  if (SDL_SetWindowFullscreenMode(sdl_window, &*mode))
+    REXLOG_INFO("Fullscreen mode {}x{} at {:.2f} Hz set again after the SDK's own fullscreen apply", mode->w, mode->h,
+                mode->refresh_rate);
+  else
+    REXLOG_WARN("Fullscreen mode {}x{} not set again: {}", mode->w, mode->h, SDL_GetError());
+}
+
+void LogFullscreenDisplayMode(Window* window) {
+  SDL_Window* sdl_window = SdlWindowOf(window);
+  if (!sdl_window) return;
+  const bool fullscreen = (SDL_GetWindowFlags(sdl_window) & SDL_WINDOW_FULLSCREEN) != 0;
+  if (const SDL_DisplayMode* m = SDL_GetWindowFullscreenMode(sdl_window))
+    REXLOG_INFO("Fullscreen mode now: {}, exclusive {}x{} at {:.2f} Hz", fullscreen ? "fullscreen" : "windowed", m->w, m->h,
+                m->refresh_rate);
+  else
+    REXLOG_INFO("Fullscreen mode now: {}, borderless (no exclusive mode)", fullscreen ? "fullscreen" : "windowed");
 }
 
 }  // namespace rex::ui
