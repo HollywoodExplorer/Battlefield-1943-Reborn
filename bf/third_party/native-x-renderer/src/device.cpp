@@ -37,6 +37,8 @@
 #include "RenderDeviceVk.h"
 #include "DeviceContextVk.h"
 #include "ThreadPool.hpp"
+#include "ObjectBase.hpp"
+#include "RefCntAutoPtr.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -93,6 +95,73 @@ void RegisterCompileThread() {
   std::lock_guard<std::mutex> lock(g_compile_threads_mutex);
   g_compile_threads.push_back(thread);
   ApplyCompilePriority(thread, g_compile_threads_low);
+}
+
+namespace {
+using namespace Diligent;
+// The compilation pool DiligentCore gets: its own pool behind it, every call passed on, the tasks it queued known
+// (weakly), so CancelQueuedCompiles can take the waiting ones off with the pool's own RemoveTask.
+class CompilePool final : public ObjectBase<IThreadPool> {
+ public:
+  using TBase = ObjectBase<IThreadPool>;
+  CompilePool(IReferenceCounters* counters, RefCntAutoPtr<IThreadPool> inner)
+      : TBase(counters), inner_(std::move(inner)) {}
+  IMPLEMENT_QUERY_INTERFACE_IN_PLACE(IID_ThreadPool, TBase)
+
+  bool DILIGENT_CALL_TYPE EnqueueTask(IAsyncTask* task, IAsyncTask** prerequisites, Uint32 count) override final {
+    if (task) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      // The finished ones dropped from time to time, so the list stays the size of what is waiting.
+      if (++enqueued_ % 256 == 0)
+        std::erase_if(tasks_, [](RefCntWeakPtr<IAsyncTask>& w) {
+          RefCntAutoPtr<IAsyncTask> t = w.Lock();
+          return !t || t->IsFinished();
+        });
+      tasks_.emplace_back(task);
+    }
+    return inner_->EnqueueTask(task, prerequisites, count);
+  }
+  bool DILIGENT_CALL_TYPE ReprioritizeTask(IAsyncTask* task) override final { return inner_->ReprioritizeTask(task); }
+  void DILIGENT_CALL_TYPE ReprioritizeAllTasks() override final { inner_->ReprioritizeAllTasks(); }
+  bool DILIGENT_CALL_TYPE RemoveTask(IAsyncTask* task) override final { return inner_->RemoveTask(task); }
+  void DILIGENT_CALL_TYPE WaitForAllTasks() override final { inner_->WaitForAllTasks(); }
+  Uint32 DILIGENT_CALL_TYPE GetQueueSize() override final { return inner_->GetQueueSize(); }
+  Uint32 DILIGENT_CALL_TYPE GetRunningTaskCount() const override final { return inner_->GetRunningTaskCount(); }
+  void DILIGENT_CALL_TYPE StopThreads() override final { inner_->StopThreads(); }
+  bool DILIGENT_CALL_TYPE ProcessTask(Uint32 thread_id, bool wait_for_task) override final {
+    return inner_->ProcessTask(thread_id, wait_for_task);
+  }
+
+  uint32_t CancelQueued() {
+    std::vector<RefCntWeakPtr<IAsyncTask>> tasks;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      tasks.swap(tasks_);
+    }
+    uint32_t removed = 0;
+    for (RefCntWeakPtr<IAsyncTask>& w : tasks)
+      if (RefCntAutoPtr<IAsyncTask> t = w.Lock(); t && inner_->RemoveTask(t)) ++removed;
+    return removed;
+  }
+
+ private:
+  RefCntAutoPtr<IThreadPool> inner_;
+  std::mutex mutex_;
+  std::vector<RefCntWeakPtr<IAsyncTask>> tasks_;
+  uint64_t enqueued_ = 0;
+};
+// The last device's (the pages before the game make one of their own first): held here too, so it outlives that device.
+std::mutex g_compile_pool_mutex;
+RefCntAutoPtr<CompilePool> g_compile_pool;
+}  // namespace
+
+uint32_t CancelQueuedCompiles() {
+  RefCntAutoPtr<CompilePool> pool;
+  {
+    std::lock_guard<std::mutex> lock(g_compile_pool_mutex);
+    pool = g_compile_pool;
+  }
+  return pool ? pool->CancelQueued() : 0;
 }
 
 void SetCompileThreadsLow(bool low) {
@@ -283,7 +352,11 @@ bool Device::Create(void* native_window, bool half_precision) {
   ThreadPoolCreateInfo pool_info;
   pool_info.NumThreads = compile_threads;
   pool_info.OnThreadStarted = [](Uint32) { RegisterCompileThread(); };
-  RefCntAutoPtr<IThreadPool> compile_pool = CreateThreadPool(pool_info);
+  RefCntAutoPtr<CompilePool> compile_pool{MakeNewRCObj<CompilePool>()(CreateThreadPool(pool_info))};
+  {
+    std::lock_guard<std::mutex> lock(g_compile_pool_mutex);
+    g_compile_pool = compile_pool;
+  }
   create_info.pAsyncShaderCompilationThreadPool = compile_pool;
   create_info.NumAsyncShaderCompilationThreads = compile_threads;
   REXLOG_INFO("[native_x_renderer] pipelines compile on {} threads (D135)", compile_threads);

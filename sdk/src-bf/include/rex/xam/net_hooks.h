@@ -28,6 +28,9 @@ struct NetHooks {
   void (*name)(u32& address, u16& port, bool peer) = nullptr;
   /** After a datagram was sent: where the guest sent it (before send changed it) and the bytes sent (never -1). */
   void (*sent)(u32 address, u16 port, i32 bytes) = nullptr;
+  /** A datagram's bytes once sent (sent true; address and port where it went) or once received and accepted (the
+   *  sender as the guest sees it). For a title's own traces; may be null. */
+  void (*data)(bool sent, u32 address, u16 port, const u8* bytes, u32 length) = nullptr;
 };
 
 /** Sets the hooks, replacing any before. Each may be null. Set before the title's first socket call. */

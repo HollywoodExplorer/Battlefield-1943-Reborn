@@ -10,8 +10,10 @@
 #include "compat/cvar_bridge.h"
 
 #include <imgui.h>
+#include <SDL3/SDL_video.h>
 
 #include <fstream>
+#include <ranges>
 #include <vector>
 
 #include <rex/app/app.h>
@@ -193,7 +195,7 @@ rex::Result<void> Bf1943App::OnConfigure(rex::SettingsRegistry& settings) {
   SetSdk(settings, "runtime.keep_guest_memory_at_exit", "true");
   // The renderer (phase 5 of the port: NativeXRenderer as the driver module rexgpu-xenos-bfnative). A dedicated server
   // draws nothing: the null Xenos driver.
-  if (server) {
+  if (server || InstallOnly()) {
     SetSdk(settings, "gpu.driver", "null");
     SetSdk(settings, "hid.mnk_mode", "false");  // a dedicated server has no player
     SetSdk(settings, "ui.driver", "none");      // and no window (GetRequirements): headless, also with a display
@@ -223,6 +225,12 @@ rex::Result<void> Bf1943App::OnConfigure(rex::SettingsRegistry& settings) {
 // their one-time updates (v0.4.8's defaults), nor the previous log kept (the port's phase 8, 25 Nov 2026).
 rex::Result<void> Bf1943App::OnSettingsSettled(rex::SettingsRegistry& settings) {
   const bool server = REXCVAR_GET(server);
+  // Before the SDK starts its modules: a crash while the graphics driver, the window or audio start leaves a report
+  // (v0.10 installed them first in OnPreSetup; the port had them only from OnInit, after every module was up).
+  bf1943::InstallCrashReports(UserRoot());
+  // An install-only start (--install_game, --install_progress) unpacks the game and ends in OnInit: none of the player's
+  // settings, name or graphics device are touched (v0.10 ran the install before all of this, in OnPostInitLogging).
+  if (InstallOnly()) return {};
   // The last run's log kept as bf1943.previous.log before this one opens over it: a crash's report sends the log of the
   // run that crashed (report.cpp).
   // Settings > Diagnostics (diagnostics.h): what a player's log holds, its size, and its anonymizer, before it opens
@@ -233,7 +241,20 @@ rex::Result<void> Bf1943App::OnSettingsSettled(rex::SettingsRegistry& settings) 
   bf1943::ApplyPlayerIdentity(UserRoot());          // the player's own name and XUID
 #if defined(BF_DEV_TOOLS)
   // In the developer build a gpu.driver on the command line or in bf1943.toml still wins (vulkan: reference frames).
-  if (!server) SetSdk(settings, "gpu.driver", bf1943::StartupGpuPlugin(UserRoot()) == "xenos" ? "vulkan" : "bfnative");
+  if (!server) {
+    const bool sdk_xenos = bf1943::StartupGpuPlugin(UserRoot()) == "xenos";
+    SetSdk(settings, "gpu.driver", sdk_xenos ? "vulkan" : "bfnative");
+    // The bfnative driver draws nothing itself: NativeXRenderer draws the game, and our menus and overlays are built
+    // from its frames (UISystem::DrawOverlays). Under v0.10 a developer build without --native_x_renderer=true
+    // --bf_engine_d3d_path=true drew with the SDK's own GPU path; under v0.11 its window stayed black and our menu never
+    // ran a frame, so tools/run_game.ps1's menu driver
+    // waited at stage 2 for good. As the player's build, they are on.
+    // (The driver as it stands: a gpu.driver on the command line or in bf1943.toml still wins over ours.)
+    if (rex::cvar::bridge::Get("gpu.driver").value_or("") == "bfnative") {
+      rex::cvar::SetFlagByName("native_x_renderer", "true");
+      rex::cvar::SetFlagByName("bf_engine_d3d_path", "true");
+    }
+  }
 #else
   (void)settings;
 #endif
@@ -272,6 +293,15 @@ void Bf1943App::WindowEvents::OnUIEvent(const rex::ui::UIEvent& event) {
     case rex::ui::UIEvent::Type::kClosing:
       NoteExit();  // the window is closing (the close button): the diagnostics' last scene and the run's summary
       break;
+    case rex::ui::UIEvent::Type::kFocus: {
+      // SDK v0.11 sends kFocus for a focus gain and a focus loss alike (sdl3_ui_driver.cpp), and a minimise brings a
+      // loss right after it: clearing the flag here undid bf_minimized_fps (Linux, the ROG Ally). The window's own
+      // state decides, as v0.10's OnWindowFocusChanged(true) did only for a gain.
+      rex::ui::Window* w = rex::ui::compat::GetWindow();
+      SDL_Window* sdl = w ? w->sdl_window() : nullptr;
+      if (sdl) bf1943::NoteWindowMinimized((SDL_GetWindowFlags(sdl) & SDL_WINDOW_MINIMIZED) != 0);
+      break;
+    }
     default:
       break;
   }
@@ -289,11 +319,23 @@ rex::Result<void> Bf1943App::OnInit() {
   const bool server = REXCVAR_GET(server);
   bf1943::InstallCrashReports(UserRoot());  // first: a crash from here on leaves a report
   bf1943::RaiseTimerResolution();           // 1 ms sleeps for the game's waits and our frame limit (frame_rate.cpp)
+#if defined(BF_DEV_TOOLS)
+  // BF_DEV_DEFAULTS=<name>,<name>... (tests): each cvar's default and value as the Settings pages' Reset and Restore
+  // defaults see them (rex::cvar::bridge::DefaultOf: the game's cvars and the SDK's settings by their v0.10 names).
+  if (const char* v = std::getenv("BF_DEV_DEFAULTS"); v && *v) {
+    for (const auto part : std::views::split(std::string_view(v), ',')) {
+      const std::string name(part.begin(), part.end());
+      const auto def = rex::cvar::bridge::DefaultOf(name);
+      REXLOG_INFO("BF dev defaults: {} default '{}' value '{}'", name, def ? *def : std::string("(none)"),
+                  rex::cvar::GetFlagByName(name));
+    }
+  }
+#endif
   // --install_game (the server package's setup) or --install_progress (RecompLauncher's, which leaves the package out
   // once the game is installed; pull request 70): the game unpacked into its folder, then the process ends.
   // Hotfix 0.4.8.1: the process ends hard after the install (EndInstallProcess: on SDK v0.11 an ordinary exit from
   // here never finished, and the server manager's "install the game" waited forever). Every file it wrote is closed.
-  if (!REXCVAR_GET(install_game).empty() || REXCVAR_GET(install_progress)) {
+  if (InstallOnly()) {
     const int code = bf1943::install::InstallFromCommandLine(GameDir());
     REXLOG_INFO("BF install: finished, exit code {}", code);
     bf1943::install::EndInstallProcess(code);
@@ -465,9 +507,15 @@ void Bf1943App::ReportError(std::string_view message) {
   REXLOG_ERROR("BF start: {}", message);
   const std::string reason(message);
   const auto phase = GetPhase();
-  TellFailure(phase == rex::app::AppPhase::kTitleLaunch ? rex::SelfQuitCause::kModuleLaunchFailed
-                                                        : rex::SelfQuitCause::kInitFailed,
-              reason.c_str());
+  // SDK v0.11's phases: the settings and the command line first (kStart), then the modules and their drivers
+  // (kProviders: graphics, sound, input), then the window and UI (kRunning), then the title. The port told every
+  // failure before the title as "window or graphics" (an unknown start option among them).
+  using rex::app::AppPhase;
+  const rex::SelfQuitCause cause = phase == AppPhase::kTitleLaunch ? rex::SelfQuitCause::kModuleLaunchFailed
+                                   : phase == AppPhase::kStart     ? rex::SelfQuitCause::kSettingsFailed
+                                   : phase == AppPhase::kProviders ? rex::SelfQuitCause::kRuntimeSetupFailed
+                                                                   : rex::SelfQuitCause::kInitFailed;
+  TellFailure(cause, reason.c_str());
 }
 
 void Bf1943App::OnShutdown() {

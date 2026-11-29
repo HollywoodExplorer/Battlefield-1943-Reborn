@@ -32,6 +32,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <ctime>
 #endif
 #include "compat/sdk_module.h"
 
@@ -115,17 +116,32 @@ void NoteRecent() {
   }
 }
 
+// The whole process's processor time so far, in seconds (every thread: the game's, the renderer's, audio...).
+double ProcessCpuSeconds() {
+#if defined(_WIN32)
+  FILETIME created{}, exited{}, kernel{}, user{};
+  if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0.0;
+  const auto ticks = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+  return double(ticks(kernel) + ticks(user)) / 1e7;
+#else
+  timespec t{};
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+  return double(t.tv_sec) + double(t.tv_nsec) / 1e9;
+#endif
+}
+
 void NoteFrame() {
   static std::mutex mutex;
   static Clock::time_point last{}, window{};
   static std::vector<float> times;
   std::lock_guard<std::mutex> lock(mutex);
   const auto now = Clock::now();
+  static double cpu_before = 0.0;  // the process's CPU time at the window's start
   if (last.time_since_epoch().count()) {
     times.push_back(std::chrono::duration<float, std::milli>(now - last).count());
     bf1943::diagnostics::NoteFrameTime(times.back());  // the scene's frames (diagnostics.h)
   } else {
-    window = now;
+    window = now, cpu_before = ProcessCpuSeconds();
   }
   last = now;
   if (now - window < std::chrono::seconds(StatsOn() ? 5 : 30) || times.empty()) return;
@@ -147,11 +163,16 @@ void NoteFrame() {
   const float seconds = std::chrono::duration<float>(now - window).count();
   // Our limit's wait, a frame on average: the average less this is the time the frames took (the room under the cap).
   const double waited = double(bf1943::TakeLimitWaitedUs()) / 1000.0 / double(times.size());
+  // The processor time the whole process used over the same window, as cores kept busy (1.00 = one core all the time):
+  // for the CPU side of A/B runs and players' logs (handhelds).
+  const double cpu_now = ProcessCpuSeconds();
+  const double cores = seconds > 0 ? (cpu_now - cpu_before) / seconds : 0.0;
+  cpu_before = cpu_now;
   // The scene at the end (diagnostics.h): the line's start stays as tools read it ("BF FPS <fps>:").
   REXLOG_INFO("BF FPS {:.1f}: {} frames, average {:.1f} ms, 99% {:.1f} ms, longest {:.1f} ms, {} over 50 ms; our limit "
-              "waited {:.1f} ms a frame{}",
+              "waited {:.1f} ms a frame; the process used {:.2f} cores{}",
               times.size() / seconds, times.size(), sum / times.size(),
-              sorted[std::min(sorted.size() - 1, sorted.size() * 99 / 100)], sorted.back(), long_frames, waited,
+              sorted[std::min(sorted.size() - 1, sorted.size() * 99 / 100)], sorted.back(), long_frames, waited, cores,
               bf1943::diagnostics::SceneTag());
   times.clear();
   window = now;

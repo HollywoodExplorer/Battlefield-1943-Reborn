@@ -2,11 +2,14 @@
 #include "cvar_bridge.h"
 
 #include <atomic>
+#include <filesystem>
 #include <mutex>
 #include <set>
 #include <utility>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/setting.h>
 #include <rex/settings_registry.h>
 
 namespace rex::cvar::bridge {
@@ -28,9 +31,8 @@ constexpr std::pair<std::string_view, std::string_view> kNames[] = {
     {"store_shaders", "gpu.xenos.store_shaders"},
     {"vulkan_allow_present_mode_immediate", "gpu.vulkan.allow_present_mode_immediate"},
     {"vulkan_allow_present_mode_mailbox", "gpu.vulkan.allow_present_mode_mailbox"},
-    {"vulkan_device", "gpu.vulkan.device"},
-    {"d3d12_adapter", "gpu.d3d12.adapter"},
     {"fullscreen", "ui.fullscreen"},
+    {"vsync", "gpu.vsync"},  // tools/bench/bench.py's uncapped runs pass --vsync=false (v0.11 refused the start)
     {"log_file", "log.file_name"},
     {"mnk_mode", "hid.mnk_mode"},
     {"mnk_mouse", "hid.mnk_mouse"},
@@ -97,7 +99,34 @@ std::optional<std::string> Get(std::string_view old_name) {
   if ((!found.has_value() || !*found) && name.starts_with("keybind_"))
     found = REX_SETTINGS().Find("hid." + std::string(name));
   if (!found.has_value() || !*found) return std::nullopt;
+  // A path setting's text may name other paths ({app.root}/user, app.user_root's default): v0.10 gave the folder
+  // itself. Without --user_data_root (developer builds, a server started by hand) the game's settings, achievements and
+  // logs went into a folder literally named "{app.root}" while the SDK used the real one.
+  if ((*found)->GetType() == rex::SettingType::kPath)
+    return rex::detail::ResolveSettingPath(std::filesystem::path((*found)->GetText())).string();
   return (*found)->GetText();
+}
+
+namespace {
+const rex::SettingBase* FindSetting(std::string_view old_name) {
+  const std::string_view name = NewName(old_name);
+  if (name.empty()) return nullptr;
+  auto found = REX_SETTINGS().Find(name);
+  if ((!found.has_value() || !*found) && name.starts_with("keybind_"))  // as Get: hid.keybind_*
+    found = REX_SETTINGS().Find("hid." + std::string(name));
+  return found.has_value() ? *found : nullptr;
+}
+}  // namespace
+
+std::optional<std::string> Default(std::string_view old_name) {
+  const rex::SettingBase* setting = FindSetting(old_name);
+  if (!setting) return std::nullopt;
+  return setting->GetDefaultText();
+}
+
+std::optional<std::string> DefaultOf(std::string_view name) {
+  if (const auto* info = rex::cvar::GetFlagInfo(name)) return info->default_value;
+  return Default(name);
 }
 
 }  // namespace rex::cvar::bridge

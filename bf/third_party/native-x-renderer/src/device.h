@@ -21,6 +21,12 @@ namespace native_x_renderer {
 // stored pipelines are made, so the game's threads come first in play.
 void RegisterCompileThread();
 void SetCompileThreadsLow(bool low);
+// SDK v0.11 quit: the pipelines still waiting in the compilation pool taken off it (they never start; those running
+// finish). The renderer's static objects are destroyed after the game window closed, and each pipeline waited for its
+// own compilation first: a quit while the stored pipelines compiled (a first start, every start after an update)
+// kept the process for the rest of the compilation (16 s on a 4070 Ti PC, about 50 s on the ROG Ally). Returns how
+// many were taken off. Call once the game is leaving: no pipeline compiles after it.
+uint32_t CancelQueuedCompiles();
 
 // The most of a storage buffer one binding may cover (Vulkan's maxStorageBufferRange): the guest memory mirror is
 // bound whole where it is 512 MB or more, else split (shaders.cpp, guest_memory.h). Mesa's lavapipe: 128 MB.

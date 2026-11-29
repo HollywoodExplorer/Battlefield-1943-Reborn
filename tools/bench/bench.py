@@ -244,7 +244,9 @@ def log_times(path, pattern, t0, t1):
         return out
     rx = re.compile(pattern)
     for line in open(path, errors='replace'):
-        m = re.match(r'\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]', line)
+        # SDK v0.10's "[2026-11-21 00:33:26.460] [info] ...", or SDK v0.11's "2026-11-28 17:56:52.153 I core ..." (the
+        # v0.10 form alone matched nothing on v0.11: hitches, page events and explosions all counted 0).
+        m = re.match(r'\[?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)[\] ]', line)
         if not m or not rx.search(line):
             continue
         t = datetime.datetime.strptime(m.group(1), '%Y-%m-%d %H:%M:%S.%f').timestamp()

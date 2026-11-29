@@ -131,6 +131,9 @@ void TellStartFailure(rex::SelfQuitCause cause, const char* reason, double since
     case SelfQuitCause::kRuntimeSetupFailed:
       what = "The game could not start.\n\nIts graphics, sound or files could not be set up.";
       break;
+    case SelfQuitCause::kSettingsFailed:
+      what = "Battlefield 1943 Reborn could not start.\n\nOne of its settings or start options was not accepted.";
+      break;
     case SelfQuitCause::kInitFailed:
       what = "Battlefield 1943 Reborn could not start.\n\nIts window or graphics could not be set up.";
       break;

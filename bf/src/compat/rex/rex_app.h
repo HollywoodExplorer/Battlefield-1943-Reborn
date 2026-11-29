@@ -13,6 +13,7 @@ enum class SelfQuitCause {
   kRuntimeSetupFailed,  ///< (v0.10's runtime setup; App::Init in v0.11)
   kModuleLaunchFailed,  ///< TitleApp::LaunchTitle: the executable did not load or start
   kGuestExited,         ///< the guest's main thread ended
+  kSettingsFailed,      ///< v0.11's App::Init before the modules: the settings, the config file, the command line
 };
 
 inline void FlushLogging() { ::rex::log::Flush(); }

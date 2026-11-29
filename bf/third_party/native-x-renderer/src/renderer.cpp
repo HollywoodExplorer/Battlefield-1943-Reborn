@@ -5739,6 +5739,14 @@ void OnTitleDetached(void*) {
   if (!g_device) return;
   const bool stopped = g_queue.Stop();
   g_device->recorder().Stop();
+  // The game is leaving: pipelines still waiting to compile are not compiled (each one's release would wait for it).
+  // NXR_QUIT_KEEP_COMPILES=1 (tests): as before, every waiting compilation run to its end first.
+  static const bool keep = [] {
+    const char* v = std::getenv("NXR_QUIT_KEEP_COMPILES");
+    return v && *v == '1';
+  }();
+  if (const uint32_t cancelled = keep ? 0 : CancelQueuedCompiles())
+    REXLOG_INFO("[native_x_renderer] {} pipeline compilations still waiting were dropped at the quit", cancelled);
   if (stopped) {
     g_device->ReleaseSwapChain();
     REXLOG_INFO("[native_x_renderer] the window's swap chain released");

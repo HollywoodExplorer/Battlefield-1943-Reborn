@@ -703,10 +703,14 @@ bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, u32 packet
 
   u32 base_index = (packet & 0x7FFF);
   u32 write_one_reg = (packet >> 15) & 0x1;
+  // Battlefield 1943 Reborn patch (Michael Kaltschmid's v0.10 ac7feda2, PR 46, carried to v0.11): a range of
+  // registers is read from the ring in one go (WriteRegisterRangeFromRing), not one swapped read at a time.
+  if (!write_one_reg) {
+    WriteRegisterRangeFromRing(reader, base_index, count);
+    return true;
+  }
   for (u32 m = 0; m < count; m++) {
-    u32 reg_data = reader->ReadAndSwap<u32>();
-    u32 target_index = write_one_reg ? base_index : base_index + m;
-    WriteRegister(target_index, reg_data);
+    WriteRegister(base_index, reader->ReadAndSwap<u32>());
   }
 
   return true;
