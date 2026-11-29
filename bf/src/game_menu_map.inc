@@ -202,7 +202,10 @@
       const ImVec2 c = to_screen(m.x, m.z);
       if (c.x < m0.x || c.x > m1.x || c.y < m0.y || c.y > m1.y) continue;
       // The squad's a brighter green (TekRantGaming, 18 Nov 2026), as the game's own icons now (squad_colors.cpp).
-      const ImU32 fill = m.enemy ? IM_COL32(214, 58, 44, 255) : m.squad ? IM_COL32(70, 235, 90, 255) : IM_COL32(66, 140, 232, 255);
+      // Since 29 Nov 2026 (GitHub issue 102) the Squad colour chosen in Settings, Gameplay, when it is not Radar green.
+      ImU32 squad_fill = IM_COL32(70, 235, 90, 255);
+      if (uint8_t rgb[3]; SquadColourChosen(rgb)) squad_fill = IM_COL32(rgb[0], rgb[1], rgb[2], 255);
+      const ImU32 fill = m.enemy ? IM_COL32(214, 58, 44, 255) : m.squad ? squad_fill : IM_COL32(66, 140, 232, 255);
       arrow(c, m.fx * kFacing, m.fz * kFacing, st(6.5f), fill);
     }
     // ---- the player: where the camera is, and where it looks
@@ -214,7 +217,9 @@
         const float sign = back[1] > 0 ? 1.0f : -1.0f;  // back points up when the camera looks down
         dx = ux * sign, dz = uz * sign;
       }
-      arrow(kept(to_screen(pos[0], pos[2]), st(7)), dx, dz, st(8), IM_COL32(122, 196, 70, 255));
+      ImU32 own = IM_COL32(122, 196, 70, 255);  // the Squad colour chosen, when it is not Radar green (issue 102)
+      if (uint8_t rgb[3]; PlayerColourChosen(rgb)) own = IM_COL32(rgb[0], rgb[1], rgb[2], 255);
+      arrow(kept(to_screen(pos[0], pos[2]), st(7)), dx, dz, st(8), own);
     }
     d->PopClipRect();
     d->AddRect(m0, m1, kit::kInk, 0, 0, std::max(1.0f, st(1)));

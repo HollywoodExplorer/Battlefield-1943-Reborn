@@ -44,6 +44,7 @@ bool InMatch();               // auto_join.cpp
 void SeatKeysFrame();         // vehicle_binds.cpp: the seat keys (issue 80), read here with the chat's keys
 ImFont* MenuFont(int which);  // game_menu.cpp: 0 bold, 1 semibold
 float PerfOverlayBottom();    // perf_overlay.cpp
+bool SquadColourChosen(uint8_t (&rgb)[3]);  // squad_colors.cpp: the Squad colour chosen (false: Radar green)
 
 namespace {
 
@@ -131,7 +132,10 @@ const char* ChannelLabel(Channel c) { return c == comms::kTeam ? "TEAM" : c == c
 ImU32 ChannelColor(Channel c, float alpha) {
   const int a = int(std::clamp(alpha, 0.0f, 1.0f) * 255);
   if (c == comms::kTeam) return IM_COL32(120, 180, 255, a);
-  if (c == comms::kSquad) return IM_COL32(90, 245, 100, a);  // the squad's brighter green (squad_colors.cpp)
+  if (c == comms::kSquad) {  // the squad's brighter green, or the Squad colour chosen (squad_colors.cpp)
+    if (uint8_t rgb[3]; SquadColourChosen(rgb)) return IM_COL32(rgb[0], rgb[1], rgb[2], a);
+    return IM_COL32(90, 245, 100, a);
+  }
   return IM_COL32(235, 235, 228, a);
 }
 

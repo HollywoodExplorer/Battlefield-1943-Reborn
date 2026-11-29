@@ -503,6 +503,8 @@ bool BfPressesDone();
 constexpr uint16_t kPadA = 0x1000, kPadB = 0x2000, kPadDown = 0x0002, kPadUp = 0x0001, kPadStart = 0x0010;
 int MenuDriverStage();
 bool InMatch();  // auto_join.cpp: the driver's in game stage
+bool SquadColourChosen(uint8_t (&rgb)[3]);  // squad_colors.cpp: the Squad colour chosen (false: Radar green)
+bool PlayerColourChosen(uint8_t (&rgb)[3]);  // squad_colors.cpp: the same for the player's own arrow
 bool LevelReady();
 void PressStartForPlayer();  // auto_join.cpp
 void MarkExitChosen();
@@ -5333,6 +5335,16 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                           "native_x_renderer_minimap_scale",
                           {{"Small", "75.000000"}, {"Medium", "100.000000"}, {"Large", "125.000000"}}));
     rows[rows.size() - 2].preview = 1, rows.back().preview = 2;  // drawn over the rows, at their sizes
+    // 29 Nov 2026 (GitHub issue 102, a player found the green too loud and offered #7DB1A2 and #606E3A; TekRantGaming:
+    // an optional setting): squad_colors.cpp.
+    rows.push_back(Choice("HUD", "Squad colour",
+                          "The colour of your squad and your own icon on the HUD, the minimap and the maps, and of "
+                          "the squad list and squad chat. Radar green is the default. Original is the Xbox 360 "
+                          "game's own light blue. Shallow water is a soft green blue and Palm green a darker moss "
+                          "green. Applies at once.",
+                          "bf_hud_squad_colour",
+                          {{"Radar green", "green"}, {"Original", "original"}, {"Shallow water", "water"},
+                           {"Palm green", "palm"}}));
     rows.push_back(Choice("Overlay", "Performance metrics",
                           "Readings in the top left corner while you play. F2 switches between them.",
                           "bf_performance_metrics", {{"Off", "off"}, {"FPS only", "fps"}, {"Full", "full"}}));

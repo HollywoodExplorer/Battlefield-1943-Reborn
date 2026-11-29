@@ -51,7 +51,9 @@ std::vector<std::string> ButtonsPressing(const std::string& game_button);
 std::vector<const char*> KeybindsPressing(const std::string& button, bool seated);
 std::string ActiveBind(std::string_view infantry_cvar);  // vehicle_binds.cpp: the keys of the seat's binding set
 unsigned PlaneMouseFlies();  // plane_mouse.cpp: what the mouse flies in a plane (1 roll, 2 pitch, 4 yaw)
-bool SquadBrightGreen();  // squad_colors.cpp: the squad's colour drawn green
+bool SquadBrightGreen();  // squad_colors.cpp: the squad's colour drawn over the game's own (all but Original)
+bool SquadColourChosen(uint8_t (&rgb)[3]);  // squad_colors.cpp: the Squad colour chosen (false: Radar green)
+int SquadColourIndex();                     // squad_colors.cpp: the Squad colour row's choice
 
 namespace {
 
@@ -292,7 +294,8 @@ std::string StyleSet() {
 // What the prompts show now, every atlas's buttons in the style for the seat: drawn again when it changes (a seat
 // changes only the keyboard's).
 std::string Shown(const std::string& set, bool seated) {
-  std::string shown = set.empty() ? "xbox360" : set;
+  // The Squad colour too (GitHub issue 102): the kit badges are drawn again in a new one at once.
+  std::string shown = (set.empty() ? std::string("xbox360") : set) + " squad" + std::to_string(SquadColourIndex());
   if (set.empty()) return shown;
   for (const Atlas& atlas : Atlases())
     for (const Rect& r : atlas.rects) {
@@ -320,7 +323,10 @@ const std::vector<uint8_t>& Untouched(const Atlas& atlas, const uint8_t* guest) 
 // The kit badges' blue (130, 169, 223 at full strength, mixed with white and dark at their edges) as the squad's
 // green, R, G, B, A texels `s` times the game's size: each texel's share of blue (its red below its blue) made green.
 void GreenKitBadges(std::vector<uint8_t>& rgba, uint32_t width, int s) {
-  constexpr float kBlue[3] = {130.0f, 169.0f, 223.0f}, kGreen[3] = {77.0f, 255.0f, 92.0f};
+  constexpr float kBlue[3] = {130.0f, 169.0f, 223.0f};
+  float kGreen[3] = {77.0f, 255.0f, 92.0f};  // Radar green; another Squad colour in its place (GitHub issue 102)
+  if (uint8_t chosen[3]; SquadColourChosen(chosen))
+    for (int c = 0; c < 3; ++c) kGreen[c] = chosen[c];
   for (const auto& r : kKitBadges)
     for (int y = r[1] * s; y < (r[1] + r[3]) * s; ++y)
       for (int x = r[0] * s; x < (r[0] + r[2]) * s; ++x) {

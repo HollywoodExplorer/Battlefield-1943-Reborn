@@ -43,6 +43,7 @@ each join (off on a regular server, on for Night Ops, on in a Custom Match or on
 | (the server's) Lens flare | `native_x_renderer_lens_flare` | set on joining | |
 | HUD > HUD scale | `native_x_renderer_hud_scale` | 100 | 50 to 100% |
 | HUD > Minimap size | `native_x_renderer_minimap_scale` | 100 | 75, 100, 125% |
+| HUD > Squad colour | `bf_hud_squad_colour` | green | Radar green, Original, Shallow water, Palm green |
 | Textures > HUD scale | `bf_hud_scale` | original | Original (Xbox 360), High-Res |
 | Textures > HD textures | `native_x_renderer_hd_textures` | off | needs an HD pack |
 | Distance > Detail distance (Enhancements) | `bf_lod_distance` | 1 | 1x (original) to 8x |
@@ -70,7 +71,9 @@ each join (off on a regular server, on for Night Ops, on in a Custom Match or on
   sharper copies of its 8-bit textures and its atlases are built at 2 to 8 times their size from the game's own.
 - **Squad colours** (18 and 19 Nov): the squad and the player's own icons in a brighter green on the HUD, the minimap
   and the maps (`bf_hud_squad_bright_green`), and squad mates' icons in the world following them every frame
-  (`bf_hud_squad_icons_smooth`).
+  (`bf_hud_squad_icons_smooth`). Since 29 Nov (GitHub issue 102) the colour is a choice, HUD > Squad colour
+  (`bf_hud_squad_colour`): Radar green (the default), Original (the Xbox 360 game's light blue), Shallow water
+  (#7DB1A2) or Palm green (#606E3A); it applies at once, a match's memory scanned again for the old colour.
 
 ## Antialiasing and upscaling
 
