@@ -460,6 +460,7 @@ std::filesystem::path ExecutableDir();  // shader_prep.cpp: the folder of bf1943
 std::string LoadedLevelFolder();        // shader_prep.cpp: the level the game has loaded (wake_island_s...)
 const char* MapIconsFileName();         // shader_prep.cpp: the pause menu map's icons in cache\extracted\minimap
 void PlayMenuMusic(const std::filesystem::path& wav, bool on);  // game_music.cpp
+void SetMusicGain(float gain);  // game_music.cpp: the menu music's and the startup cards' gain
 void SetGameAudioMuted(bool muted);  // audio_settings.cpp: the game's own sound silent while our menus show
 void PlaySoundOnce(const std::filesystem::path& wav);
 // game_music.cpp: the original menus' sounds (0 scroll, 1 tick, 2 forward, 3 back), and the game's own kept quiet
@@ -1117,6 +1118,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       // window closes (TekRantGaming, 16 Nov 2026).
       const bool want = our_menus && (Cvar("bf_menu_music") != "false" || dev_music) &&
                         !(news_open_ && !news_muted_ && news::VideoPlaying()) && !(tutorial_open_ && news::VideoPlaying());
+      SetMusicGain(MenuMusicGain());  // before any music starts (the startup cards' too: IntroPage)
       PlayMenuMusic(UserDir() / "cache" / "extracted" / "music" / "menu.wav", want);
     }
     NotePresence();  // Discord Rich Presence, the menu open or not
@@ -1457,6 +1459,17 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     return SoundLookNow(pressed || ImGui::IsMouseClicked(ImGuiMouseButton_Left) || io.MouseDown[0]);
   }
   // The menu's volume rows: Menu sounds on, its volume, and the master volume (all game audio).
+  // The menu music and the startup cards' music: master x music, as MenuSoundGain is master x menu sounds.
+  float MenuMusicGain() const {
+    auto value = [this](const char* name, const char* fallback) {
+      std::string v = settings_.Get(std::string("cvar.") + name, "");
+      if (v.empty()) v = rex::cvar::GetFlagByName(name);
+      return v.empty() ? std::string(fallback) : v;
+    };
+    const float master = float(std::atof(value("bf_master_volume", "100").c_str()));
+    const float music = float(std::atof(value("bf_music_volume", "100").c_str()));
+    return std::clamp(master / 100.0f, 0.0f, 1.0f) * std::clamp(music / 100.0f, 0.0f, 1.0f);
+  }
   float MenuSoundGain() const {
     auto value = [this](const char* name, const char* fallback) {
       std::string v = settings_.Get(std::string("cvar.") + name, "");

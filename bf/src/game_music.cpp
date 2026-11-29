@@ -184,6 +184,11 @@ struct WavPlayer {
   bool loop = false;
 };
 WavPlayer g_player;
+// The music's gain: master x music (game_menu.cpp's MenuMusicGain, set by our menus each frame, as the menu sounds'
+// gain is). The menu music and the startup cards' music played at full scale whatever the volume rows said: a game
+// muted at Master 0 or Music 0 still played them, and so did every test run (which keeps the PC silent with the
+// master volume at 0).
+float g_music_gain = 1.0f;
 
 // SDL's audio thread asks for more: the WAV from where it was, from its start again when it loops.
 void SDLCALL FeedWav(void* user, SDL_AudioStream* stream, int additional, int) {
@@ -223,9 +228,19 @@ bool PlayWav(const fs::path& wav, bool loop) {
     StopWav();
     return false;
   }
+  SDL_SetAudioStreamGain(g_player.stream, g_music_gain);
+  REXLOG_INFO("BF music: {} at gain {:.2f} (master x music)", wav.filename().string(), g_music_gain);
   return true;
 }
 }  // namespace
+
+// The music's gain (0 to 1), from our menus' thread; the playing music follows it at once.
+void SetMusicGain(float gain) {
+  gain = std::clamp(gain, 0.0f, 1.0f);
+  if (gain == g_music_gain) return;
+  g_music_gain = gain;
+  if (g_player.stream) SDL_SetAudioStreamGain(g_player.stream, gain);
+}
 
 // A sound played once (the startup cards' logo music: game_menu.cpp IntroPage), and every sound stopped.
 void PlaySoundOnce(const fs::path& wav) { PlayWav(wav, false); }
