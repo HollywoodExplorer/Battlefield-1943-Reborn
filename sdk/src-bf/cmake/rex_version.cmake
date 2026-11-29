@@ -141,6 +141,19 @@ function (rex_resolve_version out_var)
   set(no_git_flag)
   if (NOT EXISTS "${source_dir}/.git")
     set(no_git_flag NO_GIT)
+    # Battlefield 1943 Reborn patch (29 Nov 2026): our copy of the SDK (sdk/src-bf) is not a git work tree, so the
+    # version fell back to <floor>.0.0-dev.unknown. VENDORED_VERSION holds the upstream release it is (one line, as
+    # a tag without the v), which the modules, logs and crash reports then report.
+    if (EXISTS "${source_dir}/VENDORED_VERSION")
+      file(STRINGS "${source_dir}/VENDORED_VERSION" vendored LIMIT_COUNT 1 REGEX "^[0-9]+\\.[0-9]+(\\.[0-9]+)?(\\.[0-9]+)?$")
+      if (vendored)
+        set(${out_var}
+            "${vendored}"
+            PARENT_SCOPE
+        )
+        return()
+      endif ()
+    endif ()
   endif ()
   if (NOT GIT_EXECUTABLE OR no_git_flag)
     rex_compute_version(

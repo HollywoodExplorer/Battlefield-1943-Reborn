@@ -17,8 +17,19 @@
 
 #include <rex/app/app.h>
 #include <rex/cli.h>
+#include <rex/logging/log_category.h>
+#include <rex/logging/logger.h>
+
+// SDK v0.12: the game's own debug text (DbgPrint, OutputDebugString, the debug print trap) is logged as whole lines at
+// Info, under the kernel category unless the title names another. v0.11 logged it at Dev level (hidden). It goes to
+// this category instead, at warnings by default (OnConfigure, the title layer), so players' and servers' logs stay as
+// they were; --log.categories.title=info shows it again.
+REXLOG_CATEGORY(title, "The game's own debug text (DbgPrint, OutputDebugString)")
+REXLOG_TABLE(kBfTitleLog, title)
 
 namespace {
+
+std::atomic<bool> g_title_log{false};  // our title category was added to the logger (OnConfigure)
 
 // At the title layer: the config file, the environment and the command line still win (test runs' --fullscreen=false).
 void SetSdk(rex::SettingsRegistry& settings, std::string_view name, std::string_view value) {
@@ -153,6 +164,14 @@ std::filesystem::path Bf1943App::GameDir() const {
 rex::Result<void> Bf1943App::OnConfigure(rex::SettingsRegistry& settings) {
   const bool server = REXCVAR_GET(server);
   SetSdk(settings, "ui.title", "Battlefield 1943 Reborn");  // the game's name, not the SDK's "bf1943"
+  if (!g_title_log.load()) {
+    if (auto r = rex::GetLogger().AddCategories(rex::log::kBfTitleLog); r.has_value()) {
+      g_title_log = true;
+      SetSdk(settings, "log.categories.title", "warn");  // the game's debug text hidden, as under SDK v0.11
+    } else {
+      REXLOG_WARN("BF setup: the title log category not added: {}", r.error().GetDescription());
+    }
+  }
 #if !defined(BF_DEV_TOOLS)
   // The player's data beside the exe in "user" (cache and log there too): the player's download starts bf1943.exe
   // with no options (TekRantGaming, 7 Nov 2026). The server package passes its own. Under RecompLauncher on Linux:
@@ -442,6 +461,7 @@ bool Bf1943App::BeginPreGame() {
 // the storage before the renderer opens it, and the title's achievement events to our popup.
 rex::Result<void> Bf1943App::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
   rex::cvar::bridge::SetTitleLaunched();  // the game's SDK settings at the runtime layer from now on (cvar_bridge.h)
+  if (g_title_log.load()) title.GetDebugOutput().SetCategory(rex::log::title);  // before guest threads start
   // NativeXRenderer (native_x_renderer_bf1943.cpp), once the title is attached and before the guest starts (our SDK
   // copy's TitleRuntime::OnTitleAttached): Launch attaches the bfnative driver, whose command processor then gives it
   // the guest's memory and hooks (rex/system/interfaces/graphics.h). Here, before Launch, there is no processor yet
