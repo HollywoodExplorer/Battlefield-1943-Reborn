@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <utility>
@@ -406,6 +407,30 @@ bool SharedMemory::RequestRanges(const std::pair<u32, u32>* ranges, size_t count
 
 bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t merged_count,
                                       [[maybe_unused]] size_t request_count) {
+  // Battlefield 1943 Reborn patch (Michael Kaltschmid's v0.10 58e13a5c, PR 46, carried to v0.11): when every page of
+  // every range is already valid (most draws: NativeXRenderer asks for its ranges per draw), nothing is uploaded, so
+  // the lock below is not taken. The valid bits are read atomically; a page made invalid meanwhile is uploaded by
+  // the next request, as it would be had it been invalidated just after the locked check.
+  {
+    bool all_valid = true;
+    for (size_t merged_index = 0; all_valid && merged_index < merged_count; ++merged_index) {
+      const std::pair<u32, u32>& range = merged[merged_index];
+      const u32 page_first = range.first >> page_size_log2_;
+      const u32 page_last = (range.first + range.second - 1) >> page_size_log2_;
+      for (u32 i = page_first >> 6; i <= page_last >> 6; ++i) {
+        u64 mask = ~u64(0);
+        if (i == page_first >> 6) mask &= ~((u64(1) << (page_first & 63)) - 1);
+        if (i == page_last >> 6 && (page_last & 63) != 63) mask &= (u64(1) << ((page_last & 63) + 1)) - 1;
+        if (~std::atomic_ref<u64>(system_page_flags_valid_[i]).load(std::memory_order_relaxed) & mask) {
+          all_valid = false;
+          break;
+        }
+      }
+    }
+    if (all_valid) {
+      return true;
+    }
+  }
   upload_ranges_.clear();
   auto append_upload_range = [this](u32 page_start, u32 page_count) {
     if (!page_count) {
