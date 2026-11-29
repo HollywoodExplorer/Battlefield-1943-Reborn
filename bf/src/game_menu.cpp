@@ -1387,9 +1387,11 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     }
     MenuSounds(sound_before, popup_in, popup_down, popup_delta);
     // The stamp on BF's own menus too: its main menu (and our pages over it) and the pause; never over a match.
+    // Not Custom Match (29 Nov 2026, the 0.4.8.5 sweep): its page stamps its own foot (MenuFoot), and this second stamp
+    // sat over the profile card at the top right, its name and the players online.
     if (kit::WatermarkOn() && open_ &&
         (page_ == Page::kFriends ||
-         page_ == Page::kScoreboard || page_ == Page::kPrivateMatch || page_ == Page::kJoining || page_ == Page::kLeaving ||
+         page_ == Page::kScoreboard || page_ == Page::kJoining || page_ == Page::kLeaving ||
          page_ == Page::kControls || page_ == Page::kCredits)) {  // the new look's pages stamp their own foot
       const Stage st = StageOf(io);
       kit::Stamp(d, ImVec2(io.DisplaySize.x - st(36) - st(130), st(34) + st(32)), st.u, 5, 1.0f, true);
@@ -4515,6 +4517,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       };
       rows.push_back(rebuild);
     }
+    // Each section's rows together, the sections in the order they first come (29 Nov 2026, the 0.4.8.5 sweep: rows
+    // added by feature, Weather's and Upscaling's among Image's, made the page show IMAGE three times).
+    std::vector<std::string> order;
+    for (const SettingRow& r : rows)
+      if (std::find(order.begin(), order.end(), r.section) == order.end()) order.push_back(r.section);
+    const auto rank = [&order](const SettingRow& r) { return std::find(order.begin(), order.end(), r.section) - order.begin(); };
+    std::stable_sort(rows.begin(), rows.end(), [&rank](const SettingRow& a, const SettingRow& b) { return rank(a) < rank(b); });
     return rows;
   }
 
