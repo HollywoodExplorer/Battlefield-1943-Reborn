@@ -68,6 +68,13 @@ bool AcceptSender(sockaddr_in& from) {
   return true;
 }
 
+/** Hands a datagram's bytes to the title's data hook (its traces). */
+void NoteData(bool sent, const sockaddr_in& host, const u8* bytes, int length) {
+  if (g_net_hooks.data && length > 0) {
+    g_net_hooks.data(sent, host.sin_addr.s_addr, host.sin_port, bytes, static_cast<u32>(length));
+  }
+}
+
 /** Applies a hook that may change a host address and port. */
 template <typename Hook, typename... Args>
 void ApplyAddressHook(Hook hook, sockaddr_in& host, Args... args) {
@@ -663,7 +670,11 @@ int SocketObject::RecvFrom(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* from
       ret = socket.RecvFrom(buf, static_cast<i32>(buf_len), static_cast<i32>(flags),
                             reinterpret_cast<sockaddr*>(&nfrom), &nfromlen);
     } while (ret == -1 && WaitToRetry(*this, SocketReady::kRead));
-    if (ret == -1 || AcceptSender(nfrom)) {
+    if (ret == -1) {
+      break;
+    }
+    if (AcceptSender(nfrom)) {
+      NoteData(false, nfrom, buf, ret);
       break;
     }
     // Dropped by the title's hook: a peek leaves the datagram queued, so it is taken off first.
@@ -703,6 +714,7 @@ ReceiveResult SocketObject::TryRecvFrom(u8* buf, u32 buf_len, u32 flags) const {
       return result;
     }
     if (AcceptSender(nfrom)) {
+      NoteData(false, nfrom, buf, result.received);
       break;
     }
     // Dropped by the title's hook (see RecvFrom), then the next datagram, or would block.
@@ -794,6 +806,8 @@ int SocketObject::SendTo(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* to, u3
   } while (ret == -1 && WaitToRetry(*this, SocketReady::kWrite));
   if (ret == -1) {
     SetSendError(*this);
+  } else if (to) {
+    NoteData(true, nto, buf, ret);
   }
   return ret;
 }
