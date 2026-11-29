@@ -220,21 +220,36 @@ bool Readable(uint32_t address, uint32_t size) {
 }
 
 #if !defined(_WIN32)
-// Linux: the guest's 4 GB as the process maps it (/proc/self/maps), readable ranges only, in guest addresses (read at
-// each call: the level's scans and its kits' checks, a few times a level).
-std::vector<std::pair<uint64_t, uint64_t>> GuestHostRanges(const uint8_t* base) {
+// Linux: the guest's committed, readable memory, region by region from the guest heaps' own page tables (the Windows
+// walk's MEM_COMMIT). Until 28 Nov 2026 this was the process's map of readable memory (/proc/self/maps), but the SDK
+// maps every guest view readable at the start: guest space never allocated and all three views of the physical memory
+// (0xA0000000, 0xC0000000, 0xE0000000) looked readable too. The level's scans read every word of them, and each first
+// read of a page of the guest's shared memory made it resident: a 31 bot server on Wake Island grew from 0.6 to 3.4 GB
+// in the 400 ms of its kit scan, and stayed there (without bots: 0.44 GB). The scans find the same objects in the
+// guest's committed memory, where the game keeps them.
+std::vector<std::pair<uint64_t, uint64_t>> GuestCommittedRanges() {
   std::vector<std::pair<uint64_t, uint64_t>> ranges;
-  std::ifstream maps("/proc/self/maps");
-  std::string line;
-  const uint64_t b = reinterpret_cast<uint64_t>(base);
-  while (std::getline(maps, line)) {
-    uint64_t lo = 0, hi = 0;
-    char perms[8] = {};
-    if (std::sscanf(line.c_str(), "%llx-%llx %7s", reinterpret_cast<unsigned long long*>(&lo),
-                    reinterpret_cast<unsigned long long*>(&hi), perms) != 3 || perms[0] != 'r')
+  auto* state = rex::system::kernel_state();
+  rex::memory::Memory* memory = state ? state->memory() : nullptr;
+  if (!memory) return ranges;
+  for (uint64_t a = 0x00010000; a < 0x100000000ull;) {
+    rex::memory::BaseHeap* heap = memory->LookupHeap(uint32_t(a));
+    rex::memory::HeapAllocationInfo info{};
+    // Between the heaps (0x7F000000, the GPU writeback, and past the last): on to the next 64 KB.
+    if (!heap || !heap->GetHeapSize() || a < heap->GetHeapBase() ||
+        a > uint64_t(heap->GetHeapBase()) + (heap->GetHeapSize() - 1) || !heap->QueryRegionInfo(uint32_t(a), &info) ||
+        !info.region_size) {
+      a = (a + 0x10000) & ~uint64_t(0xFFFF);
       continue;
-    if (hi <= b || lo >= b + 0x100000000ull) continue;
-    ranges.push_back({std::max<uint64_t>(lo, b) - b, std::min<uint64_t>(hi, b + 0x100000000ull) - b});
+    }
+    const uint64_t end = std::min<uint64_t>(a + info.region_size, 0x100000000ull);
+    const bool image = a >= 0x80000000ull && a < 0xA0000000ull;  // the game's code and data, never scanned
+    if (!image && (info.state & rex::kernel::kMemoryAllocationCommit) &&
+        (info.protect & rex::kernel::kMemoryProtectRead)) {
+      if (!ranges.empty() && ranges.back().second == a) ranges.back().second = end;  // regions that touch: one range
+      else ranges.push_back({a, end});
+    }
+    a = end;
   }
   return ranges;
 }
@@ -845,11 +860,9 @@ void ForEachGuestRange(const uint8_t* base, Fn&& fn) {
   }
 #else
   // Linux (US Central's test of 20 Nov 2026: every bot joined with no kit and never spawned, the scan having found
-  // nothing): the process's own map of committed, readable memory within the guest's 4 GB (GuestHostRanges).
-  for (const auto& [start, end] : GuestHostRanges(base)) {
-    const bool image = start >= 0x80000000ull && start < 0xA0000000ull;
-    if (!image && end > start) fn(start, end);
-  }
+  // nothing): the guest's committed, readable memory outside the image (GuestCommittedRanges).
+  (void)base;
+  for (const auto& [start, end] : GuestCommittedRanges()) fn(start, end);
 #endif
 }
 
