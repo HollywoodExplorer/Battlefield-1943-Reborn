@@ -25,6 +25,10 @@ int OpenCrashFile(const std::filesystem::path&) {
   return -1;
 }
 
+int OpenCrashFileRaw(const char*) {
+  return -1;
+}
+
 void CloseCrashFile(int) {}
 
 }  // namespace rex::log

@@ -877,8 +877,19 @@ bool Logger::State::TryFlush(std::chrono::milliseconds timeout) {
 }
 
 void Logger::State::SetCrashFile(const std::filesystem::path& path) {
+  // Battlefield 1943 Reborn patch: the path kept for ReopenCrashFD (cleared first, so a crash meanwhile reads none).
+  crash_path[0] = '\0';
+  const std::string text = path.string();
+  if (!text.empty() && text.size() < sizeof(crash_path)) std::memcpy(crash_path, text.c_str(), text.size() + 1);
   log::CloseCrashFile(
       crash_fd.exchange(path.empty() ? -1 : log::OpenCrashFile(path), std::memory_order_acq_rel));
+}
+
+void Logger::State::ReopenCrashFD() {
+  if (!crash_path[0]) return;
+  const int fd = log::OpenCrashFileRaw(crash_path);
+  if (fd < 0) return;
+  log::CloseCrashFile(crash_fd.exchange(fd, std::memory_order_acq_rel));
 }
 
 void Logger::State::ApplySettled() {

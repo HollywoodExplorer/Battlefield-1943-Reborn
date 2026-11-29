@@ -28,6 +28,10 @@ int OpenCrashFile(const std::filesystem::path& path) {
   return open(path.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
 }
 
+int OpenCrashFileRaw(const char* path) {
+  return open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+}
+
 void CloseCrashFile(int fd) {
   if (fd >= 0) {
     close(fd);

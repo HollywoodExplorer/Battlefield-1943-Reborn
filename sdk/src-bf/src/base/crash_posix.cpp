@@ -250,6 +250,20 @@ void SetFatalSignalHook(FatalSignalHook hook) {
 }
 
 void ReportFatalSignal(int signal_number, siginfo_t* info, void* signal_context) {
+  // Battlefield 1943 Reborn patch (29 Nov 2026, the 0.4.8.5 sweep): the watchdog before anything else, so the game's
+  // hook or the log drain below cannot keep a crashed process alive for good when they wait on a lock the crashed
+  // thread held (a fault inside the allocator): a dedicated server would never end and never be restarted. Every caller
+  // ends the process after this returns; the report below sets it again for its own part.
+  {
+    struct sigaction early{};
+    early.sa_handler = SIG_DFL;
+    sigemptyset(&early.sa_mask);
+    sigaction(SIGALRM, &early, nullptr);
+    alarm(kReportWatchdogSeconds + 5);
+  }
+  // Battlefield 1943 Reborn patch: the log file opened again by its path, so the raw report below reaches the file the
+  // log is in now, not a part a rotation renamed (or deleted) since it was opened.
+  log::GetLoggerInstance().ReopenCrashFD();
   // Battlefield 1943 Reborn patch: the game's crash report first, then what was logged before the crash into the log
   // file (written on a thread of its own with a file filter: SetLogFileFilter).
   if (FatalSignalHook hook = g_fatal_hook.exchange(nullptr)) {
