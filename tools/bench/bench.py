@@ -217,7 +217,7 @@ def run_one(a, preset):
         with open(out / 'stdout.txt', 'w') as co:
             client = subprocess.Popen(client_args, cwd=build, env=cenv, stdout=co, stderr=subprocess.STDOUT,
                                       creationflags=flags)
-        if not wait_for(out / 'bf1943.log', 'level loaded, spawning', 240, client):
+        if not wait_for(out / 'bf1943.log', 'level loaded, spawning', 240 * float(os.environ.get('BF_BENCH_WAIT_SCALE', 1)), client):
             sys.exit('the game never reached the level (bf1943.log)')
         duration = a.duration if a.duration is not None else ('lap' if a.freecam else '60')
         if duration == 'lap':
@@ -225,7 +225,7 @@ def run_one(a, preset):
             # --freecam delay is the settling time).
             if not a.freecam:
                 sys.exit('--duration lap needs --freecam')
-            if not wait_for(out / 'bf1943.log', 'BF bench: free camera on', 300, client):
+            if not wait_for(out / 'bf1943.log', 'BF bench: free camera on', 300 * float(os.environ.get('BF_BENCH_WAIT_SCALE', 1)), client):
                 sys.exit('the free camera never took the view (bf1943.log)')
             m = re.search(r'a lap of ([\d.]+) s', (out / 'bf1943.log').read_text(errors='replace'))
             seconds = float(m.group(1)) if m else 60.0
