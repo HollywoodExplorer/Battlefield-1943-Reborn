@@ -250,38 +250,76 @@ struct ThreadTimes {
 using ThreadMap = std::map<uint64_t, ThreadTimes>;  // by the OS's thread id
 
 #if defined(_WIN32)
-ThreadMap ReadThreads() {
-  ThreadMap out;
+// The process's threads, each with a handle kept open and its name. CreateToolhelp32Snapshot takes every thread of
+// every process on the PC (a section mapped, walked and unmapped): done four times a second by the black box's
+// sampler it cost about a fifth of a core (BF_DEV_PROFILE, 29 Nov 2026: "thread 42296 22% busy", all of it in
+// ReadThreads), about 0.26 cores with the rest of the diagnostics on a Wake Island benchmark. So the list is taken
+// again only every 5 s (a new thread's first 5 s go uncounted; a gone one's handle is closed then); each read in
+// between is one GetThreadTimes a thread.
+struct ThreadEntry {
+  HANDLE handle = nullptr;
+  std::string name;
+};
+std::mutex g_thread_list_mutex;
+std::map<uint64_t, ThreadEntry> g_thread_list;
+std::chrono::steady_clock::time_point g_thread_list_at{};
+
+void RefreshThreadList() {
   using GetDescription = HRESULT(WINAPI*)(HANDLE, PWSTR*);
   static const auto get_description = reinterpret_cast<GetDescription>(
       reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
   const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-  if (snap == INVALID_HANDLE_VALUE) return out;
+  if (snap == INVALID_HANDLE_VALUE) return;
+  std::map<uint64_t, ThreadEntry> list;
   THREADENTRY32 te{};
   te.dwSize = sizeof(te);
   const DWORD pid = GetCurrentProcessId();
   for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
     if (te.th32OwnerProcessID != pid) continue;
-    const HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
-    if (!t) continue;
+    ThreadEntry e;
+    DWORD code = 0;
+    if (auto it = g_thread_list.find(te.th32ThreadID);
+        it != g_thread_list.end() && GetExitCodeThread(it->second.handle, &code) && code == STILL_ACTIVE) {
+      e = it->second;  // the handle kept; the name read again (a thread names itself after it starts)
+      it->second.handle = nullptr;
+    } else {  // a new thread (or its id taken again by one: the old handle is closed below)
+      e.handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
+      if (!e.handle) continue;
+    }
+    PWSTR desc = nullptr;
+    if (get_description && SUCCEEDED(get_description(e.handle, &desc)) && desc) {
+      char utf8[128] = {};
+      WideCharToMultiByte(CP_UTF8, 0, desc, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+      e.name = utf8;
+      LocalFree(desc);
+    }
+    if (e.name.empty()) e.name = "unnamed";
+    list[te.th32ThreadID] = std::move(e);
+  }
+  CloseHandle(snap);
+  for (auto& [tid, e] : g_thread_list)
+    if (e.handle) CloseHandle(e.handle);  // threads gone since the last list
+  g_thread_list = std::move(list);
+}
+
+ThreadMap ReadThreads() {
+  ThreadMap out;
+  std::lock_guard lock(g_thread_list_mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (g_thread_list.empty() || now - g_thread_list_at >= std::chrono::seconds(5)) {
+    RefreshThreadList();
+    g_thread_list_at = now;
+  }
+  for (const auto& [tid, e] : g_thread_list) {
     ThreadTimes tt;
+    tt.name = e.name;
     FILETIME created, exited, kernel, user;
-    if (GetThreadTimes(t, &created, &exited, &kernel, &user)) {
+    if (GetThreadTimes(e.handle, &created, &exited, &kernel, &user)) {
       auto secs = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; };
       tt.cpu_s = secs(kernel) + secs(user);
     }
-    PWSTR desc = nullptr;
-    if (get_description && SUCCEEDED(get_description(t, &desc)) && desc) {
-      char utf8[128] = {};
-      WideCharToMultiByte(CP_UTF8, 0, desc, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
-      tt.name = utf8;
-      LocalFree(desc);
-    }
-    CloseHandle(t);
-    if (tt.name.empty()) tt.name = "unnamed";
-    out[te.th32ThreadID] = std::move(tt);
+    out[tid] = std::move(tt);
   }
-  CloseHandle(snap);
   return out;
 }
 #else
