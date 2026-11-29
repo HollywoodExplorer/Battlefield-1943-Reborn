@@ -648,15 +648,11 @@ OwnRules MakeOwnRules(const Scrubber& s) {
 using IpLabel = std::function<std::string(const std::string&)>;
 
 // A long run that is a name, not a key (26 Nov 2026: the whole log's Vulkan feature names and folders became [key]):
-// a path (two or more '/', no part of 32 or more), or letters and digits changing places at most 3 times
-// (shaderDenormFlushToZeroFloat32, VK_KHR_get_physical_device_properties2, linux-amd64-release-dev); a key's
-// letters and digits change about every 4 characters.
+// letters and digits changing places at most 3 times (shaderDenormFlushToZeroFloat32,
+// VK_KHR_get_physical_device_properties2, linux-amd64-release-dev); a key's letters and digits change about every 4
+// characters. Folders need no test of their own: a run that starts with '/' is never a key here, and a run with '/'
+// inside it is (base64 has '/' among its letters).
 bool NotAKey(const std::string& m) {
-  if (std::count(m.begin(), m.end(), '/') >= 2) {
-    size_t longest = 0, part = 0;
-    for (char c : m) part = c == '/' ? 0 : part + 1, longest = std::max(longest, part);
-    if (longest < 32) return true;
-  }
   int changes = 0;
   for (size_t i = 1; i < m.size(); ++i) {
     const unsigned char a = static_cast<unsigned char>(m[i - 1]), b = static_cast<unsigned char>(m[i]);
@@ -664,21 +660,35 @@ bool NotAKey(const std::string& m) {
   }
   return changes <= 3;
 }
-// A value that is an address or a range of them (code=82000000-82DB0000), not a secret: hex groups of up to 16.
-bool AddressValue(const std::string& v) {
-  std::string s = v.rfind("0x", 0) == 0 || v.rfind("0X", 0) == 0 ? v.substr(2) : v;
-  size_t group = 0;
+// A code= value that is an address or a range of them (code=82000000-82DB0000), not a secret: hex groups of up to 16
+// joined by '-', or one address of exactly 8 hex digits. Only for the word "code" itself: key=, token=, secret= and
+// the rest are always scrubbed, whatever their value looks like.
+bool AddressValue(const std::string& line, size_t at, const std::string& prefix, const std::string& v) {
+  std::string word;
+  for (char c : prefix) {
+    if (!std::isalpha(static_cast<unsigned char>(c))) break;
+    word += char(std::tolower(static_cast<unsigned char>(c)));
+  }
+  if (word != "code") return false;
+  if (at > 0) {
+    const unsigned char before = static_cast<unsigned char>(line[at - 1]);
+    if (std::isalnum(before) || before == '_') return false;  // recovery_code=, barcode=: not this word
+  }
+  const std::string s = v.rfind("0x", 0) == 0 || v.rfind("0X", 0) == 0 ? v.substr(2) : v;
+  size_t group = 0, groups = 1;
   for (char c : s) {
     if (c == '-') {
       if (!group) return false;
       group = 0;
+      ++groups;
     } else if (std::isxdigit(static_cast<unsigned char>(c))) {
       if (++group > 16) return false;
     } else {
       return false;
     }
   }
-  return group > 0;
+  if (!group) return false;
+  return groups > 1 || s.size() == 8;
 }
 
 // A run of 32 or more of base64's letters (the longrun rule's least).
@@ -722,7 +732,7 @@ std::string ScrubLine(const std::string& line, const Rules& r, const OwnRules& o
     size_t last = 0;
     for (auto it = std::sregex_iterator(t.begin(), t.end(), r.assign); it != std::sregex_iterator(); ++it) {
       const auto& m = *it;
-      if (AddressValue(m.str().substr(size_t(m[1].length())))) continue;
+      if (AddressValue(t, size_t(m.position()), m[1].str(), m.str().substr(size_t(m[1].length())))) continue;
       out += t.substr(last, size_t(m.position()) - last) + m[1].str() + "[key]";
       last = size_t(m.position()) + size_t(m.length());
     }
@@ -867,6 +877,14 @@ bool ScrubSelfTest(std::string& failures) {
       {"fonts from /mnt/ms1/Games/BF1943/out/build/linux-amd64-release-dev/fonts", "fonts from /mnt/ms1/Games/BF1943/out/build/linux-amd64-release-dev/fonts"},
       {"module: code=82000000-82DB0000, image=82000000", "module: code=82000000-82DB0000, image=82000000"},
       {"api code=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "api code=[key]"},
+      // Only code= takes an address, and only one that looks like one (29 Nov 2026, the pull request 92 review).
+      {"key=DEADBEEFCAFEBABE", "key=[key]"},
+      {"admin_key = 1a2b3c4d5e6f", "admin_key = [key]"},
+      {"token=82000000-82DB0000", "token=[key]"},
+      {"barcode=1a2b3c4d5e6f", "barcode=[key]"},
+      {"code=1a2b3c4d5e6f", "code=[key]"},
+      {"crash at code=8227A9C0 in", "crash at code=8227A9C0 in"},
+      {"blob q7Hk2/Xp9+Lm3/Rt8Wz1Qa5Ys6Uv0Nc4Bd7EfGh2 end", "blob [key] end"},
       {"blob 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 end", "blob [key] end"},
   };
   failures.clear();
@@ -1022,7 +1040,7 @@ std::vector<Part> Gather(const Context& c, int type) {
     // The whole log, compressed (TekRantGaming, 26 Nov 2026: logs for reports, Settings > Diagnostics): too large for
     // the issue (GitHub's 65,536 characters), so the relay keeps it and links it from the issue. Scrubbed again here,
     // though the log was anonymized as it was written: nothing is sent unchecked.
-    Part p{"fulllog", "Whole log"};
+    Part p{"fulllog", "Whole log (public)"};
     const std::vector<fs::path> files = WholeLogFiles(use, use == cur);
     std::string all;
     size_t raw = 0;
@@ -1053,8 +1071,11 @@ std::vector<Part> Gather(const Context& c, int type) {
     if (p.available) {
       char sizes[96];
       std::snprintf(sizes, sizeof(sizes), "%.1f MB, %.0f KB compressed", raw / 1048576.0, p.data.size() / 1024.0);
-      p.summary = use.filename().string() + (files.size() > 1 ? " with its " + std::to_string(files.size() - 1) + " older part(s)" : "") +
-                  " \xC2\xB7 " + sizes + " \xC2\xB7 anonymized \xC2\xB7 kept 30 days by the report service, linked from the issue";
+      // Public first, so the row says it before it is cut (29 Nov 2026, the pull request 92 review): the relay links
+      // the log from the public issue, so anyone can read it until the report service deletes it.
+      p.summary = "Public for 30 days, linked from the issue \xC2\xB7 " + use.filename().string() +
+                  (files.size() > 1 ? " with its " + std::to_string(files.size() - 1) + " older part(s)" : "") +
+                  " \xC2\xB7 " + sizes + " \xC2\xB7 anonymized";
     } else {
       p.summary = all.empty() ? "No log" : "Too large to send";
     }

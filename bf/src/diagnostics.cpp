@@ -651,7 +651,17 @@ void AtGameStart() {
 
 void NoteOwnName(const std::string& name) { AddName(name, true); }
 void NotePlayerName(const std::string& name) {
-  if (Anonymized()) AddName(name, false);
+  if (!Anonymized() || name.empty()) return;
+  // Called for every name the game's player list holds (clan_tags.cpp each second, bots.cpp, team_balance.cpp), so a
+  // name seen before costs one look-up.
+  static std::mutex seen_mutex;
+  static std::set<std::string> seen;
+  {
+    std::lock_guard lock(seen_mutex);
+    if (seen.size() > 4096) seen.clear();
+    if (!seen.insert(name).second) return;
+  }
+  AddName(name, false);
 }
 
 std::string AnonymizeLine(const std::string& line) {

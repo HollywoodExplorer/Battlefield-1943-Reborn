@@ -303,19 +303,86 @@ class QueuedFileSink final : public spdlog::sinks::sink {
   }
 
  private:
+  // The filter sees at most kMaxPiece characters at a time (29 Nov 2026, the pull request 92 review): libstdc++'s
+  // std::regex (the Linux build's privacy filter) recurses once per character of a match, about 256 bytes of stack
+  // each, so a line of about 30,000 characters without a break overflowed the writer's 8 MB stack. A long message is
+  // filtered a line of it at a time (the Vulkan extension list, about 14,000 characters in short lines, stays whole),
+  // each line cut at kMaxPiece (safe down to a 2 MB stack; real lines are under 1,000), the message at kMaxLine.
+  static constexpr size_t kMaxPiece = 4096;
+  static constexpr size_t kMaxLine = 65536;
+
+  std::string Filtered(const std::string& text) {
+    if (!filter_) {
+      return text;
+    }
+    try {
+      return filter_(text);
+    } catch (...) {
+      return "[a log line left out: the privacy filter could not read it]";
+    }
+  }
+
   void Write(const std::string& line) {
     std::string out;
-    if (filter_) {
-      try {
-        out = filter_(line);
-      } catch (...) {
-        out = "[a log line left out: the privacy filter could not read it]";
-      }
+    if (line.size() <= kMaxPiece) {
+      out = Filtered(line);
     } else {
-      out = line;
+      for (size_t at = 0; at < line.size();) {
+        if (out.size() >= kMaxLine) {
+          out += std::format(" [... {} more characters cut]", line.size() - at);
+          break;
+        }
+        size_t end = line.find('\n', at);
+        const bool last = end == std::string::npos;
+        if (last) {
+          end = line.size();
+        }
+        const size_t length = end - at;
+        std::string piece = line.substr(at, std::min(length, kMaxPiece));
+        out += Filtered(piece);
+        if (length > kMaxPiece) {
+          out += std::format(" [... {} more characters cut]", length - kMaxPiece);
+        }
+        if (!last) {
+          out += '\n';
+        }
+        at = end + 1;
+      }
     }
+    Put(out);
+  }
+
+  // The file sink throws when a rotation's rename fails (another program holding bf1943.log or an older part open:
+  // an editor, a log viewer, a virus scan). spdlog has then started the file again, empty; this thread must not
+  // end the game for it, so the line goes into the new file with a note of what happened.
+  void Put(const std::string& out) {
     const spdlog::details::log_msg m(spdlog::string_view_t{}, spdlog::level::info, out);
-    file_->log(m);
+    try {
+      file_->log(m);
+      return;
+    } catch (const std::exception& e) {
+      ++failures_;
+      try {
+        // spdlog's message names the files (the user's folder): through the filter like any line.
+        std::string note = std::format("[log writer] the log could not be rotated ({}): started again", e.what());
+        if (filter_) {
+          note = filter_(note);
+        }
+        file_->log(spdlog::details::log_msg(spdlog::string_view_t{}, spdlog::level::info, note));
+        file_->log(m);
+      } catch (...) {
+      }
+    } catch (...) {
+      ++failures_;
+    }
+  }
+
+  void Flush() {
+    try {
+      file_->flush();
+    } catch (...) {
+      ++failures_;
+    }
   }
 
   void Run() {
@@ -337,7 +404,7 @@ class QueuedFileSink final : public spdlog::sinks::sink {
         Write(std::format("[log writer] {} lines left out: the log was written faster than the disk took it",
                           dropped));
       }
-      file_->flush();
+      Flush();
       {
         std::lock_guard lock(mutex_);
         written_ += batch.size();
@@ -361,6 +428,7 @@ class QueuedFileSink final : public spdlog::sinks::sink {
   std::condition_variable wake_, written_cv_;
   std::deque<std::string> queue_;
   u64 queued_ = 0, written_ = 0, dropped_ = 0;
+  u64 failures_ = 0;  // the writer thread's own (file writes that threw)
   bool stop_ = false;
   std::thread writer_;
 };

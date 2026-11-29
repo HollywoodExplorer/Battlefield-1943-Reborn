@@ -25,6 +25,7 @@
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 
+#include "diagnostics.h"
 #include "server_list.h"
 #include "text_filter.h"
 #include "player_limits.h"
@@ -299,6 +300,19 @@ void GameNamesTick(void* ctx, uint8_t* base, bool level_loaded) {
   const uint32_t begin = Plausible(manager) ? Load32(base, manager + 0x98) : 0,
                  end = Plausible(manager) ? Load32(base, manager + 0x9C) : 0;
   const bool list_ok = Plausible(begin) && Plausible(end) && end >= begin && (end - begin) / 4 <= uint32_t(bf1943::kPlayerListLimit);
+  // Every name in the game's player list (the scoreboard's) to the log's anonymizer, once a second, whether or not
+  // tags are on (29 Nov 2026, the pull request 92 review: names it was never told stayed in the log).
+  static Clock::time_point noted_at{};
+  if (level_loaded && list_ok && diagnostics::Anonymized()) {
+    if (const auto now_t = Clock::now(); now_t - noted_at >= std::chrono::seconds(1)) {
+      noted_at = now_t;
+      for (uint32_t e = begin; e < end; e += 4) {
+        const uint32_t p = Load32(base, e);
+        std::string name;
+        if (IsPlayer(base, p) && ReadName(base, p, name) && !name.empty()) diagnostics::NotePlayerName(name);
+      }
+    }
+  }
   if (!level_loaded || !on || !list_ok) {
     // The level is going (or the tags were turned off): the plain names back in every player still listed, so the
     // game's own bookkeeping at the end of a level sees the names it knows.
