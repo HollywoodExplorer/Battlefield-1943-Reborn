@@ -314,6 +314,19 @@ int TestUtilityShaders();
 // game's state (Battlefield 1943's keyboard prompts: the keys of a vehicle's seat differ from a soldier's on foot).
 // From any thread.
 void RepatchTextures();
+// 29 Nov 2026 (Battlefield 1943's keyboard players: the first vehicle of a run drew the seated prompts' HD atlases on
+// the renderer's thread, one frame of about 80 ms): the patcher's pictures for states the game may switch to, made
+// ahead. `variants` (the patcher's own numbers for those states, never 0) replace the last list; a worker offers each
+// texture the patcher took, and each one it takes later, to it once for each variant, as after RepatchTextures (its
+// guest data copied when it was asked for), with TexturePatchVariant() returning that variant on the worker. Where
+// the texture has an HD picture (D149's pack or D200's upscaler) the HD picture of what the patcher drew is made
+// there too and kept with the ones made before, so a RepatchTextures to that state later puts it back at once. No
+// texture's own pictures change. A variant already kept costs only the patcher's call at the game's size. An empty
+// list stops it. From any thread.
+void PrepareTexturePictures(const std::vector<uint32_t>& variants);
+// The variant the patcher is called for on this thread (PrepareTexturePictures' worker), 0 for the game's state as
+// it is (every other call).
+uint32_t TexturePatchVariant();
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,

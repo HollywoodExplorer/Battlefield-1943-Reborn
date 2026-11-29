@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -341,6 +342,27 @@ void GreenKitBadges(std::vector<uint8_t>& rgba, uint32_t width, int s) {
       }
 }
 
+// The seats the prompts are made ahead for (NativeXRenderer's PrepareTexturePictures, 29 Nov 2026: a keyboard
+// player's first vehicle of a run drew its seated prompts' HD atlases on the renderer's thread, one frame of about 80
+// ms, run kbm_boat3 of the 0.4.8.5 sweep): a variant names a seat, 1 + seated + 2 * driving (ThrottleSeat) + 4 * its
+// binding set (vehicle_binds.h). Never 0 (the game's own state).
+uint32_t SeatVariant(bool seated, bool throttle, int set) {
+  return 1 + (seated ? 1u : 0u) + (throttle ? 2u : 0u) + 4u * uint32_t(set);
+}
+bool VariantSeat(uint32_t variant, bool& seated, bool& throttle, int& set) {
+  if (!variant) return false;
+  --variant;
+  seated = variant & 1, throttle = variant & 2, set = int(variant >> 2);
+  return set >= kBindInfantry && set < kBindSetCount;
+}
+// Every seat a keyboard player's prompts can show: on foot, and seated in each set, driving or not (a gunner's).
+std::vector<uint32_t> PromptSeats() {
+  std::vector<uint32_t> out{SeatVariant(false, true, kBindInfantry)};
+  for (int set = kBindInfantry; set < kBindSetCount; ++set)
+    for (const bool throttle : {true, false}) out.push_back(SeatVariant(true, throttle, set));
+  return out;
+}
+
 // NativeXRenderer's patcher (D142): a known atlas gets the chosen style's pictures. Each one is taken in every style
 // (D160), so a later style or seat draws it again (`again`: offered again, its data unchanged since, so it is not
 // hashed again); in the Xbox 360 style a first load is left as it is and a texture offered again gets its own
@@ -348,6 +370,9 @@ void GreenKitBadges(std::vector<uint8_t>& rgba, uint32_t width, int s) {
 // 13 Nov 2026 (HD packs): with `scale` above 1 the same pictures are drawn into the pack's picture of the atlas
 // (`hd_base`, R, G, B, A, `scale` times the size), each rectangle `scale` times as large, from the same prompt
 // pictures (they are larger than either size).
+// 29 Nov 2026: on NativeXRenderer's worker (TexturePatchVariant not 0) the prompts of the seat the variant names, made
+// ahead; nothing logged, the flags' atlas left to the renderer's thread. The pictures are chosen under the lock and
+// drawn after it, so the worker's HD drawing never holds up the pad hook's check (HudGlyphsTick) or another patch.
 bool Patch(uint32_t width, uint32_t height, const uint8_t* guest, std::vector<uint8_t>& rgba, bool again,
            uint32_t scale, const uint8_t* hd_base) {
   const bool hd = scale > 1 && hd_base;
@@ -375,6 +400,12 @@ bool Patch(uint32_t width, uint32_t height, const uint8_t* guest, std::vector<ui
       return false;
     }
   }
+  const uint32_t variant = native_x_renderer::TexturePatchVariant();
+  bool seated = g_seated.load(std::memory_order_relaxed), throttle = true;
+  int seat_set = kBindInfantry;
+  if (variant && (atlas->name == kFlagAtlas || !VariantSeat(variant, seated, throttle, seat_set))) return false;
+  std::optional<SeatPreview> preview;
+  if (variant) preview.emplace(seat_set, throttle);
   if (atlas->name == kFlagAtlas) {  // the icons: the capture point flags' letters, in every prompt style
     std::lock_guard lock(g_mutex);
     start(*atlas);
@@ -386,34 +417,43 @@ bool Patch(uint32_t width, uint32_t height, const uint8_t* guest, std::vector<ui
     return true;
   }
   const std::string set = StyleSet();
-  const bool seated = g_seated.load(std::memory_order_relaxed);
-  std::lock_guard lock(g_mutex);
   const bool kits = atlas->name == std::string_view("hud_root_cq") && SquadBrightGreen();
   if (set.empty() && !again && !hd && !kits) return true;
-  start(*atlas);
-  if (kits) GreenKitBadges(rgba, width, s);
-  int drawn = 0;
-  if (!set.empty())
-    for (const Rect& r : atlas->rects) {
-      Choice c;
-      if (!Choose(set, r.button, seated, c)) continue;
-      const Rect at{r.button, r.x * s, r.y * s, r.w * s, r.h * s};
-      if (const Picture* p = Load(c.set, c.name)) Draw(rgba, width * s, at, *p, c.turns), ++drawn;
-    }
-  // The host texture holds each guest word byte swapped (B, G, R, A, as the loader writes it; run glyph1 showed the
-  // flags red for blue with R, G, B, A).
-  for (size_t i = 0; i < rgba.size(); i += 4) std::swap(rgba[i], rgba[i + 2]);
-  if (hd) return true;  // said once, at the game's own size
-  if (set.empty()) {
-    if (again) REXLOG_INFO("BF prompts: the game's {} atlas has its own pictures again", atlas->name);
-    if (kits) REXLOG_INFO("BF HUD: the squad list's kit badges drawn green");
-  } else {
-    std::string keys;  // the keyboard's choices for the log: the HUD's hints are what the issue was about
-    if (set == "keyboard")
+  struct Drawing {
+    Rect at;
+    const Picture* picture;  // g_pictures' (never dropped)
+    int turns;
+  };
+  std::vector<Drawing> drawings;
+  std::string keys;  // the keyboard's choices for the log: the HUD's hints are what the issue was about
+  {
+    std::lock_guard lock(g_mutex);
+    if (!hd) rgba = Untouched(*atlas, guest);
+    if (!set.empty())
+      for (const Rect& r : atlas->rects) {
+        Choice c;
+        if (!Choose(set, r.button, seated, c)) continue;
+        if (const Picture* p = Load(c.set, c.name))
+          drawings.push_back({Rect{r.button, r.x * s, r.y * s, r.w * s, r.h * s}, p, c.turns});
+      }
+    if (set == "keyboard" && !hd && !variant)
       for (const char* b : {"a", "b", "x", "y", "lb", "rb", "lt", "rt", "dpad_up", "rs_ud", "rs_lr", "ls_lr"}) {
         Choice c;
         keys += std::string(" ") + b + "=" + (Choose(set, b, seated, c) ? c.name : "-");
       }
+  }
+  if (hd) rgba.assign(hd_base, hd_base + size_t(width) * s * height * s * 4);
+  if (kits) GreenKitBadges(rgba, width, s);
+  for (const Drawing& d : drawings) Draw(rgba, width * s, d.at, *d.picture, d.turns);
+  const size_t drawn = drawings.size();
+  // The host texture holds each guest word byte swapped (B, G, R, A, as the loader writes it; run glyph1 showed the
+  // flags red for blue with R, G, B, A).
+  for (size_t i = 0; i < rgba.size(); i += 4) std::swap(rgba[i], rgba[i + 2]);
+  if (hd || variant) return true;  // said once, at the game's own size, for the game's own state
+  if (set.empty()) {
+    if (again) REXLOG_INFO("BF prompts: the game's {} atlas has its own pictures again", atlas->name);
+    if (kits) REXLOG_INFO("BF HUD: the squad list's kit badges drawn green");
+  } else {
     REXLOG_INFO("BF prompts: {} of {} buttons in the game's {} atlas in the {} style{}{}{}", drawn,
                 atlas->rects.size(), atlas->name, set, seated ? ", seated" : "", keys.empty() ? "" : ":", keys);
   }
@@ -455,9 +495,16 @@ void HudGlyphsTick(bool seated) {
   }
   if (next == shown) return;
   shown = std::move(next);
-  REXLOG_INFO("BF prompts: the game's atlases drawn again in the {} style{}", StyleSet().empty() ? "xbox360" : StyleSet(),
+  const std::string style = StyleSet();
+  REXLOG_INFO("BF prompts: the game's atlases drawn again in the {} style{}", style.empty() ? "xbox360" : style,
               seated ? ", seated" : "");
   native_x_renderer::RepatchTextures(seated ? "the button prompts, seated in a vehicle" : "the button prompts");
+  // Only the keyboard's prompts follow the seat: in that style every seat's pictures are made ahead on the renderer's
+  // worker (the ones kept already cost it the game's size only), so getting in or out puts kept ones back at once.
+  // Given again at each change (a key, a remap, the Squad colour): the seats' pictures may have changed with it.
+  static bool ahead = false;
+  if (style == "keyboard") native_x_renderer::PrepareTexturePictures(PromptSeats()), ahead = true;
+  else if (ahead) native_x_renderer::PrepareTexturePictures({}), ahead = false;
 }
 
 }  // namespace bf1943

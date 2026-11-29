@@ -34,6 +34,21 @@ std::string BindCvar(int set, std::string_view infantry_cvar);
 // The set the local player's seat uses now: any seat of a land vehicle (a stationary gun too) or a boat, a plane's
 // pilot (the air raid's bombers too); on foot or no seat known the infantry's.
 int ActiveBindSet();
+// The prompts' pictures made ahead (hud_glyphs.cpp, 29 Nov 2026): while one lives, ActiveBindSet and ThrottleSeat
+// (input_settings.cpp) answer on this thread for the seat it names, not for the player's own.
+class SeatPreview {
+ public:
+  SeatPreview(int set, bool throttle);
+  ~SeatPreview();
+  SeatPreview(const SeatPreview&) = delete;
+  SeatPreview& operator=(const SeatPreview&) = delete;
+
+ private:
+  int set_;
+  bool throttle_;
+};
+// The seat a SeatPreview names on this thread: false when none lives.
+bool SeatPreviewed(int& set, bool& throttle);
 // An action's keys as they are now (the active set's), for the wheel (look.cpp) and the HUD's key prompts
 // (hud_glyphs.cpp).
 std::string ActiveBind(std::string_view infantry_cvar);

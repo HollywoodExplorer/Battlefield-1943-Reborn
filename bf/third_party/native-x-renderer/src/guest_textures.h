@@ -18,10 +18,15 @@
 #include <rex/graphics/xenos.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include <native_x_renderer/native_x_renderer.h>  // TextureUpscaleFn (D200)
 
@@ -125,8 +130,34 @@ class GuestTextures final : public rex::graphics::TextureCache {
   static constexpr size_t kHdCacheEntries = 32;
   std::unordered_map<uint64_t, CachedHd> hd_patch_cache_;
   uint64_t hd_cache_clock_ = 0;
+  void KeepHd(uint64_t key, Diligent::RefCntAutoPtr<Diligent::ITexture> texture, bool own);  // into the cache, LRU out
   std::unordered_set<HostTexture*> patched_;
   uint32_t repatched_ = 0;  // the RepatchTextures count last served
+  // PrepareTexturePictures (29 Nov 2026): the HD pictures of the patcher's other states, drawn on a worker from a copy
+  // of each texture's guest data and put in the cache above on this thread (their upload), one at a time.
+  struct PrepareJob {
+    uint32_t width = 0, height = 0, address = 0;
+    size_t hashed = 0;           // the bytes of `guest` its content key is of (PatchHd's)
+    std::vector<uint8_t> guest;  // its guest data when it was asked for: the worker never reads guest memory
+  };
+  struct PreparedHd {
+    uint64_t key = 0, content = 0;  // the cache's key; the content key (as PatchHd's log names it)
+    uint32_t width = 0, height = 0, address = 0, variant = 0;  // the game's texture's size and address
+    uint32_t hd_width = 0, hd_height = 0;                      // the HD picture's
+    bool own = false;                                          // the upscaler's (else the pack's)
+    std::vector<std::vector<uint8_t>> chain;                   // the HD picture's levels, RGBA
+  };
+  void ServePrepared();  // RequestTextures: a made picture uploaded, the worker started for what is new
+  void MakePrepared(std::vector<PrepareJob> jobs, std::vector<uint32_t> variants, std::unordered_set<uint64_t> known);
+  std::thread prepare_thread_;
+  std::atomic<bool> prepare_busy_{false};
+  std::mutex prepared_mutex_;
+  std::vector<PreparedHd> prepared_;              // made, to be uploaded (prepared_mutex_)
+  std::atomic<bool> prepared_waiting_{false};     // `prepared_` holds one (read at each draw without the lock)
+  std::unordered_set<HostTexture*> prepare_new_;  // taken by the patcher at a load since the worker last started
+  uint32_t prepare_generation_ = 0;               // the PrepareTexturePictures list last served
+  std::chrono::steady_clock::time_point prepared_upload_at_{};
+  std::chrono::steady_clock::time_point patched_at_{};  // the patcher's last texture taken at a load
   // D149: the HD pack's texture for a game texture's current data, or null.
   Diligent::ITextureView* HdView(HostTexture& texture);
   Diligent::ITextureView* Upscaled(HostTexture& texture, TextureUpscaleFn upscale);  // D200

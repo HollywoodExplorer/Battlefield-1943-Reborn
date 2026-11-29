@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <thread>
+#include <unordered_set>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -124,6 +126,77 @@ std::atomic<TextureUpscaleRgbaFn> g_texture_upscaler_rgba{nullptr};  // D200
 std::atomic<TextureUpscaleImageFn> g_texture_upscaler_image{nullptr};  // D200
 std::atomic<bool> g_upscaled_on{true};                                 // D200: SetUpscaledTextures
 std::atomic<uint32_t> g_repatch_count{0};                // D160: RepatchTextures calls
+// PrepareTexturePictures: its list, and how many lists were given (a new one is served at the next draw).
+std::mutex g_prepare_mutex;
+std::vector<uint32_t> g_prepare_variants;
+std::atomic<uint32_t> g_prepare_generation{0};
+thread_local uint32_t t_patch_variant = 0;  // TexturePatchVariant
+
+// A patched texture's content key (D149's pack's key): its guest data's first 64 KB, its format, width and height.
+uint64_t HdContentKey(const uint8_t* guest, size_t hashed, uint32_t w, uint32_t h) {
+  return XXH3_64bits(guest, hashed) ^ (uint64_t(6) << 56) ^ (uint64_t(w) << 32) ^ (uint64_t(h) << 16);
+}
+// The pack's entry for it when the patcher can draw into it (uncompressed, a whole 2 to 8 times its size).
+const HdEntry* HdEntryFor(HdPack* pack, uint64_t content, uint32_t w, uint32_t h) {
+  const HdEntry* e = pack ? pack->Find(content) : nullptr;
+  if (e && (e->bc != 0 || e->width != w || e->height != h || e->hd_width % w != 0 || e->hd_width / w < 2 ||
+            e->hd_width / w > 8 || e->hd_height != h * (e->hd_width / w)))
+    return nullptr;
+  return e;
+}
+// The patched HD pictures' cache key: the patcher's picture at the game's size, the content, and its source.
+uint64_t HdCacheKey(uint64_t picture, uint64_t content, bool pack) {
+  return picture ? (picture * 0x9E3779B97F4A7C15ull) ^ content ^ (pack ? 0x5041434Bull /* "PACK" */ : 0x55505343ull) : 0;
+}
+// A patched HD picture's smaller levels (colour weighted by alpha, so a transparent surround does not darken an
+// edge), after its top level of `hw` x `hh` in `chain`.
+void MakeHdLevels(std::vector<std::vector<uint8_t>>& chain, uint32_t hw, uint32_t hh) {
+  uint32_t sw = hw, sh = hh;
+  while (sw > 1 || sh > 1) {
+    const uint32_t dw = std::max(1u, sw / 2), dh = std::max(1u, sh / 2);
+    const std::vector<uint8_t>& s = chain.back();
+    std::vector<uint8_t> d(size_t(dw) * dh * 4);
+    for (uint32_t y = 0; y < dh; ++y)
+      for (uint32_t x = 0; x < dw; ++x) {
+        uint32_t sum[4] = {0, 0, 0, 0}, plain[3] = {0, 0, 0};
+        for (uint32_t j = 0; j < 2; ++j)
+          for (uint32_t i = 0; i < 2; ++i) {
+            const uint8_t* p = &s[(size_t(std::min(sh - 1, y * 2 + j)) * sw + std::min(sw - 1, x * 2 + i)) * 4];
+            for (int c = 0; c < 3; ++c) sum[c] += uint32_t(p[c]) * p[3], plain[c] += p[c];
+            sum[3] += p[3];
+          }
+        uint8_t* o = &d[(size_t(y) * dw + x) * 4];
+        for (int c = 0; c < 3; ++c) o[c] = uint8_t(sum[3] ? (sum[c] + sum[3] / 2) / sum[3] : (plain[c] + 2) / 4);
+        o[3] = uint8_t((sum[3] + 2) / 4);
+      }
+    chain.push_back(std::move(d));
+    sw = dw, sh = dh;
+  }
+}
+// The patched HD picture's texture from its levels (MakeHdLevels): null when the device made none.
+Diligent::RefCntAutoPtr<Diligent::ITexture> MakeHdTexture(Diligent::IRenderDevice* device,
+                                                          const std::vector<std::vector<uint8_t>>& chain, uint32_t hw,
+                                                          uint32_t hh) {
+  using namespace Diligent;
+  std::vector<TextureSubResData> levels(chain.size());
+  uint32_t lw = hw;
+  for (size_t m = 0; m < chain.size(); ++m, lw = std::max(1u, lw / 2))
+    levels[m].pData = chain[m].data(), levels[m].Stride = uint64_t(lw) * 4;
+  TextureDesc desc;
+  desc.Name = "NativeXRenderer HD texture, patched";
+  desc.Type = RESOURCE_DIM_TEX_2D_ARRAY;
+  desc.ArraySize = 1;
+  desc.Width = hw;
+  desc.Height = hh;
+  desc.MipLevels = uint32_t(chain.size());
+  desc.Format = TEX_FORMAT_RGBA8_UNORM;
+  desc.Usage = USAGE_IMMUTABLE;
+  desc.BindFlags = BIND_SHADER_RESOURCE;
+  TextureData init{levels.data(), uint32_t(levels.size())};
+  RefCntAutoPtr<ITexture> texture;
+  device->CreateTexture(desc, &init, &texture);
+  return texture;
+}
 }  // namespace
 
 // The SDK's precompiled SPIR-V texture load shaders (generated with Xenia's `xb buildshaders`).
@@ -346,6 +419,7 @@ class GuestTextures::HostTexture final : public rg::TextureCache::Texture {
     --stats.textures;
     stats.host_bytes -= host_bytes_;
     cache.patched_.erase(this);  // D160
+    cache.prepare_new_.erase(this);
   }
   ITexture* texture() const { return texture_; }
   ITextureView* view() const { return view_; }
@@ -379,7 +453,10 @@ GuestTextures::GuestTextures(const rg::RegisterFile& registers, GuestMemory& mem
       device_(device),
       recorder_(recorder) {}
 
-GuestTextures::~GuestTextures() { DestroyAllTextures(true); }
+GuestTextures::~GuestTextures() {
+  if (prepare_thread_.joinable()) prepare_thread_.join();  // PrepareTexturePictures' worker
+  DestroyAllTextures(true);
+}
 
 bool GuestTextures::Initialize() {
   block_compression_ = device_->GetDeviceInfo().Features.TextureCompressionBC == DEVICE_FEATURE_STATE_ENABLED;
@@ -477,6 +554,7 @@ void GuestTextures::RequestTextures(uint32_t used_texture_mask) {
                   why ? why : "no reason given", now, diag::MsSince(start), later);
     }
   }
+  ServePrepared();
   // Marking all 32 written computed every used binding again in every draw (BindingInfoFromFetchConstant, the
   // host format's swizzle): about 5 % of the renderer thread in Kameo's first level (D83).
   const uint32_t* fetch_constants = &GetRegisterFile()[rg::XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0];
@@ -1139,6 +1217,10 @@ void GuestTextures::Patch(HostTexture& host_texture, bool again) {
     return;
   }
   patched_.insert(&host_texture);
+  if (!again) {  // PrepareTexturePictures: its other states' pictures, once the loads are over
+    prepare_new_.insert(&host_texture);
+    patched_at_ = std::chrono::steady_clock::now();
+  }
   if (rgba.size() != size_t(w) * h * 4) {
     // Left as it is at the game's size: its larger picture all the same (D200), the patcher's at that size.
     if (g_texture_upscaler_rgba.load(std::memory_order_acquire)) PatchHd(host_texture, again, 0);  // no picture to key on: not cached
@@ -1176,14 +1258,10 @@ void GuestTextures::PatchHd(HostTexture& host_texture, bool again, uint64_t pict
   const uint32_t w = key.GetWidth(), h = key.GetHeight();
   const uint8_t* guest = memory_.memory().TranslatePhysical<const uint8_t*>(key.base_page << 12);
   const size_t hashed = size_t(std::min<uint64_t>(host_texture.GetGuestBaseSize(), 65536));
-  const uint64_t content = XXH3_64bits(guest, hashed) ^ (uint64_t(6) << 56) ^ (uint64_t(w) << 32) ^ (uint64_t(h) << 16);
-  const HdEntry* e = pack ? pack->Find(content) : nullptr;
-  if (e && (e->bc != 0 || e->width != w || e->height != h || e->hd_width % w != 0 || e->hd_width / w < 2 ||
-            e->hd_width / w > 8 || e->hd_height != h * (e->hd_width / w)))
-    e = nullptr;
-  // A picture made before (the prompts switching back): put back at once.
-  const uint64_t cache_key =
-      picture ? (picture * 0x9E3779B97F4A7C15ull) ^ content ^ (e ? 0x5041434Bull /* "PACK" */ : 0x55505343ull) : 0;
+  const uint64_t content = HdContentKey(guest, hashed, w, h);
+  const HdEntry* e = HdEntryFor(pack, content, w, h);
+  // A picture made before (the prompts switching back, or made ahead: PrepareTexturePictures): put back at once.
+  const uint64_t cache_key = HdCacheKey(picture, content, e != nullptr);
   // Only while its source is still there (the pack's picture, or the upscaler: a setting can turn either off).
   if (cache_key && (e || g_texture_upscaler_rgba.load(std::memory_order_acquire))) {
     if (auto it = hd_patch_cache_.find(cache_key); it != hd_patch_cache_.end()) {
@@ -1210,43 +1288,8 @@ void GuestTextures::PatchHd(HostTexture& host_texture, bool again, uint64_t pict
   const uint32_t hw = w * scale, hh = h * scale;
   std::vector<std::vector<uint8_t>> chain(1);
   if (!patch(w, h, guest, chain[0], again, scale, base.data()) || chain[0].size() != size_t(hw) * hh * 4) return none();
-  std::vector<std::pair<uint32_t, uint32_t>> sizes{{hw, hh}};
-  while (sizes.back().first > 1 || sizes.back().second > 1) {
-    const auto [sw, sh] = sizes.back();
-    const uint32_t dw = std::max(1u, sw / 2), dh = std::max(1u, sh / 2);
-    const std::vector<uint8_t>& s = chain.back();
-    std::vector<uint8_t> d(size_t(dw) * dh * 4);
-    for (uint32_t y = 0; y < dh; ++y)
-      for (uint32_t x = 0; x < dw; ++x) {
-        uint32_t sum[4] = {0, 0, 0, 0}, plain[3] = {0, 0, 0};
-        for (uint32_t j = 0; j < 2; ++j)
-          for (uint32_t i = 0; i < 2; ++i) {
-            const uint8_t* p = &s[(size_t(std::min(sh - 1, y * 2 + j)) * sw + std::min(sw - 1, x * 2 + i)) * 4];
-            for (int c = 0; c < 3; ++c) sum[c] += uint32_t(p[c]) * p[3], plain[c] += p[c];
-            sum[3] += p[3];
-          }
-        uint8_t* o = &d[(size_t(y) * dw + x) * 4];
-        for (int c = 0; c < 3; ++c) o[c] = uint8_t(sum[3] ? (sum[c] + sum[3] / 2) / sum[3] : (plain[c] + 2) / 4);
-        o[3] = uint8_t((sum[3] + 2) / 4);
-      }
-    chain.push_back(std::move(d));
-    sizes.push_back({dw, dh});
-  }
-  std::vector<TextureSubResData> levels(chain.size());
-  for (size_t m = 0; m < chain.size(); ++m) levels[m].pData = chain[m].data(), levels[m].Stride = uint64_t(sizes[m].first) * 4;
-  TextureDesc desc;
-  desc.Name = "NativeXRenderer HD texture, patched";
-  desc.Type = RESOURCE_DIM_TEX_2D_ARRAY;
-  desc.ArraySize = 1;
-  desc.Width = hw;
-  desc.Height = hh;
-  desc.MipLevels = uint32_t(chain.size());
-  desc.Format = TEX_FORMAT_RGBA8_UNORM;
-  desc.Usage = USAGE_IMMUTABLE;
-  desc.BindFlags = BIND_SHADER_RESOURCE;
-  TextureData init{levels.data(), uint32_t(levels.size())};
-  RefCntAutoPtr<ITexture> texture;
-  device_->CreateTexture(desc, &init, &texture);
+  MakeHdLevels(chain, hw, hh);
+  RefCntAutoPtr<ITexture> texture = MakeHdTexture(device_, chain, hw, hh);
   if (!texture) return none();
   host_texture.hd_patched = texture;
   host_texture.hd_view = texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
@@ -1254,20 +1297,171 @@ void GuestTextures::PatchHd(HostTexture& host_texture, bool again, uint64_t pict
   // A picture made again that is the same as one made before (the prompts switching back and forth: 27 Nov 2026's
   // match had 182 remakes): counted, so the log says what a cache would save.
   if (again) diag::NoteHdAgainPicture(XXH3_64bits(chain[0].data(), chain[0].size()) ^ content, diag::MsSince(made_start));
-  if (cache_key) {
-    if (hd_patch_cache_.size() >= kHdCacheEntries) {
-      auto oldest = hd_patch_cache_.begin();
-      for (auto it = hd_patch_cache_.begin(); it != hd_patch_cache_.end(); ++it)
-        if (it->second.used < oldest->second.used) oldest = it;
-      hd_patch_cache_.erase(oldest);
-    }
-    hd_patch_cache_[cache_key] = CachedHd{texture, !e, ++hd_cache_clock_};
-  }
+  if (cache_key) KeepHd(cache_key, texture, !e);
   host_texture.hd_own = !e;  // the upscaler's: drawn while SetUpscaledTextures is on; a pack's while the pack is
   REXLOG_INFO("[native_x_renderer] HD texture {:016X}: {}x{} with the game's pictures for its {}x{} texture at {:08X}{}{}",
               content, hw, hh, w, h, uint32_t(key.base_page) << 12, again ? " (again)" : "",
               e ? "" : " (the upscaler's, D200)");
 }
+
+void GuestTextures::KeepHd(uint64_t key, RefCntAutoPtr<ITexture> texture, bool own) {
+  if (hd_patch_cache_.size() >= kHdCacheEntries && !hd_patch_cache_.count(key)) {
+    auto oldest = hd_patch_cache_.begin();
+    for (auto it = hd_patch_cache_.begin(); it != hd_patch_cache_.end(); ++it)
+      if (it->second.used < oldest->second.used) oldest = it;
+    hd_patch_cache_.erase(oldest);
+  }
+  hd_patch_cache_[key] = CachedHd{std::move(texture), own, ++hd_cache_clock_};
+}
+
+// PrepareTexturePictures, on the renderer's thread at each draw's request: a picture the worker made goes into the
+// cache (its upload, 12 MB for the HUD's 1536 x 1536 atlas with its levels, is this thread's: one at a time, 8 ms
+// apart), and when the worker is idle it is started for a new list (every texture the patcher took) or for the
+// textures taken at a load since it last started.
+void GuestTextures::ServePrepared() {
+  const auto now = prepared_waiting_.load(std::memory_order_acquire) ? std::chrono::steady_clock::now()
+                                                                     : std::chrono::steady_clock::time_point{};
+  if (now.time_since_epoch().count() && now - prepared_upload_at_ >= std::chrono::milliseconds(8)) {
+    PreparedHd made;
+    {
+      std::lock_guard lock(prepared_mutex_);
+      if (!prepared_.empty()) made = std::move(prepared_.front()), prepared_.erase(prepared_.begin());
+      if (prepared_.empty()) prepared_waiting_.store(false, std::memory_order_release);
+    }
+    if (made.key && !hd_patch_cache_.count(made.key)) {
+      prepared_upload_at_ = now;
+      const uint32_t hw = made.hd_width, hh = made.hd_height;
+      if (RefCntAutoPtr<ITexture> texture = MakeHdTexture(device_, made.chain, hw, hh)) {
+        KeepHd(made.key, texture, made.own);
+        if (diag::LinesOn())
+          REXLOG_INFO("[native_x_renderer] HD texture {:016X}: {}x{} with the game's pictures for its {}x{} texture at "
+                      "{:08X}, made ahead for a later state (variant {}), uploaded in {:.1f} ms",
+                      made.content, hw, hh, made.width, made.height, made.address, made.variant, diag::MsSince(now));
+      }
+    }
+  }
+  if (prepare_busy_.load(std::memory_order_acquire)) return;
+  const uint32_t generation = g_prepare_generation.load(std::memory_order_acquire);
+  const bool all = generation != prepare_generation_;
+  if (!all && prepare_new_.empty()) return;
+  // Not while the patcher's textures are still loading (the deploy screen loads the HUD's atlases a few frames apart:
+  // the worker's drawing beside them took a frame there past 50 ms, runs seat_kbm2 and 3): 750 ms after the last.
+  if (std::chrono::steady_clock::now() - patched_at_ < std::chrono::milliseconds(750)) return;
+  prepare_generation_ = generation;
+  std::vector<HostTexture*> textures =
+      all ? std::vector<HostTexture*>(patched_.begin(), patched_.end())
+          : std::vector<HostTexture*>(prepare_new_.begin(), prepare_new_.end());
+  prepare_new_.clear();
+  std::vector<uint32_t> variants;
+  {
+    std::lock_guard lock(g_prepare_mutex);
+    variants = g_prepare_variants;
+  }
+  if (variants.empty() || !g_texture_patcher.load(std::memory_order_acquire)) return;
+  // Only where an HD picture is made (at the game's size the patcher's call is quick on this thread anyway).
+  if (!g_texture_upscaler_rgba.load(std::memory_order_acquire) &&
+      !(REXCVAR_GET(native_x_renderer_hd_textures) && HdPackOpen()))
+    return;
+  std::vector<PrepareJob> jobs;
+  for (HostTexture* texture : textures) {
+    // A texture the patcher no longer takes, or whose data the game is changing (offered again at its load).
+    if (!patched_.count(texture) || (texture->GetOutdatedMask() & Texture::kOutdatedBitBase)) continue;
+    const TextureKey key = texture->GetKey();
+    const uint32_t w = key.GetWidth(), h = key.GetHeight();
+    PrepareJob job;
+    job.width = w, job.height = h, job.address = uint32_t(key.base_page) << 12;
+    job.hashed = size_t(std::min<uint64_t>(texture->GetGuestBaseSize(), 65536));
+    const size_t bytes = std::max(size_t(w) * h * 4, job.hashed);
+    if (texture->GetGuestBaseSize() < bytes) continue;
+    const uint8_t* guest = memory_.memory().TranslatePhysical<const uint8_t*>(key.base_page << 12);
+    job.guest.assign(guest, guest + bytes);
+    jobs.push_back(std::move(job));
+  }
+  if (jobs.empty()) return;
+  std::unordered_set<uint64_t> known;  // the pictures kept already, or made and not uploaded yet
+  for (const auto& [key, cached] : hd_patch_cache_) known.insert(key);
+  {
+    std::lock_guard lock(prepared_mutex_);
+    for (const PreparedHd& made : prepared_) known.insert(made.key);
+  }
+  if (prepare_thread_.joinable()) prepare_thread_.join();  // finished (not busy)
+  prepare_busy_.store(true, std::memory_order_release);
+  prepare_thread_ = std::thread([this, jobs = std::move(jobs), variants = std::move(variants),
+                                 known = std::move(known)]() mutable {
+    MakePrepared(std::move(jobs), std::move(variants), std::move(known));
+  });
+}
+
+// The worker: each texture offered to the patcher in each variant at the game's size; a picture not kept yet is drawn
+// at the HD size into the pack's or the upscaler's picture (made once a texture), with its levels.
+void GuestTextures::MakePrepared(std::vector<PrepareJob> jobs, std::vector<uint32_t> variants,
+                                 std::unordered_set<uint64_t> known) {
+  const auto start = std::chrono::steady_clock::now();
+  TexturePatchFn patch = g_texture_patcher.load(std::memory_order_acquire);
+  TextureUpscaleRgbaFn upscale = g_texture_upscaler_rgba.load(std::memory_order_acquire);
+  HdPack* pack = REXCVAR_GET(native_x_renderer_hd_textures) ? HdPackOpen() : nullptr;
+  size_t offered = 0, made = 0;
+  for (const PrepareJob& job : jobs) {
+    const uint32_t w = job.width, h = job.height;
+    const uint8_t* guest = job.guest.data();
+    const uint64_t content = HdContentKey(guest, job.hashed, w, h);
+    const HdEntry* e = HdEntryFor(pack, content, w, h);
+    if (!e && !upscale) continue;
+    std::vector<uint8_t> base;
+    uint32_t scale = 0;
+    bool based = false;
+    for (const uint32_t variant : variants) {
+      ++offered;
+      std::vector<uint8_t> rgba;
+      t_patch_variant = variant;
+      const bool took = patch(w, h, guest, rgba, true, 1, nullptr);
+      t_patch_variant = 0;
+      if (!took || rgba.size() != size_t(w) * h * 4) continue;
+      const uint64_t key = HdCacheKey(XXH3_64bits(rgba.data(), rgba.size()) | 1, content, e != nullptr);
+      if (!known.insert(key).second) continue;  // kept already, or the same picture as another variant's
+      if (!based) {
+        based = true;
+        if (e) {
+          scale = e->hd_width / w;
+          if (!pack->Read(*e, base) || base.size() < size_t(e->hd_width) * e->hd_height * 4) base.clear();
+        } else if (!upscale(w, h, guest, base, scale) || scale < 2 || scale > 8 ||
+                   base.size() != size_t(w) * scale * h * scale * 4) {
+          base.clear();
+        }
+      }
+      if (base.empty()) break;
+      const uint32_t hw = w * scale, hh = h * scale;
+      PreparedHd out;
+      out.chain.resize(1);
+      t_patch_variant = variant;
+      const bool drew = patch(w, h, guest, out.chain[0], true, scale, base.data());
+      t_patch_variant = 0;
+      if (!drew || out.chain[0].size() != size_t(hw) * hh * 4) continue;
+      MakeHdLevels(out.chain, hw, hh);
+      out.key = key, out.content = content, out.width = w, out.height = h, out.address = job.address;
+      out.hd_width = hw, out.hd_height = hh;
+      out.variant = variant, out.own = !e;
+      ++made;
+      std::lock_guard lock(prepared_mutex_);
+      prepared_.push_back(std::move(out));
+      prepared_waiting_.store(true, std::memory_order_release);
+    }
+  }
+  if (made || diag::LinesOn())
+    REXLOG_INFO("[native_x_renderer] the patcher's pictures for {} later state(s) made ahead: {} of {} new, in {:.1f} ms "
+                "on a worker ({} texture(s))",
+                variants.size(), made, offered, diag::MsSince(start), jobs.size());
+  prepare_busy_.store(false, std::memory_order_release);
+}
+
+void PrepareTexturePictures(const std::vector<uint32_t>& variants) {
+  {
+    std::lock_guard lock(g_prepare_mutex);
+    g_prepare_variants = variants;
+  }
+  g_prepare_generation.fetch_add(1, std::memory_order_acq_rel);
+}
+uint32_t TexturePatchVariant() { return t_patch_variant; }
 
 void SetTexturePatcher(TexturePatchFn fn) { g_texture_patcher.store(fn, std::memory_order_release); }
 void SetTextureUpscaler(TextureUpscaleFn fn) { g_texture_upscaler.store(fn, std::memory_order_release); }
