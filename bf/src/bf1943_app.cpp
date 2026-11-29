@@ -29,6 +29,10 @@
 REXLOG_CATEGORY(title, "The game's own debug text (DbgPrint, OutputDebugString)")
 REXLOG_TABLE(kBfTitleLog, title)
 
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 namespace {
 
 std::atomic<bool> g_title_log{false};  // our title category was added to the logger (OnConfigure)
@@ -550,6 +554,12 @@ int Bf1943Main(Bf1943App& app, const rex::CLIArgList& args) {
   // macOS a first start died so in its sign in behind the shader page (exit 141). The SDK's guest sockets set
   // SO_NOSIGPIPE; ignored here, our own sockets' sends fail with EPIPE too.
   std::signal(SIGPIPE, SIG_IGN);
+  // No window restoration: the game has no windows to reopen. With it, a start after a crash asked "reopen its windows?"
+  // while the window was going fullscreen; either answer made the window key mid-transition, AppKit trapped
+  // (-[NSWindow _adjustNeedsDisplayRegionForNewFrame:]), and every start after that crashed the same way. SDL registers
+  // the same setting, but only once the app has finished launching, after the question. Here, before SDL starts.
+  CFPreferencesSetAppValue(CFSTR("ApplePersistenceIgnoreState"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
+  CFPreferencesSetAppValue(CFSTR("NSQuitAlwaysKeepsWindows"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
 #endif
   std::vector<std::string> tokens{"bf1943"};
   for (const std::string& a : args.GetAll()) tokens.push_back(a);
