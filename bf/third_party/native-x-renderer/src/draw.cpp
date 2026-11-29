@@ -4582,11 +4582,11 @@ void DrawPath::ApplyOutdoorLight(uint64_t shader_hash, uint32_t stage, const uin
     static bool said_dir = false;
     if (!said_dir && shadow_log) {
       said_dir = true;
-      uint32_t bits[4];
+      uint32_t bits[3];  // the direction's three floats (it read a fourth past the array before)
+      static_assert(sizeof(bits) == sizeof(game_light_dir_));
       std::memcpy(bits, game_light_dir_, sizeof(bits));
-      REXLOG_INFO("[native_x_renderer] shadow log: the game's light direction {:.5f} {:.5f} {:.5f} {:.5f} (bits {:08X} {:08X} "
-                  "{:08X} {:08X})", game_light_dir_[0], game_light_dir_[1], game_light_dir_[2], game_light_dir_[3],
-                  bits[0], bits[1], bits[2], bits[3]);
+      REXLOG_INFO("[native_x_renderer] shadow log: the game's light direction {:.5f} {:.5f} {:.5f} (bits {:08X} {:08X} "
+                  "{:08X})", game_light_dir_[0], game_light_dir_[1], game_light_dir_[2], bits[0], bits[1], bits[2]);
     }
   }
   // The cascades' transforms and the camera's place are taken together from one draw (its vertex shader's and its
