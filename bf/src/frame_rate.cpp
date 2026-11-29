@@ -36,6 +36,7 @@
 #include <fmt/format.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
+#include <rex/kernel/object/kernel_thread.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 #include "player_limits.h"
@@ -580,6 +581,11 @@ REX_HOOK_RAW(sub_82609000) {
   __imp__sub_82609000(ctx, base);
   const bool ran = ctx.r3.u32 & 0xFF;
   if (wake && ran) jobwake::Ran();
+  // The game's quit (SDK v0.11): the SDK asks each guest thread to stop and waits for it, but a thread sees that only
+  // in a kernel call, and the main thread's frame wait polls here without one: every quit from a match waited out the
+  // whole 2 s (runtime.terminate_timeout_ms; "Guest thread 'Main XThread' still running after 2000 ms"). The stop is
+  // taken here as a kernel call would take it.
+  if (!ran && rex::kernel::KernelThread::IsStopPending()) rex::kernel::KernelThread::CheckStop();
 #if defined(BF_DEV_TOOLS)
   if (jobwaits::On()) jobwaits::Poll(caller, ran);
 #endif
@@ -673,6 +679,7 @@ static void ThrottleSleep() {
 REX_EXTERN(__imp__sub_8216B640);
 REX_HOOK_RAW(sub_8216B640) {
   if (uint32_t(ctx.lr) == 0x82165A70u) {
+    if (rex::kernel::KernelThread::IsStopPending()) rex::kernel::KernelThread::CheckStop();  // the quit, as above
     using Clock = std::chrono::steady_clock;
     thread_local uint32_t polls = 0;
     thread_local Clock::time_point last{}, start{};
