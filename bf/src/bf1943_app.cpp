@@ -31,6 +31,7 @@ REXLOG_TABLE(kBfTitleLog, title)
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#include <SDL3/SDL_hints.h>
 #endif
 
 namespace {
@@ -560,6 +561,10 @@ int Bf1943Main(Bf1943App& app, const rex::CLIArgList& args) {
   // the same setting, but only once the app has finished launching, after the question. Here, before SDL starts.
   CFPreferencesSetAppValue(CFSTR("ApplePersistenceIgnoreState"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
   CFPreferencesSetAppValue(CFSTR("NSQuitAlwaysKeepsWindows"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
+  // Fullscreen without a Space of its own: the window covers the screen at once, with no slide into a new Space. With
+  // one, every start slid from the desktop into the game's Space, and a start again (a Custom Match's end, which starts
+  // the game again on the main servers) went back to the desktop and slid into a new Space.
+  SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0");
 #endif
   std::vector<std::string> tokens{"bf1943"};
   for (const std::string& a : args.GetAll()) tokens.push_back(a);
