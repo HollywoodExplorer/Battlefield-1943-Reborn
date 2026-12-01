@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.4.8.6 (1 December 2026): an update
+
+Earlier versions update to it by themselves, and the servers only let the newest version in. Every update builds your
+shaders again from scratch at the first start.
+
+**New**
+- **Reborn Operations:** Night Ops and Daybreak are now one kind of server, with a shuffled rotation of both. The
+  server browser and Quick Play show Classic and Reborn Operations, each with its own card. A Classic server always
+  keeps the original game's look: a server whose world is customised is listed as Reborn Operations.
+- **Six languages:** a language page at the first start, and our menus in English, French, German, Italian, Spanish
+  and Japanese (Settings > Gameplay > Language changes it at once). The translations are new: tell us if something
+  reads wrong.
+- **A narrated first start:** each first start screen has its own voice line in your language. A new page, Two ways
+  to play, explains Classic and Reborn Operations, and players who already play see it once before Quick Play or the
+  server browser, with Skip. Settings > Audio > Voice-over volume sets how loud the lines are.
+- **Smarter bots:** they see for themselves (no more seeing through walls), take cover, use heavy weapons and
+  explosive packs against tanks, and aim properly at range. Stuck bots free themselves instead of standing still,
+  they break fences with melee, the classes on each side are varied, and they throw a grenade now and then. On
+  Guadalcanal they find their way with a navigation mesh. Server hosts can set the Bot skill in the server manager.
+- **Settings > Graphics:** Fast clouds and AO resolution, two ways to save GPU time.
+- **Playtest notice:** the stats, leaderboards and achievements pages say that stats are not final during the
+  playtest and will be reset when it ends.
+
+**Fixed and improved**
+- **Other players and vehicles move smoothly.** Servers send 20 updates a second instead of 10, and the game eases
+  each network correction instead of snapping to it, so soldiers and vehicles no longer lurch.
+- **The first person gun no longer flickers** against the view while turning on 60 tick servers.
+- **Faster and steadier:** the performance lost in the move to ReXGlue SDK v0.12 is back, levels load faster, frames
+  are paced more evenly, Windows never runs the game in efficiency mode, and the HUD no longer hitches when you spawn.
+- **No more freezes where the picture stops while the sound keeps playing.**
+- **Rain always falls down.** It no longer stands still or goes up when you move.
+- **No black band at the horizon on AMD graphics** (ROG Ally and other handhelds).
+- **Handhelds start smoother:** fewer shader building threads on power-limited chips.
+- **Menu text is sharp and full size again** with Windows display scaling.
+- **No crash when quitting** while a frame is being drawn.
+- **A community server that has not updated yet** says so instead of failing to load.
+- General bug fixes.
+
+**Linux**
+- **Squad colour works on Linux.**
+- **A stereo device gets the game's own stereo mix.**
+- **The Full performance overlay** shows CPU, memory and (AMD) GPU load, clock and temperature.
+
+**For server hosts**
+- **Servers come back after a quit or a reboot,** and the manager closes cleanly when the system stops it (Linux).
+- **Updates remove the program files a new version no longer has,** so updated servers stay listed. Open firewall
+  ports opens every port the servers use.
+- **Steadier ticks:** no tick starts a whole tick late, the bots' learned data is saved without stalling the server,
+  and a server that cannot carry all its bots gives some up to keep its tick rate.
+- **Much less memory:** a Linux server holds about 0.6 GB instead of about 4 GB, a Windows server about 0.7 GB
+  instead of 1.9 GB.
+- **20 updates a second to each player** (about double the game's upload). "update_rate" in server.json sets it.
+- **Trusted Community Servers** are listed as trusted while they run the Classic or Reborn Operations presets; a
+  customised server is listed as a normal community server.
+
+**Thanks**
+- Thanks to everyone who played the 0.4.8.6 test builds and reported what they found.
+
 ## 0.4.8.5 (29 November 2026): a hotfix
 
 Earlier versions update to it by themselves, and the servers only let the newest version in. Every update builds your
