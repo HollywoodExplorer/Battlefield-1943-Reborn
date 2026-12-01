@@ -978,6 +978,8 @@ std::vector<Part> Gather(const Context& c, int type) {
   const std::string platform =
 #if defined(_WIN32)
       "Windows";
+#elif defined(__APPLE__)
+      "macOS";
 #else
       "Linux";
 #endif
