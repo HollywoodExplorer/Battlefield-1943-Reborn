@@ -91,18 +91,19 @@
     d->AddRectFilled(wa, P(1000, 52), kit::kStrip);
     d->AddRectFilled(P(0, 52), P(1000, 56), kit::kStamp);
     float hx = P(20, 0).x;
-    hx += kit::GameText(d, kit::GameFont::kHeadline, st(24), ImVec2(hx, P(0, 15).y), kit::kCream, "VIDEO TUTORIAL") + st(18);
-    kit::Spaced(d, f.typed, st(10), ImVec2(hx, P(0, 22).y), kit::kGold, "HOW TO SET UP THE GAME FILES", st(2.5f));
+    hx += kit::GameText(d, kit::GameFont::kHeadline, st(24), ImVec2(hx, P(0, 15).y), kit::kCream, TR("VIDEO TUTORIAL")) + st(18);
+    kit::Spaced(d, f.typed, st(10), ImVec2(hx, P(0, 22).y), kit::kGold, TR("HOW TO SET UP THE GAME FILES"), st(2.5f));
     {  // Close: its glyph, the word, the cross; a click
       const float gh = st(18);
       const float gw = kit::Glyph(nullptr, style, kit::Button::kB, KeyFor(kit::Button::kB), ImVec2(0, 0), gh, false);
-      const float tw = kit::SpacedWidth(f.ui_bold, st(12), "CLOSE", st(1.5f));
+      const std::string close_label = TR("CLOSE");
+      const float tw = kit::SpacedWidth(f.ui_bold, st(12), close_label, st(1.5f));
       const ImVec2 c1 = P(1000 - 12, 42), c0(c1.x - (st(10) + gw + st(10) + tw + st(12) + st(10) + st(10)), P(0, 10).y);
       const bool hover = ImGui::IsMouseHoveringRect(c0, c1);
       d->AddRectFilled(c0, c1, hover ? IM_COL32(64, 66, 54, 255) : IM_COL32(43, 45, 36, 255));
       float x = c0.x + st(10);
       x += kit::Glyph(d, style, kit::Button::kB, KeyFor(kit::Button::kB), ImVec2(x, (c0.y + c1.y) * 0.5f), gh) + st(10);
-      kit::Spaced(d, f.ui_bold, st(12), ImVec2(x, (c0.y + c1.y) * 0.5f - st(8)), kit::kStripText, "CLOSE", st(1.5f));
+      kit::Spaced(d, f.ui_bold, st(12), ImVec2(x, (c0.y + c1.y) * 0.5f - st(8)), kit::kStripText, close_label, st(1.5f));
       x += tw + st(12);
       const ImVec2 xc(x + st(5), (c0.y + c1.y) * 0.5f);
       d->AddLine(ImVec2(xc.x - st(5), xc.y - st(5)), ImVec2(xc.x + st(5), xc.y + st(5)), kit::kStripText, st(2));
@@ -115,10 +116,10 @@
       d->AddRectFilled(s0, s1, kit::kPaperDim);
       d->AddRectFilled(s0, ImVec2(s0.x + st(5), s1.y), kit::kStamp);
       kit::Spaced(d, f.typed, st(12), ImVec2(s0.x + st(18), s0.y + st(10)), kit::kStamp,
-                  "FAN MADE TUTORIAL \xC2\xB7 NOT FROM THE BATTLEFIELD 1943 REBORN TEAM", st(2));
+                  TR("FAN MADE TUTORIAL \xC2\xB7 NOT FROM THE BATTLEFIELD 1943 REBORN TEAM"), st(2));
       kit::Wrapped(d, f.ui_bold, st(16), ImVec2(s0.x + st(18), s0.y + st(30)), kit::kInk,
-                   "This video was made by Leotseil Gaming, a player in the community. Leotseil Gaming is not associated "
-                   "with the development of Battlefield 1943 Reborn.",
+                   TR("This video was made by Leotseil Gaming, a player in the community. Leotseil Gaming is not "
+                      "associated with the development of Battlefield 1943 Reborn."),
                    s1.x - s0.x - st(36));
     }
     // ---- the video: the embedded player, else the thumbnail with the link
@@ -130,7 +131,7 @@
     const bool embedded = news::VideoAvailable() && !tutorial_failed_;
     if (embedded) {
       d->AddRectFilled(va, vb, IM_COL32(0, 0, 0, 255));
-      const std::string loading = "LOADING THE VIDEO";
+      const std::string loading = TR("LOADING THE VIDEO");
       kit::Spaced(d, f.typed, st(10), ImVec2((va.x + vb.x - kit::SpacedWidth(f.typed, st(10), loading, st(2))) * 0.5f, (va.y + vb.y) * 0.5f - st(6)),
                   kit::kKhakiDim, loading, st(2));
       void* hwnd = window_ && window_() ? window_()->GetNativeWindowHandle() : nullptr;
@@ -144,10 +145,10 @@
       d->AddRectFilled(va, vb, IM_COL32(0, 0, 0, hover ? 135 : 165));
       const ImVec2 c((va.x + vb.x) * 0.5f, (va.y + vb.y) * 0.5f - st(24));
       NewsPlayMark(d, c, st(hover ? 58 : 52));
-      const std::string head = tutorial_failed_ ? "THE VIDEO COULD NOT LOAD HERE" : "PLAYS ON YOUTUBE";
+      const std::string head = tutorial_failed_ ? TR("THE VIDEO COULD NOT LOAD HERE") : TR("PLAYS ON YOUTUBE");
       kit::Spaced(d, f.typed, st(12), ImVec2(c.x - kit::SpacedWidth(f.typed, st(12), head, st(2)) * 0.5f, c.y + st(46)), kit::kCream, head, st(2));
-      const std::string line = tutorial_failed_ ? "Check your internet connection. A or a click opens it in your browser:"
-                                                : "A or a click opens it in your browser:";
+      const std::string line = tutorial_failed_ ? TR("Check your internet connection. A or a click opens it in your browser:")
+                                                : TR("A or a click opens it in your browser:");
       const float lw = kit::TextWidth(f.ui, st(14), line);
       d->AddText(f.ui, st(14), ImVec2(c.x - lw * 0.5f, c.y + st(70)), kit::kCream, line.c_str());
       const std::string link = "youtube.com/watch?v=JULHVN05jkc";
@@ -170,13 +171,13 @@
       }
       const bool hover = ImGui::IsMouseHoveringRect(l0, ImVec2(va.x + st(420), l1.y));
       const float tx = l1.x + st(16);
-      kit::Spaced(d, f.typed, st(9.5f), ImVec2(tx, cy + st(2)), kit::kInkSection, "VIDEO AND TUTORIAL BY", st(2));
+      kit::Spaced(d, f.typed, st(9.5f), ImVec2(tx, cy + st(2)), kit::kInkSection, TR("VIDEO AND TUTORIAL BY"), st(2));
       kit::GameText(d, kit::GameFont::kHeadline, st(22), ImVec2(tx, cy + st(17)), hover ? kit::kGreenDark : kit::kInk, "LEOTSEIL GAMING");
       d->AddText(f.ui, st(13), ImVec2(tx, cy + st(43)), kit::kInkFaint, "youtube.com/@LeotseilGaming");
       if (hover && clicked) OpenUrl(kTutorialChannel);
     }
     {  // Subscribe, as YouTube draws it: a white pill, black lettering
-      const std::string label = "SUBSCRIBE";
+      const std::string label = TR("SUBSCRIBE");
       const float gw = kit::Glyph(nullptr, style, kit::Button::kY, KeyFor(kit::Button::kY), ImVec2(0, 0), st(20), false);
       const float tw = kit::GameTextWidth(kit::GameFont::kText, st(15), label, st(1));
       const ImVec2 s1(vb.x, cy + st(50)), s0(s1.x - (st(16) + gw + st(10) + tw + st(22)), cy + st(10));
@@ -187,7 +188,7 @@
       kit::Glyph(d, style, kit::Button::kY, KeyFor(kit::Button::kY), ImVec2(s0.x + st(16), (s0.y + s1.y) * 0.5f), st(20));
       kit::GameText(d, kit::GameFont::kText, st(15), ImVec2(s0.x + st(16) + gw + st(10), (s0.y + s1.y) * 0.5f - st(7.5f)),
                     IM_COL32(15, 15, 15, 255), label, st(1));
-      const std::string note = "OPENS YOUTUBE IN YOUR BROWSER";
+      const std::string note = TR("OPENS YOUTUBE IN YOUR BROWSER");
       kit::Spaced(d, f.typed, st(8.5f), ImVec2(s1.x - kit::SpacedWidth(f.typed, st(8.5f), note, st(1.5f)), s1.y + st(9)),
                   kit::kInkFaint, note, st(1.5f));
       if ((hover && clicked) || in.y) {

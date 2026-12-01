@@ -10,6 +10,12 @@
 // (sub_824123F0, on the server thread, the only safe place for the request) posts the next level of the list. The
 // level now running is written to <user data>\current_map.txt, which gmhost.py reports to the backend's server list.
 // With one map in the list the same level is loaded again.
+//
+// Reborn Operations (TekRantGaming, 1 Dec 2026: Night Ops and Daybreak in one kind of server, with "a good rotation"):
+// with bf_rotation_times set, each round is a map and a time (night or dawn), dealt from a shuffled deck with rules
+// (rotation_deck.h). The pair is written to <user data>\rotation_event.txt the moment the next level is asked for, so
+// gmhost.py switches the world (its hour, storm, fog) while the players' games load the new map, behind the loading
+// screen; the next round's pair is in it from the round's start, for the browser's "Next" and the round's chat line.
 
 #include <algorithm>
 #include <atomic>
@@ -33,6 +39,8 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
+
+#include "rotation_deck.h"
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -45,6 +53,7 @@
 #else
 #include <unistd.h>  // sysconf (the server's memory, each 30 s)
 #include <sys/resource.h>
+#include <sys/stat.h>  // the guest memory file's size (GuestMemoryText)
 #include <time.h>
 #endif
 #if defined(BF_DEV_TOOLS)
@@ -56,8 +65,21 @@ REXCVAR_DECLARE(std::string, user_data_root);
 REXCVAR_DEFINE_STRING(bf_map_rotation, "", "BF1943",
                       "A dedicated server's maps in turn, separated by commas: wake, guadalcanal, iwo, coral (or level "
                       "paths). Empty: the -level of the command line only");
+REXCVAR_DEFINE_STRING(bf_rotation_times, "", "BF1943",
+                      "Reborn Operations: the times its rounds are played at, separated by commas: night, dawn (Night Ops "
+                      "and Daybreak). Empty: no times (Classic, or an event server of one kind the old way)");
+REXCVAR_DEFINE_STRING(bf_rotation_style, "deck", "BF1943",
+                      "Reborn Operations: deck (a shuffled deck of map and time pairs with rules), alternate (night and "
+                      "dawn in turn, the maps shuffled) or list (bf_map_rotation's own order, entries like wake:night)");
+REXCVAR_DEFINE_STRING(bf_rotation_skip, "", "BF1943",
+                      "Reborn Operations: pairs never dealt, separated by commas: coral (at every time) or coral:night");
+REXCVAR_DEFINE_BOOL(bf_rotation_unplayed_back, true, "BF1943",
+                    "Reborn Operations: a round no player was on the server for most of goes back into the deck");
 REXCVAR_DEFINE_DOUBLE(bf_round_end_delay, 45.0, "BF1943",
                       "Seconds between a round's end and the next map of bf_map_rotation (the end of round screen)");
+REXCVAR_DEFINE_DOUBLE(bf_server_start_hang_seconds, 600.0, "BF1943",
+                      "A dedicated server that has not reached its first tick this long after its start (its first level's "
+                      "load) ends its process, so its manager starts it again (0: never)");
 REXCVAR_DEFINE_DOUBLE(bf_server_hang_seconds, 120.0, "BF1943",
                       "A dedicated server that has not ticked for this long ends its process, so its manager starts "
                       "it again (0: never)");
@@ -83,16 +105,36 @@ struct State {
   Clock::time_point due{}, first_tick{};
   Clock::time_point changed_at{};  // our last level change, and the level it left (a restart of it just after: dropped)
   std::string changed_from;
+  // Reborn Operations (bf_rotation_times): the round now and the next, as map and time pairs.
+  bool events = false, list_style = false;
+  bf1943::rotation::Deck deck;
+  std::vector<bf1943::rotation::Card> list;  // the list style's pairs, in the owner's order
+  size_t list_index = 0;
+  bf1943::rotation::Card now_card, next_card;
+  uint32_t seq = 0;                             // counts the pairs written to rotation_event.txt
+  double round_seconds = 0, human_seconds = 0;  // this round: its seconds, and those with a player on the server
+  bool round_over = false;
+  Clock::time_point sampled{};
 } g;
 
-std::string LevelOf(std::string key) {
+// A rotation entry's key and its time, if it has one ("wake:night": wake, night).
+std::string KeyOf(std::string key, std::string* time = nullptr) {
   key.erase(0, key.find_first_not_of(" \t"));
   key.erase(key.find_last_not_of(" \t") + 1);
+  if (const size_t colon = key.rfind(':'); colon != std::string::npos && colon > 1) {  // (not a drive's "C:")
+    if (time) *time = bf1943::rotation::TimeOf(key.substr(colon + 1));
+    key.erase(colon);
+  }
+  return key;
+}
+std::string LevelOf(std::string key) {
+  key = KeyOf(key);
   for (const Map& m : kMaps) {
     if (key == m.key) return m.level;
   }
   return key;
 }
+const char* TimeTitle(const std::string& time) { return time == "night" ? "Night Ops" : time == "dawn" ? "Daybreak" : "?"; }
 std::string TitleOf(const std::string& level) {
   for (const Map& m : kMaps) {
     if (level == m.level) return m.title;
@@ -100,14 +142,66 @@ std::string TitleOf(const std::string& level) {
   return level;
 }
 
+std::filesystem::path DeckFile() {
+  const std::filesystem::path dir = REXCVAR_GET(user_data_root);
+  return dir.empty() ? std::filesystem::path() : dir / "rotation_deck.txt";
+}
+
 void Parse() {
+  namespace rot = bf1943::rotation;
   if (g.parsed) return;
   g.parsed = true;
   std::stringstream in(REXCVAR_GET(bf_map_rotation));
   std::string item;
+  std::vector<rot::Card> timed;
   while (std::getline(in, item, ',')) {
-    if (const std::string level = LevelOf(item); !level.empty()) g.levels.push_back(level);
+    std::string time;
+    KeyOf(item, &time);
+    if (const std::string level = LevelOf(item); !level.empty()) {
+      g.levels.push_back(level);
+      timed.push_back({level, time});
+    }
   }
+  // Reborn Operations: the times its rounds are played at.
+  std::stringstream times_in(REXCVAR_GET(bf_rotation_times));
+  while (std::getline(times_in, item, ','))
+    if (const std::string t = rot::TimeOf(item);
+        !t.empty() && std::find(g.deck.times.begin(), g.deck.times.end(), t) == g.deck.times.end())
+      g.deck.times.push_back(t);
+  if (g.deck.times.empty() || g.levels.empty()) return;
+  g.events = true;
+  const std::string style = REXCVAR_GET(bf_rotation_style);
+  // The list style: the owner's own order; an entry with no time (or one not played here) takes the times in turn.
+  if (style == "list") {
+    g.list_style = true;
+    size_t k = 0;
+    for (rot::Card c : timed) {
+      if (std::find(g.deck.times.begin(), g.deck.times.end(), c.time) == g.deck.times.end())
+        c.time = g.deck.times[k++ % g.deck.times.size()];
+      g.list.push_back(c);
+    }
+  }
+  for (const std::string& l : g.levels)
+    if (std::find(g.deck.levels.begin(), g.deck.levels.end(), l) == g.deck.levels.end()) g.deck.levels.push_back(l);
+  g.deck.max_run = style == "alternate" ? 1 : 2;
+  std::stringstream skip_in(REXCVAR_GET(bf_rotation_skip));
+  while (std::getline(skip_in, item, ',')) {
+    std::string time;
+    const std::string key = KeyOf(item, &time);
+    if (!key.empty()) g.deck.skip.push_back({LevelOf(key), time});
+  }
+  if (const std::filesystem::path file = DeckFile(); !file.empty()) {
+    std::ifstream f(file);
+    std::stringstream text;
+    text << f.rdbuf();
+    g.deck.Load(text.str());
+  }
+  std::string said;
+  for (const rot::Card& c : g.list_style ? g.list : g.deck.All())
+    said += fmt::format("{}{} {}", said.empty() ? "" : ", ", TitleOf(c.level), c.time);
+  REXLOG_INFO("BF rotation: Reborn Operations, {} of {} ({} left in the deck, {} rounds remembered)",
+              g.list_style ? "the owner's list" : style == "alternate" ? "night and dawn in turn" : "a shuffled deck", said,
+              g.deck.cards.size(), g.deck.history.size());
 }
 
 void WriteCurrent(const std::string& level) {
@@ -115,6 +209,80 @@ void WriteCurrent(const std::string& level) {
   if (dir.empty()) return;
   std::ofstream(dir / "current_map.txt", std::ios::trunc) << TitleOf(level) << "\n";
   REXLOG_INFO("BF rotation: now {}", TitleOf(level));
+}
+
+// The next level, as the rotation has it (under g.mutex).
+std::string NextLevelLocked() {
+  if (g.events) return g.next_card.level.empty() ? g.levels[0] : g.next_card.level;
+  return g.levels[(g.index + 1) % g.levels.size()];
+}
+std::string NextSaid() {
+  const std::string next = NextLevelLocked();
+  return g.events ? fmt::format("{} on {}", TimeTitle(g.next_card.time), TitleOf(next)) : TitleOf(next);
+}
+
+// rotation_event.txt (gmhost.py reads it twice a second): "<seq> <time> <title> <next time> <next title>", tab
+// separated, written whole (a new file renamed over the old). And the deck's file. Under g.mutex.
+void WriteEventLocked() {
+  const std::filesystem::path dir = REXCVAR_GET(user_data_root);
+  if (dir.empty() || !g.events) return;
+  const std::string line = fmt::format("{}\t{}\t{}\t{}\t{}\n", g.seq, g.now_card.time, TitleOf(g.now_card.level),
+                                       g.next_card.time, TitleOf(g.next_card.level));
+  const std::filesystem::path tmp = dir / "rotation_event.tmp", file = dir / "rotation_event.txt";
+  std::ofstream(tmp, std::ios::trunc | std::ios::binary) << line;
+  std::error_code ec;
+  std::filesystem::rename(tmp, file, ec);
+  if (ec) std::ofstream(file, std::ios::trunc | std::ios::binary) << line;  // (a reader holding it open) in place
+  if (const std::filesystem::path deck = DeckFile(); !deck.empty()) std::ofstream(deck, std::ios::trunc) << g.deck.Save();
+}
+
+// The pair after now_card (under g.mutex).
+bf1943::rotation::Card DealNextLocked() {
+  if (g.list_style) return g.list[(g.list_index + 1) % g.list.size()];
+  return g.deck.Deal();
+}
+
+// The server's first round (its -level, the rotation's first map): its time, and the next pair. Under g.mutex.
+void StartEventsLocked(const std::string& level) {
+  if (!g.events) return;
+  if (g.list_style) {
+    g.list_index = 0;
+    g.now_card = g.list[0];
+  } else {
+    g.now_card = g.deck.Deal(level);
+  }
+  g.deck.Played(g.now_card);
+  g.next_card = DealNextLocked();
+  ++g.seq;
+  g.round_seconds = g.human_seconds = 0, g.round_over = false;
+  WriteEventLocked();
+  REXLOG_INFO("BF rotation: Reborn Operations: the first round is {} on {}; next {}", TimeTitle(g.now_card.time),
+              TitleOf(g.now_card.level), NextSaid());
+}
+
+// The level changes to the next pair (under g.mutex): the round just played back into the deck if nobody played it.
+void AdvanceLocked() {
+  if (!g.events) {
+    g.index = (g.index + 1) % g.levels.size();
+    return;
+  }
+  const bool nobody = g.round_seconds >= 120 && g.human_seconds < g.round_seconds * 0.5;
+  if (nobody && !g.list_style && REXCVAR_GET(bf_rotation_unplayed_back)) {
+    g.deck.Unplayed(g.now_card);
+    REXLOG_INFO("BF rotation: {} on {} had a player on for {:.0f} s of its {:.0f}: back in the deck",
+                TimeTitle(g.now_card.time), TitleOf(g.now_card.level), g.human_seconds, g.round_seconds);
+  }
+  g.now_card = g.next_card;
+  if (g.list_style) g.list_index = (g.list_index + 1) % g.list.size();
+  g.deck.Played(g.now_card);
+  g.next_card = DealNextLocked();
+  for (size_t i = 0; i < g.levels.size(); ++i)
+    if (g.levels[i] == g.now_card.level) g.index = i;
+  ++g.seq;
+  g.round_seconds = g.human_seconds = 0, g.round_over = false;
+  WriteEventLocked();
+  REXLOG_INFO("BF rotation: Reborn Operations: {} on {} (the time switches as the level loads); next {}",
+              TimeTitle(g.now_card.time), TitleOf(g.now_card.level), NextSaid());
 }
 
 // A level's name as an eastl string in guest memory {begin, end, capacity end} with its text after it, for the change
@@ -146,6 +314,7 @@ constexpr uint32_t kRoundEndRestart = 0x8232F1BC;
 }  // namespace
 
 namespace bf1943 {
+int TickRate();         // tick_rate.cpp
 void NoteLevelChange();  // modern_mode.cpp: the new level's data gets the server's movement and aiming values again
 void TeamBalanceRoundOver();    // team_balance.cpp: nothing moves between a round's end and the next level
 void TeamBalanceLevelChange();  // team_balance.cpp: a new level, a new round
@@ -159,6 +328,7 @@ void BenchExplodeLevelChange();                        // bench_explode.cpp: the
 void ServerStatsTick();  // server_stats.cpp: each player's counts to the host's file, every 5 s
 void MatchRulesRoundOver();                         // match_rules.cpp: the round's clock stops
 void MatchRulesTick(PPCContext& ctx, uint8_t* base);  // match_rules.cpp: the time limit
+int BotsHumansNow();  // bots.cpp: the human players on the server now; -1 not known (no bots running)
 }  // namespace bf1943
 
 namespace bf1943 {
@@ -194,9 +364,10 @@ REX_HOOK_RAW(sub_82413900) {
   // One map: the same one again (else the server stayed on the end of round screen).
   if (g.levels.empty() || g.pending) return;
   g.pending = true;
+  g.round_over = true;  // (the seconds after it are not the round's: unplayed rounds)
   const double pause = std::max(0.0, REXCVAR_GET(bf_round_end_delay));
   g.due = Clock::now() + std::chrono::milliseconds(int64_t(pause * 1000));
-  REXLOG_INFO("BF rotation: the round is over; {} in {:.0f} s", TitleOf(g.levels[(g.index + 1) % g.levels.size()]), pause);
+  REXLOG_INFO("BF rotation: the round is over; {} in {:.0f} s", NextSaid(), pause);
 }
 
 // Every level change the server asks for (the game's own; ours call the original directly): sub_823F7168(eastl
@@ -223,7 +394,7 @@ REX_HOOK_RAW(sub_823F7168) {
     Parse();
     const auto now = Clock::now();
     if (g.pending && !g.levels.empty()) {
-      next = g.levels[(g.index + 1) % g.levels.size()];
+      next = NextLevelLocked();
       if (now < g.due) {
         REXLOG_INFO("BF rotation: the game restarts {} after the round's end (lr {:08X}): held, {} in {:.0f} s",
                     asked.empty() ? "its level" : TitleOf(asked), uint32_t(ctx.lr), TitleOf(next),
@@ -253,7 +424,7 @@ REX_HOOK_RAW(sub_823F7168) {
     std::lock_guard lock(g.mutex);
     g.pending = false;
     g.changed_from = g.levels[g.index % g.levels.size()], g.changed_at = Clock::now();
-    g.index = (g.index + 1) % g.levels.size();
+    AdvanceLocked();  // Reborn Operations: the new pair to rotation_event.txt as the load starts
   }
   REXLOG_INFO("BF rotation: the game restarts {} after the round's end (lr {:08X}): {} ({}) instead",
               asked.empty() ? "its level" : TitleOf(asked), uint32_t(ctx.lr), TitleOf(next), next);
@@ -280,6 +451,7 @@ void TickProbeBegin();  // server_tick_probe.cpp: a long tick's stack (Linux, BF
 void TickProbeEnd();
 #if defined(BF_DEV_TOOLS)
 void RunGameFixTest(PPCContext& ctx, uint8_t* base);  // game_fixes.cpp: the empty slot guard, tested once
+void DevFrameTraceTick();                             // dev_call_rate.cpp: BF_DEV_FRAME_TRACE
 #endif
 }  // namespace bf1943
 // What the calling thread has cost so far (14 Nov 2026, the 60 Hz servers' "desyncing, rubber banding": the US
@@ -344,6 +516,36 @@ static double ProcessMemoryMb() {
 #endif
 }
 
+// The guest's memory, every 5 minutes (1 Dec 2026: a Linux server holds ~2.6 GB of guest memory, the console had 512
+// MB): what the title has committed (its pages and the heaps' committed pages) against what the process holds. The SDK
+// gives no memory back when the title decommits (only the pages' protection changes), so what was ever touched stays.
+static std::string GuestMemoryText() {
+  auto* state = rex::system::kernel_state();
+  if (!state || !state->memory()) return {};
+  auto* memory = state->memory();
+  constexpr double kMb = 1024.0 * 1024.0;
+  std::string text = fmt::format("the title's pages {:.0f} MB", double(memory->space().GetTitlePages()) * 4096 / kMb);
+  for (uint32_t a : {0x40000000u, 0x80000000u, 0x90000000u, 0xA0000000u})
+    if (auto* heap = memory->LookupHeap(a))
+      text += fmt::format(", heap {:08X} {:.0f} MB committed", a, double(heap->GetCommittedPages()) * heap->GetPageSize() / kMb);
+#if !defined(_WIN32)
+  // The guest memory's file (memfd): the pages it holds, whatever maps them.
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd", ec)) {
+    std::error_code ec2;
+    const std::string target = std::filesystem::read_symlink(entry.path(), ec2).string();
+    if (ec2 || target.find("memfd:xenia_memory") == std::string::npos) continue;
+    struct stat st{};
+    if (stat(entry.path().c_str(), &st) == 0)
+      text += fmt::format("; its memory file holds {:.0f} MB of {:.0f}", double(st.st_blocks) * 512 / kMb,
+                          double(st.st_size) / kMb);
+    break;
+  }
+#endif
+  if (const double mb = ProcessMemoryMb(); mb > 0) text += fmt::format("; the process {:.0f} MB", mb);
+  return text;
+}
+
 // The server's own tick rate, logged every 30 s (a dedicated server only): how many ticks a second, the longest gap
 // between two and the tick's own time, so a server on a slow machine shows in its log (TekRantGaming's 7 Nov 2026 play test:
 // the frame rate fell on the larger maps of the official server, a Hetzner machine, and not on Wake Island).
@@ -355,29 +557,41 @@ static double ProcessMemoryMb() {
 // only see a process end. A thread started with the first tick checks every 5 s; after bf_server_hang_seconds with no
 // tick it logs and ends the process (a crash report with a minidump on Windows, a core dump on Linux), and the
 // manager starts the server again. A level load ticks too (its longest tick on the official servers is under a second).
+// 30 Nov 2026 (srv-0486): the watchdog begins at the server's start (ServerStarting, server_mode.cpp), so a server that
+// hangs in its first level's load, before any tick, is ended too, after bf_server_start_hang_seconds.
 std::atomic<int64_t> g_last_tick_ms{0};
+std::atomic<bool> g_ticked{false};  // the first tick has come (the watchdog's limit is then bf_server_hang_seconds)
 int64_t SteadyMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
 }
 void StartTickWatchdogOnce() {
   static const bool started = [] {
-    const double limit = REXCVAR_GET(bf_server_hang_seconds);
-    if (limit <= 0) return true;
-    std::thread([limit] {
+    const double limit = REXCVAR_GET(bf_server_hang_seconds), start_limit = REXCVAR_GET(bf_server_start_hang_seconds);
+    if (limit <= 0 && start_limit <= 0) return true;
+    if (!g_last_tick_ms.load()) g_last_tick_ms.store(SteadyMs());
+    std::thread([limit, start_limit] {
       for (;;) {
         std::this_thread::sleep_for(std::chrono::seconds(5));
+        const bool ticked = g_ticked.load(std::memory_order_relaxed);
+        const double lim = ticked ? limit : start_limit;
+        if (lim <= 0) continue;
         const int64_t seen = g_last_tick_ms.load(std::memory_order_relaxed);
         double quiet = double(SteadyMs() - seen) / 1000.0;
-        if (quiet < limit) continue;
+        if (quiet < lim) continue;
         // Still no tick 3 s later: a machine that slept or a paused virtual machine wakes this thread and the tick's
         // at once, and the tick then runs within milliseconds.
         std::this_thread::sleep_for(std::chrono::seconds(3));
         if (g_last_tick_ms.load(std::memory_order_relaxed) != seen) continue;
         quiet = double(SteadyMs() - seen) / 1000.0;
         {
-          REXLOG_ERROR("BF server hang: no tick for {:.0f} s (bf_server_hang_seconds {:.0f}): ending the process so "
-                       "its manager starts it again",
-                       quiet, limit);
+          if (ticked)
+            REXLOG_ERROR("BF server hang: no tick for {:.0f} s (bf_server_hang_seconds {:.0f}): ending the process so "
+                         "its manager starts it again",
+                         quiet, limit);
+          else
+            REXLOG_ERROR("BF server hang: no first tick {:.0f} s after the start (bf_server_start_hang_seconds {:.0f}): "
+                         "ending the process so its manager starts it again",
+                         quiet, start_limit);
           rex::log::Flush();
 #if defined(_WIN32)
           // An exception of our own, so the crash report and its minidump (every thread's stack, the stuck tick's
@@ -388,11 +602,15 @@ void StartTickWatchdogOnce() {
         }
       }
     }).detach();
-    REXLOG_INFO("BF server: tick watchdog on ({:.0f} s without a tick ends the process)", limit);
+    REXLOG_INFO("BF server: tick watchdog on ({:.0f} s without a tick ends the process; {:.0f} s to the first tick)", limit,
+                start_limit);
     return true;
   }();
   (void)started;
 }
+namespace bf1943 {
+void StartTickWatchdogEarly() { StartTickWatchdogOnce(); }  // server_mode.cpp: at the dedicated server's start
+}  // namespace bf1943
 
 // The machine's witness (20 Nov 2026, the US Central test server, a Contabo KVM VPS): its stalls came in the first six
 // seconds of every minute and said "it was working", yet with the game server stopped a plain Python loop on the same
@@ -443,14 +661,30 @@ static double MachineStillMs(int64_t from_us, int64_t to_us) {
   return double(std::max(overlap(from, to), overlap(seen + kWitnessPeriodUs, to_us))) / 1000.0;
 }
 
-static void NoteServerTick(double work_ms, const ThreadCost& before, const ThreadCost& after) {
+// work_ms: the whole tick, the game's own and ours after it (bots, team balance, rules: 30 Nov 2026, until then the line
+// said the game's own only, and a server's bots, often the larger part, were nowhere in it); ours_ms: ours alone.
+// The last 30 s window's whole tick work, average ms, and a count of windows (bots.cpp: the bots' load cap).
+std::atomic<double> g_window_work_ms{0.0};
+std::atomic<uint64_t> g_window_count{0};
+namespace bf1943 {
+double ServerTickWorkAverage(uint64_t* window) {
+  if (window) *window = g_window_count.load(std::memory_order_acquire);
+  return g_window_work_ms.load(std::memory_order_relaxed);
+}
+}  // namespace bf1943
+static void NoteServerTick(double work_ms, double ours_ms, const ThreadCost& before, const ThreadCost& after) {
   bf1943::InstallNullPageGuardOnce();
   g_last_tick_ms.store(SteadyMs(), std::memory_order_relaxed);
+  g_ticked.store(true, std::memory_order_relaxed);
   StartTickWatchdogOnce();
   StartMachineWitnessOnce();
   static Clock::time_point window{}, last{};
   static uint32_t ticks = 0, slow25 = 0, slow100 = 0, gaps50 = 0, said = 0, machine_stalls = 0;
-  static double longest_gap = 0, work_total = 0, work_longest = 0;
+  static double longest_gap = 0, work_total = 0, work_longest = 0, ours_total = 0, ours_longest = 0;
+  // The gaps between tick starts in quarter milliseconds (up to 100 ms; longer ones in the last bucket), for how even
+  // the ticks are (30 Nov 2026: the players' view of a 60 tick server is its evenness as much as its rate).
+  static std::array<uint32_t, 401> gaps{};
+  static uint32_t missed = 0;  // gaps of one and a half ticks or more: a tick that came a whole tick late
   static ThreadCost last_after;
   static double machine_total = 0, machine_stolen = 0;
   static bool machine = false;
@@ -496,12 +730,23 @@ static void NoteServerTick(double work_ms, const ThreadCost& before, const Threa
                   "and had the processor taken {} times): {}",
                   work_ms, after.cpu_ms - before.cpu_ms, after.waits - before.waits, after.taken - before.taken, why);
   }
+  // Evenness: from one tick's start to the next's (the game's own tick starts it; its sends to the players are in it).
+  static Clock::time_point last_start{};
+  const auto start = now - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(work_ms));
+  if (last_start != Clock::time_point{}) {
+    const double between_starts = std::chrono::duration<double, std::milli>(start - last_start).count();
+    ++gaps[std::min<size_t>(400, size_t(std::max(0.0, between_starts) * 4.0))];
+    missed += between_starts >= 1500.0 / bf1943::TickRate();
+  }
+  last_start = start;
   last = now;
   last_after = after;
   ++ticks;
   slow25 += work_ms >= 25.0, slow100 += work_ms >= 100.0;
   work_total += work_ms;
   work_longest = std::max(work_longest, work_ms);
+  ours_total += ours_ms;
+  ours_longest = std::max(ours_longest, ours_ms);
   const double seconds = std::chrono::duration<double>(now - window).count();
   if (seconds < 30.0) return;
   std::string host;
@@ -522,10 +767,25 @@ static void NoteServerTick(double work_ms, const ThreadCost& before, const Threa
     host += fmt::format("; the whole machine stood still {} times (50 ms or more, {:.0f} ms in all), {} of the stalls in "
                         "those",
                         stands, still_ms, machine_stalls);
-  REXLOG_INFO("BF server ticks: {:.1f} a second over {:.0f} s, longest gap {:.1f} ms; the tick's own work {:.2f} ms average, "
-              "{:.1f} ms longest; {} ticks of 25 ms or more, {} of 100 ms or more, {} waits of 50 ms or more between ticks{}",
-              ticks / seconds, seconds, longest_gap, work_total / ticks, work_longest, slow25, slow100, gaps50, host);
-  window = now, ticks = slow25 = slow100 = gaps50 = said = machine_stalls = 0, longest_gap = work_total = work_longest = 0;
+  // The gap below which a share of all gaps falls (a bucket's upper edge, in ms).
+  const auto gap_at = [&](double share) {
+    uint64_t total = 0, seen = 0;
+    for (uint32_t c : gaps) total += c;
+    for (size_t i = 0; i < gaps.size(); ++i)
+      if ((seen += gaps[i]) >= share * double(total)) return double(i + 1) / 4.0;
+    return longest_gap;
+  };
+  REXLOG_INFO("BF server ticks: {:.1f} a second over {:.0f} s, longest gap {:.1f} ms; gaps p50 {:.2f} p99 {:.2f} p99.9 {:.2f} ms, "
+              "{} a tick late; the tick's work {:.2f} ms average ({:.2f} of it ours: bots, balance, rules), {:.1f} ms longest "
+              "({:.1f} ours); {} ticks of 25 ms or more, {} of 100 ms or more, {} waits of 50 ms or more between ticks{}",
+              ticks / seconds, seconds, longest_gap, gap_at(0.5), gap_at(0.99), gap_at(0.999), missed, work_total / ticks,
+              ours_total / ticks, work_longest, ours_longest, slow25, slow100, gaps50, host);
+  g_window_work_ms.store(work_total / ticks, std::memory_order_relaxed);
+  if (g_window_count.fetch_add(1, std::memory_order_release) % 10 == 1)
+    if (const std::string mem = GuestMemoryText(); !mem.empty()) REXLOG_INFO("BF server memory: {}", mem);
+  window = now, ticks = slow25 = slow100 = gaps50 = said = machine_stalls = missed = 0;
+  longest_gap = work_total = work_longest = ours_total = ours_longest = 0;
+  gaps.fill(0);
 }
 
 #if defined(BF_DEV_TOOLS)
@@ -752,11 +1012,13 @@ void DevTickets(uint8_t* base) {
 REX_HOOK_RAW(sub_824123F0) {
   const auto tick_start = Clock::now();
   const bool is_server = REXCVAR_GET(server);
+#if defined(BF_DEV_TOOLS)
+  if (is_server) bf1943::DevFrameTraceTick();  // dev_call_rate.cpp: BF_DEV_FRAME_TRACE
+#endif
   const ThreadCost cost_before = is_server ? ThreadCostNow() : ThreadCost{};
   if (is_server) bf1943::TickProbeBegin();
   __imp__sub_824123F0(ctx, base);
   if (!is_server) return;
-  bf1943::TickProbeEnd();
 #if defined(BF_DEV_TOOLS)
   // BF_DEV_SERVER_SLOW=<ms> (tests): each server tick takes that much longer, as on a slow machine.
   static const double slow_ms = [] {
@@ -782,8 +1044,19 @@ REX_HOOK_RAW(sub_824123F0) {
   bf1943::InstallNullPageGuardOnce();
   bf1943::RunGameFixTest(ctx, base);  // game_fixes.cpp: BF_DEV_FIX_TEST=1, once
 #endif
-  NoteServerTick(std::chrono::duration<double, std::milli>(Clock::now() - tick_start).count(), cost_before,
-                 ThreadCostNow());
+  // The tick's report once our own work below is done too, whichever way it returns.
+  bf1943::InstallNullPageGuardOnce();
+  const auto ours_start = Clock::now();
+  struct Note {
+    Clock::time_point start, ours;
+    ThreadCost before;
+    ~Note() {
+      bf1943::TickProbeEnd();  // the probe (BF_TICK_PROBE) watches the whole tick, ours too (bots, rules)
+      const auto end = Clock::now();
+      NoteServerTick(std::chrono::duration<double, std::milli>(end - start).count(),
+                     std::chrono::duration<double, std::milli>(end - ours).count(), before, ThreadCostNow());
+    }
+  } note{tick_start, ours_start, cost_before};
   bf1943::ModernModeTick(base);
   bf1943::GmHostStart();
   bf1943::ServerStatsTick();
@@ -802,6 +1075,18 @@ REX_HOOK_RAW(sub_824123F0) {
     if (!g.started_logged) {
       g.started_logged = true, g.first_tick = now;
       WriteCurrent(g.levels[0]);
+      StartEventsLocked(g.levels[0]);  // Reborn Operations: the first round's time
+    }
+    // Reborn Operations: once a second, whether a player is on (bots.cpp counts them; a server without bots says not
+    // known, and its rounds count as played), for the rounds nobody played.
+    if (g.events && now - g.sampled >= std::chrono::seconds(1)) {
+      const double step = g.sampled == Clock::time_point{} ? 0.0 : std::min(5.0, std::chrono::duration<double>(now - g.sampled).count());
+      g.sampled = now;
+      if (!g.round_over) {
+        const int humans = bf1943::BotsHumansNow();
+        g.round_seconds += step;
+        if (humans != 0) g.human_seconds += step;
+      }
     }
 #if defined(BF_DEV_TOOLS)
     // BF_DEV_ROTATE_AFTER=<s> (tests): the next level that long after the server's first tick, as if a round ended.
@@ -814,9 +1099,24 @@ REX_HOOK_RAW(sub_824123F0) {
         now - g.first_tick > std::chrono::milliseconds(int64_t(dev_after * 1000))) {
       dev_done = true, g.pending = true, g.due = now;
     }
+    // BF_DEV_ROTATE_EVERY=<s> (tests, Reborn Operations' round changes): the next level every <s> seconds after the
+    // last level change (or the first tick), as if a round ended then, after bf_round_end_delay. The game's own round
+    // end (its end screen) does not run; the level change and its rotation pair do.
+    static const double dev_every = [] {
+      const char* v = std::getenv("BF_DEV_ROTATE_EVERY");
+      return v && *v ? std::atof(v) : -1.0;
+    }();
+    if (dev_every > 0 && !g.pending) {
+      const auto from = std::max(g.first_tick, g.changed_at);
+      if (now - from > std::chrono::milliseconds(int64_t(dev_every * 1000))) {
+        g.pending = true, g.round_over = true;
+        g.due = now + std::chrono::milliseconds(int64_t(std::max(0.0, REXCVAR_GET(bf_round_end_delay)) * 1000));
+        REXLOG_INFO("BF rotation: BF_DEV_ROTATE_EVERY: the round counts as over; {} next", NextSaid());
+      }
+    }
 #endif
     if (!g.pending || now < g.due) return;
-    next = g.levels[(g.index + 1) % g.levels.size()];
+    next = NextLevelLocked();
   }
   // The name first: the game's own restart was held, so without this change the server would stay on the end of
   // round screen (no guest memory: tried again on the next tick).
@@ -827,7 +1127,7 @@ REX_HOOK_RAW(sub_824123F0) {
     if (!g.pending) return;
     g.pending = false;
     g.changed_from = g.levels[g.index % g.levels.size()], g.changed_at = Clock::now();
-    g.index = (g.index + 1) % g.levels.size();
+    AdvanceLocked();  // Reborn Operations: the new pair to rotation_event.txt as the load starts
   }
   PPCContext call = ctx;
   call.r3.u64 = name;
@@ -842,3 +1142,75 @@ REX_HOOK_RAW(sub_824123F0) {
   REXLOG_INFO("BF rotation: changing level to {} ({}), the pause between rounds over", TitleOf(next), next);
   WriteCurrent(next);
 }
+
+
+// A dedicated server's frame pace (srv-0486, 30 Nov 2026). The frame limit is the game timer sub_822C7388 called from
+// the main loop at 0x82397540, in its mode 1: a fixed grid (the next frame's deadline at timer+104 = the last + 1 /
+// Game.MaxFps), waited for with whole millisecond sleeps (sub_82652130) while more than 10 ms are left, and only while
+// more than 5 ms are left: with 10 ms or less left it does not wait at all. On the console something else took the rest
+// (the display); on a server the frame then starts up to 10 ms early, the game's clock (the other timer, the ticks) has
+// no tick due yet, and the frame after runs two: with 62 bots (7 ms of work a frame) 1.5 to 11% of the ticks started a
+// whole tick late (p99 gap 26 ms), Windows and Linux alike; with 8 bots (1 ms of work) almost none.
+// Here, on a server, the frame waits for its deadline: a high resolution sleep to 0.7 ms before it, then the timer's own
+// clock read until it is reached (the clock is the guest's: sub_82651F68 updates it, sub_82651FE8 is its time).
+REXCVAR_DEFINE_BOOL(bf_server_frame_pace, true, "BF1943",
+                    "Dedicated server: each frame waits for its deadline (the game's own limit leaves up to 10 ms early)");
+REX_EXTERN(sub_82651F68);
+REX_EXTERN(sub_82651FE8);
+namespace bf1943 {
+void ServerFramePace(PPCContext& ctx, uint8_t* base, uint32_t timer, uint32_t caller) {
+  if (caller != 0x82397540 || !REXCVAR_GET(server) || !REXCVAR_GET(bf_server_frame_pace) || timer < 0x10000) return;
+  const auto be32 = [&](uint32_t a) {
+    return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3];
+  };
+  if (be32(timer + 40) != 1) return;  // mode 1 only (the fixed grid)
+  const uint64_t bits = uint64_t(be32(timer + 104)) << 32 | be32(timer + 108);
+  double deadline;
+  std::memcpy(&deadline, &bits, 8);
+  PPCContext c = ctx;
+  const auto now = [&] {
+    c.r3.u64 = timer;
+    sub_82651F68(c, base);
+    c.r3.u64 = timer;
+    sub_82651FE8(c, base);
+    return c.f1.f64;
+  };
+  double left = deadline - now();
+  if (!(left > 0.0) || left > 0.02) return;  // late already, or not a frame's wait (a pause, a level load)
+  // The sleep goes to the deadline itself (1 Dec 2026: 0.7 ms short of it and a spin for the rest cost an empty server
+  // 4.4% of a core, 7.4 against 3.0 without the pace). Waking a little after it costs nothing: the grid is fixed (the
+  // next deadline is this one + 1 / MaxFps), so a late start does not add up; only an early one loses the tick.
+  static const bool stats = std::getenv("BF_DEV_PACE_STATS") != nullptr;
+  const double sleep_from = stats ? deadline - left : 0.0;
+  if (left > 0.0002) {
+    const double sleep_s = left;
+#if defined(_WIN32)
+    static thread_local HANDLE wait = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                             TIMER_ALL_ACCESS);
+    LARGE_INTEGER due;
+    due.QuadPart = -std::max<long long>(1, (long long)(sleep_s * 1e7));
+    if (wait && SetWaitableTimer(wait, &due, 0, nullptr, nullptr, FALSE))
+      WaitForSingleObject(wait, INFINITE);
+    else
+      std::this_thread::sleep_for(std::chrono::microseconds(int64_t(sleep_s * 1e6)));
+#else
+    std::this_thread::sleep_for(std::chrono::microseconds(int64_t(sleep_s * 1e6)));
+#endif
+  }
+  int spins = 0;
+  for (; spins < 100000 && deadline - now() > 0.0; ++spins) std::this_thread::yield();
+  if (stats) {
+    // BF_DEV_PACE_STATS: how late the frames start after their deadline, and how many had to spin, every 1800 frames.
+    static int frames = 0, spun = 0;
+    static double late_sum = 0, late_max = 0, waited = 0;
+    const double t = now(), late = t - deadline;
+    ++frames, spun += spins > 0, late_sum += late, late_max = std::max(late_max, late), waited += t - sleep_from;
+    if (frames >= 1800) {
+      REXLOG_INFO("BF frame pace: {} frames started {:.3f} ms after their deadline on average, {:.3f} ms the latest; "
+                  "{} spun for the rest; {:.2f} ms a frame waited",
+                  frames, late_sum / frames * 1e3, late_max * 1e3, spun, waited / frames * 1e3);
+      frames = spun = 0, late_sum = late_max = waited = 0;
+    }
+  }
+}
+}  // namespace bf1943

@@ -53,6 +53,10 @@ class IGraphicsSystem {
   ::rex::IPhysicalWriteWatch* write_watch() const { return hooks_->GetPhysicalWriteWatch(); }
   // The driver's gpu.xenos settings, for the renderer's texture cache (null before the title attaches).
   const ::rex::gpu::XenosSettings* xenos_settings() const { return hooks_->GetXenosSettings(); }
+  // The command processor's signal count and a wait for its next signal (hooks version 3; frame_rate.cpp's Direct3D
+  // throttle, bf_d3d_throttle_wait 4).
+  uint32_t signal_sequence() const { return hooks_->GetSignalSequence(); }
+  bool WaitForSignal(uint32_t seen, uint32_t timeout_us) const { return hooks_->WaitForSignal(seen, timeout_us); }
 
  private:
   const ::rex::gpu::bfnative::Hooks* hooks_;

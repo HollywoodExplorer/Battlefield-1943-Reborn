@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <fmt/format.h>
@@ -174,12 +175,86 @@ BF_TIMED_IMPORT(KeDelayExecutionThread, "sleep", 0)
 #else
 #define BF_WAIT_CALL(kind) original(ctx, base)
 #endif
+#if defined(BF_DEV_TOOLS)
+namespace bf1943::devwait {
+// BF_DEV_WAIT_CHAINS=1 (perf-0486, dev builds): who waits long in KeWaitForMultipleObjects, on what objects, and who
+// sets those objects (KeSetEvent): every 5 s the top waiter chains and setter chains. For the SDK v0.11 gap: the game's
+// waits there take 14 times longer than on SDK v0.10 (runs iostats_*).
+bool On() {
+  static const bool on = [] {
+    const char* v = std::getenv("BF_DEV_WAIT_CHAINS");
+    return v && *v == '1';
+  }();
+  return on;
+}
+std::mutex g_mutex;
+std::map<std::string, std::pair<uint64_t, double>> g_waiters, g_setters;  // chain -> count, ms
+std::map<uint32_t, int> g_watched;  // objects long waits were on
+Clock::time_point g_last = Clock::now();
+std::string Chain(const uint8_t* base, uint32_t lr, uint32_t sp, int depth) {
+  std::string chain = fmt::format("{:08X}", lr);
+  for (int i = 0; i < depth && sp; ++i) {
+    const uint32_t back = dev::SafeLoad32(base, sp);
+    if (back <= sp || back - sp > 0x100000) break;
+    chain += fmt::format(" {:08X}", dev::SafeLoad32(base, back - 8));
+    sp = back;
+  }
+  return chain;
+}
+void Flush() {
+  const auto now = Clock::now();
+  if (now - g_last < std::chrono::seconds(5)) return;
+  g_last = now;
+  auto top = [](const std::map<std::string, std::pair<uint64_t, double>>& m) {
+    std::vector<std::pair<std::string, std::pair<uint64_t, double>>> v(m.begin(), m.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+      return a.second.second + a.second.first > b.second.second + b.second.first;
+    });
+    std::string out;
+    for (size_t i = 0; i < v.size() && i < 6; ++i)
+      out += fmt::format(" || {} x {:.1f} ms: {}", v[i].second.first, v[i].second.second, v[i].first);
+    return out;
+  };
+  REXLOG_INFO("BF dev waits (5 s): long multi-object waits by chain:{}", top(g_waiters));
+  REXLOG_INFO("BF dev waits (5 s): their objects set by chain:{}", top(g_setters));
+  g_waiters.clear(), g_setters.clear();
+}
+void NoteMulti(const uint8_t* base, uint32_t lr, uint32_t sp, uint32_t count, uint32_t objects, double ms) {
+  if (!On()) return;
+  std::lock_guard lock(g_mutex);
+  if (ms >= 0.2) {
+    auto& w = g_waiters[fmt::format("[{} objs] {}", count, Chain(base, lr, sp, 7))];
+    ++w.first, w.second += ms;
+    for (uint32_t i = 0; i < count && i < 8 && g_watched.size() < 4096; ++i) ++g_watched[dev::SafeLoad32(base, objects + 4 * i)];
+  }
+  Flush();
+}
+void NoteSet(const uint8_t* base, uint32_t lr, uint32_t sp, uint32_t object) {
+  if (!On()) return;
+  std::lock_guard lock(g_mutex);
+  if (g_watched.count(object)) ++g_setters[fmt::format("obj {:08X}: {}", object, Chain(base, lr, sp, 7))].first;
+}
+}  // namespace bf1943::devwait
+#define BF_DEV_WAIT_NOTE(name)                                                                       \
+  if constexpr (std::string_view(#name) == "KeWaitForMultipleObjects")                              \
+    bf1943::devwait::NoteMulti(base, lr, sp0, a3, a4,                                               \
+                               std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+extern "C" REX_FUNC(__imp__KeSetEvent) {
+  static PPCFunc* original = RuntimeExport("__imp__KeSetEvent");
+  bf1943::devwait::NoteSet(base, uint32_t(ctx.lr), ctx.r1.u32, ctx.r3.u32);
+  original(ctx, base);
+}
+#else
+#define BF_DEV_WAIT_NOTE(name)
+#endif
 #define BF_WAIT_IMPORT(name, kind)                                                                           \
   extern "C" REX_FUNC(__imp__##name) {                                                                       \
     static PPCFunc* original = RuntimeExport("__imp__" #name);                                               \
     const uint32_t lr = uint32_t(ctx.lr);                                                                    \
+    [[maybe_unused]] const uint32_t sp0 = ctx.r1.u32, a3 = ctx.r3.u32, a4 = ctx.r4.u32;                      \
     const auto t0 = Clock::now();                                                                            \
     BF_WAIT_CALL(kind);                                                                                      \
+    BF_DEV_WAIT_NOTE(name)                                                                                   \
     bf1943::diagnostics::NoteWait(lr, std::chrono::duration<double, std::milli>(Clock::now() - t0).count()); \
   }
 BF_WAIT_IMPORT(KeWaitForSingleObject, "wait1")

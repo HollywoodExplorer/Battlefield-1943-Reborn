@@ -10,6 +10,10 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <array>
+#include <cmath>
+#include <mutex>
+#include <unordered_map>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -66,10 +70,58 @@ BF_COUNTED(5, 82522430)
 // The game timer's per frame step (sub_822C7388(timer)): mode at +40, frame time at +72 (double), time scale at
 // +88, the tick rate at +96 (doubles), ticks at +48. Logged every 5 s with BF_CALL_RATE=1: how far the ticks and
 // the frame times moved in that time.
+// BF_DEV_FRAME_TRACE=<n> (srv-0486, 30 Nov 2026: 1.5 to 4.5% of a 60 tick server's ticks started a whole tick late,
+// Windows and Linux alike): once the server has ticked for 60 s, its next n timer steps (the caller, the time it
+// waited in the step, the ticks to run) and each server tick's start (DevFrameTraceTick, server_rotation.cpp), all on
+// one clock in ms, one line each, to see where a late tick's time went.
+namespace {
+std::atomic<int64_t> g_trace_left{-1};  // lines still to write; -1: not begun
+std::chrono::steady_clock::time_point g_trace_t0{};
+long TraceLines() {
+  static const long n = [] {
+    const char* v = std::getenv("BF_DEV_FRAME_TRACE");
+    return v && *v ? std::atol(v) : 0L;
+  }();
+  return n;
+}
+double TraceMs(std::chrono::steady_clock::time_point t) {
+  return std::chrono::duration<double, std::milli>(t - g_trace_t0).count();
+}
+}  // namespace
+namespace bf1943 {
+// Each server tick's start (server_rotation.cpp's tick hook); begins the trace 60 s after the first one.
+void DevFrameTraceTick() {
+  if (!TraceLines()) return;
+  const auto now = std::chrono::steady_clock::now();
+  static const auto first = now;
+  static bool begun = false;  // once: a trace that ran out stays out (its count then goes below 0)
+  if (!begun) {
+    if (now - first < std::chrono::seconds(60)) return;
+    begun = true, g_trace_t0 = now, g_trace_left = TraceLines();
+  }
+  if (g_trace_left.fetch_sub(1) > 0) REXLOG_INFO("BF frame trace: tick at {:.3f}", TraceMs(now));
+}
+}  // namespace bf1943
+
+namespace bf1943 {
+void ServerFramePace(PPCContext& ctx, uint8_t* base, uint32_t timer, uint32_t caller);  // server_rotation.cpp
+}
 REX_EXTERN(__imp__sub_822C7388);
 REX_HOOK_RAW(sub_822C7388) {
   const uint32_t timer = ctx.r3.u32;
+  const uint32_t caller = uint32_t(ctx.lr);
+  const auto trace_in = std::chrono::steady_clock::now();
   __imp__sub_822C7388(ctx, base);
+  bf1943::ServerFramePace(ctx, base, timer, caller);  // server_rotation.cpp: a dedicated server's frame waits its deadline
+  if (TraceLines() && g_trace_left.load() > 0 && g_trace_left.fetch_sub(1) > 0) {
+    const auto out = std::chrono::steady_clock::now();
+    const auto be32 = [&](uint32_t a) {
+      return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3];
+    };
+    REXLOG_INFO("BF frame trace: timer {:08X} from {:08X} in {:.3f} out {:.3f} (waited {:.3f}), ticks {} to {}", timer,
+                caller, TraceMs(trace_in), TraceMs(out), TraceMs(out) - TraceMs(trace_in), be32(timer + 52),
+                be32(timer + 48));
+  }
   if (!RateOn()) return;
   auto u32 = [&](uint32_t a) {
     return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3];
@@ -136,5 +188,93 @@ bool DevClientUpdate(PPCContext& ctx, uint8_t* base) {
 
 BF_COUNTED(8, 827899A8)
 BF_COUNTED(9, 828B57F0)
+
+// BF_DEV_NETTIME=<seconds>: the network clock's update (sub_82763BE0(clock r3, f1)), from that many seconds after its
+// first call, 1,500 calls: the wall time, f1, the clock's time (+0x54), its step (+0x58), the offset to the server's
+// time (+0x5C), the server time it estimates (+0x88) and that estimate's step (+0x94), and its flags (+0x84 to +0x86,
+// +0xC4). Remote players are placed at that estimate: does it run at the wall clock's speed at 60 ticks?
+REX_EXTERN(__imp__sub_82763BE0);
+REX_HOOK_RAW(sub_82763BE0) {
+  static const double start = [] {
+    const char* v = std::getenv("BF_DEV_NETTIME");
+    return v && *v ? std::atof(v) : -1.0;
+  }();
+  if (start < 0) return __imp__sub_82763BE0(ctx, base);
+  const uint32_t c = ctx.r3.u32;
+  const double f1 = ctx.f1.f64;
+  __imp__sub_82763BE0(ctx, base);
+  static const auto first = std::chrono::steady_clock::now();
+  static std::atomic<int> lines{0};
+  const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - first).count();
+  if (!c || t < start || lines.fetch_add(1) >= 1500) return;
+  auto f = [&](uint32_t o) {
+    const uint8_t* p = base + c + o;
+    const uint32_t u = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+    float v;
+    std::memcpy(&v, &u, 4);
+    return double(v);
+  };
+  REXLOG_INFO("BF net clock {:08X}: t {:.4f} f1 {:.5f} time {:.4f} step {:.5f} offset {:.5f} server {:.4f} sstep {:.5f} "
+              "flags {} {} {} {}",
+              c, t, f1, f(0x54), f(0x58), f(0x5C), f(0x88), f(0x94), base[c + 0x84], base[c + 0x85], base[c + 0x86],
+              base[c + 0xC4]);
+}
+
+// BF_DEV_SETXF=<seconds>: an entity's transform being set (sub_822A7F30(entity r3, matrix r4, r5)), from that many
+// seconds after its first call, the next 30,000 calls that move the entity over 1 mm since its last: the caller, the
+// client's tick and update, whether inside the client's tick, and the new and old position. Who places remote soldiers
+// between network updates, and with what step (the 0.82 speed at 60 ticks)?
+namespace bf1943 {
+uint64_t ClientTicks();    // vehicle_camera.cpp
+uint64_t ClientUpdates();  // tick_blend.cpp
+extern std::atomic<bool> g_in_client_tick;  // vehicle_camera.cpp
+}  // namespace bf1943
+REX_EXTERN(__imp__sub_822A7F30);
+REX_HOOK_RAW(sub_822A7F30) {
+  static const double start = [] {
+    const char* v = std::getenv("BF_DEV_SETXF");
+    return v && *v ? std::atof(v) : -1.0;
+  }();
+  if (start < 0) return __imp__sub_822A7F30(ctx, base);
+  auto f = [&](uint32_t a) {
+    const uint8_t* p = base + a;
+    const uint32_t u = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+    float v;
+    std::memcpy(&v, &u, 4);
+    return double(v);
+  };
+  const uint32_t e = ctx.r3.u32, m = ctx.r4.u32, lr = uint32_t(ctx.lr), r5 = ctx.r5.u32;
+  static const auto first = std::chrono::steady_clock::now();
+  const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - first).count();
+  static std::atomic<int> lines{0};
+  {
+    static std::atomic<uint64_t> calls{0}, after{0};
+    static std::atomic<int64_t> said{0};
+    ++calls;
+    if (t >= start) ++after;
+    const int64_t sec = int64_t(t);
+    int64_t was = said.load();
+    if (sec - was >= 5 && said.compare_exchange_strong(was, sec))
+      REXLOG_INFO("BF setxf: {} calls, {} after {:.0f} s, {} lines", calls.load(), after.load(), start, lines.load());
+  }
+  if (e && m && t >= start && lines.load() < 30000) {
+    const double x = f(m + 48), y = f(m + 52), z = f(m + 56);
+    static std::mutex mu;
+    static std::unordered_map<uint32_t, std::array<double, 3>> last;
+    std::lock_guard lock(mu);
+    auto& l = last[e];
+    const double d = std::sqrt((x - l[0]) * (x - l[0]) + (y - l[1]) * (y - l[1]) + (z - l[2]) * (z - l[2]));
+    static std::atomic<int> raw{0};
+    if (raw.fetch_add(1) < 400)
+      REXLOG_INFO("BF setxf raw: e {:08X} lr {:08X} r5 {:X} tick {} in {} pos {:.4f} {:.4f} {:.4f} d {:.4f}", e, lr, r5,
+                  bf1943::ClientTicks(), bf1943::g_in_client_tick.load(std::memory_order_relaxed) ? 1 : 0, x, y, z, d);
+    if (d > 0.001 && d < 5.0 && lines.fetch_add(1) < 30000)
+      REXLOG_INFO("BF setxf: e {:08X} lr {:08X} r5 {:X} tick {} update {} in {} t {:.4f} pos {:.4f} {:.4f} {:.4f} d {:.4f}", e,
+                  lr, r5, bf1943::ClientTicks(), bf1943::ClientUpdates(),
+                  bf1943::g_in_client_tick.load(std::memory_order_relaxed) ? 1 : 0, t, x, y, z, d);
+    l = {x, y, z};
+  }
+  __imp__sub_822A7F30(ctx, base);
+}
 
 #endif  // BF_DEV_TOOLS

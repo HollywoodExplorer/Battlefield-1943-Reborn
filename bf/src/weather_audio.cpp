@@ -458,6 +458,10 @@ std::shared_ptr<const Wave> Want(int sound) {
   g_mix.loading[sound] = true;
   const fs::path path = g_mix.dir / kFiles[sound];
   std::thread([sound, path] {
+    // perf-0486 (30 Nov 2026): at low priority. A loop takes 0.3 to 0.7 s of a core to decode, asked for in play (the
+    // rain when the storm arrives); on a 2 or 4 core PC that decode took the game's threads' time slices (slow frames
+    // at the storm's start). The sound is silent until it is ready anyway.
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
     auto w = std::make_shared<Wave>();
     const auto from = std::chrono::steady_clock::now();
     const bool ok = DecodeMp3(path, *w);

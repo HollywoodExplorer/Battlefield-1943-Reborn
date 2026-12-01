@@ -51,6 +51,8 @@
 #include "account_key.h"
 #include "compat/cvar_bridge.h"
 #include "audio_devices.h"
+#include "briefing_audio.h"  // the "Two ways to play" page's voice-over (game_menu_briefing.inc)
+#include "voiceover_audio.h"  // the first start's narrator (game_menu_voiceover.inc)
 #include "capture_points.h"
 #include "clan_tags.h"
 #include "display_modes.h"
@@ -58,6 +60,7 @@
 #include "game_install.h"
 #include "achievement_toast.h"  // the achievement popup, the pictures (game_menu_progress.inc)
 #include "reborn_achievements.h"  // Reborn's own achievements (NoteRebornAchievements)
+#include "lang.h"
 #include "launcher_kit.h"
 #include "private_match.h"
 #include "regions.h"
@@ -184,7 +187,7 @@ struct UpscalerModeInfo {
   double ratio;
 };
 constexpr UpscalerModeInfo kUpscalerModes[] = {
-    {"native", "Native", 1.0}, {"quality", "Quality", 1.5}, {"balanced", "Balanced", 1.7}, {"performance", "Performance", 2.0}};
+    {"native", N_("Native"), 1.0}, {"quality", N_("Quality"), 1.5}, {"balanced", N_("Balanced"), 1.7}, {"performance", N_("Performance"), 2.0}};
 double UpscalerRatio(const std::string& mode) {
   for (const auto& m : kUpscalerModes)
     if (mode == m.value) return m.ratio;
@@ -224,29 +227,29 @@ const std::vector<GraphicsPreset>& GraphicsPresets() {
   // Since hotfix 0.4.8.1 (install_defaults 9) Transparent edges is Smooth and Animation smoothing off on every preset and
   // for everyone (0.4.8 had Original, install_defaults 8).
   static const std::vector<GraphicsPreset> kPresets = {
-      {"Potato",
+      {N_("Potato"),
        {{"bf_post_aa", "off"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "0"}, {"native_ao_mode", "0"},
         {"native_gi_mode", "0"}, {"native_grass_radius", "45.000000"}, {"native_x_renderer_hd_textures", "false"},
         {"native_x_renderer_soft_shadows", "off"}, {"native_x_renderer_reflections", "false"}}},
-      {"Low",
+      {N_("Low"),
        {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "2"}, {"native_ao_mode", "0"},
         {"native_gi_mode", "0"}, {"native_grass_radius", "45.000000"}, {"native_x_renderer_hd_textures", "false"},
         {"native_x_renderer_soft_shadows", "off"}, {"native_x_renderer_reflections", "false"}}},
-      {"Medium",
+      {N_("Medium"),
        {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "4"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "1"}, {"native_gi_mode", "1"}, {"native_gi_quality", "1"}, {"native_gi_distance", "1"},
         {"native_grass_radius", "180.000000"}, {"native_x_renderer_soft_shadows", "off"},
         {"native_x_renderer_reflections", "false"}}},
-      {"High",
+      {N_("High"),
        {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "2.000000"}, {"anisotropic_override", "5"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "2"}, {"native_gi_mode", "1"}, {"native_gi_quality", "2"}, {"native_gi_distance", "2"},
         {"native_grass_radius", "1440.000000"}, {"native_x_renderer_soft_shadows", "soft"},
         {"native_x_renderer_reflections", "true"}}},
-      {"Ultra",
+      {N_("Ultra"),
        {{"native_x_renderer_antialiasing", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "4.000000"}, {"anisotropic_override", "5"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "3"}, {"native_gi_mode", "1"}, {"native_gi_quality", "3"}, {"native_gi_distance", "3"},
@@ -640,22 +643,41 @@ enum class Page {
   kCredits,       // the credits (CreditsPage), from Help
   kSetup, kName, kShaders, kMain, kServers, kSettings, kJoining, kPause, kLeaving,
   kSetupSettings, kPrompts, kVoice, kAllSet, kHome, kProjects, kReport, kStarting, kUpdate,
-  kModes  // the server type page before the server browser and Quick Play (ModesPage, game_menu_modes.inc)
+  kModes,  // the server type page before the server browser and Quick Play (ModesPage, game_menu_modes.inc)
+  kLanguage,  // the first start's language page, before the game files (LanguagePage, game_menu_language.inc)
+  kBriefing   // "Two ways to play": the first start's step 8, and once before Quick Play and Server Browser (game_menu_briefing.inc)
 };
 
 #if defined(_WIN32)
 // The first start's pickers: the player's package file, or a folder (a console drive's, or an unpacked game). Each
 // picker is owned by our window (`owner`, its HWND): in front of it, and the focus back to it when the picker closes
 // (GameMenu::Pick).
+// UTF-8 (our translated text, lang.h) as Windows' UTF-16.
+std::wstring Wide(const std::string& s) {
+  if (s.empty()) return {};
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+  return w;
+}
+// A file dialog's filter: (shown name, pattern) pairs, each ended by a NUL, the list by another.
+std::wstring Filter(std::initializer_list<std::pair<std::string, const wchar_t*>> parts) {
+  std::wstring f;
+  for (const auto& [name, pattern] : parts) f += Wide(name), f += L'\0', f += pattern, f += L'\0';
+  return f + L'\0';
+}
 fs::path BrowseForPackage(void* owner) {
   wchar_t file[MAX_PATH] = L"";
   OPENFILENAMEW ofn{};
   ofn.lStructSize = sizeof(ofn);
   ofn.hwndOwner = static_cast<HWND>(owner);
-  ofn.lpstrFilter = L"Battlefield 1943 package (any file)\0*.*\0Unpacked game (default.xex)\0default.xex\0";
+  const std::wstring filter = Filter({{TR("Battlefield 1943 package (any file)"), L"*.*"},
+                                      {TR("Unpacked game (default.xex)"), L"default.xex"}});
+  const std::wstring title = Wide(TR("Select your Battlefield 1943 package (in 5841097E\\000D0000)"));
+  ofn.lpstrFilter = filter.c_str();
   ofn.lpstrFile = file;
   ofn.nMaxFile = MAX_PATH;
-  ofn.lpstrTitle = L"Select your Battlefield 1943 package (in 5841097E\\000D0000)";
+  ofn.lpstrTitle = title.c_str();
   ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
   return GetOpenFileNameW(&ofn) ? fs::path(file) : fs::path();
 }
@@ -666,7 +688,7 @@ fs::path BrowseForFolder(void* owner) {
     DWORD options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dialog->SetTitle(L"Select the folder that holds your Battlefield 1943");
+    dialog->SetTitle(Wide(TR("Select the folder that holds your Battlefield 1943")).c_str());
     if (SUCCEEDED(dialog->Show(static_cast<HWND>(owner)))) {
       IShellItem* item = nullptr;
       if (SUCCEEDED(dialog->GetResult(&item))) {
@@ -685,10 +707,13 @@ fs::path BrowseForHdPack(void* owner) {
   OPENFILENAMEW ofn{};
   ofn.lStructSize = sizeof(ofn);
   ofn.hwndOwner = static_cast<HWND>(owner);
-  ofn.lpstrFilter = L"Battlefield 1943 Reborn HD texture pack (*.bfhd)\0*.bfhd\0Any file\0*.*\0";
+  const std::wstring filter = Filter({{TR("Battlefield 1943 Reborn HD texture pack (*.bfhd)"), L"*.bfhd"},
+                                      {TR("Any file"), L"*.*"}});
+  const std::wstring title = Wide(TR("Select the HD texture pack"));
+  ofn.lpstrFilter = filter.c_str();
   ofn.lpstrFile = file;
   ofn.nMaxFile = MAX_PATH;
-  ofn.lpstrTitle = L"Select the HD texture pack";
+  ofn.lpstrTitle = title.c_str();
   ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
   return GetOpenFileNameW(&ofn) ? fs::path(file) : fs::path();
 }
@@ -738,6 +763,12 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         game_dir_(std::move(game_dir)) {
     settings_.path = std::move(settings_path);
     settings_.Load();
+    // Our menus in the player's language (lang.h): the game's own setting, user_language (1 English when never set).
+    {
+      const std::string ul = settings_.Get("cvar.user_language", "");
+      const int v = ul.empty() ? std::atoi(rex::cvar::GetFlagByName("user_language").c_str()) : std::atoi(ul.c_str());
+      lang::SetCurrent(v >= 1 && v <= 6 ? lang::FromGameValue(v) : lang::Lang::kEnglish);
+    }
     MigrateInvert041();
     MigrateAirLook048();
     RefreshGameFlipY();
@@ -1118,7 +1149,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       // window closes (TekRantGaming, 16 Nov 2026).
       const bool want = our_menus && (Cvar("bf_menu_music") != "false" || dev_music) &&
                         !(news_open_ && !news_muted_ && news::VideoPlaying()) && !(tutorial_open_ && news::VideoPlaying());
-      SetMusicGain(MenuMusicGain());  // before any music starts (the startup cards' too: IntroPage)
+      // The briefing's voice-over stops when its page is left by any other way than its own buttons; the first
+      // start's narrator follows the screen on show (game_menu_voiceover.inc). Under either voice the music is
+      // faded out to silence and brought back smoothly after (MusicDuck).
+      if (page_ != Page::kBriefing && briefing_started_) BriefingStop();
+      VoiceFrame();
+      const bool voice = voiceover::Active() || (page_ == Page::kBriefing && briefing_sound_ && !briefing_done_);
+      SetMusicGain(MenuMusicGain() * MusicDuck(voice));  // before any music starts (the startup cards' too: IntroPage)
       PlayMenuMusic(UserDir() / "cache" / "extracted" / "music" / "menu.wav", want);
     }
     NotePresence();  // Discord Rich Presence, the menu open or not
@@ -1187,7 +1224,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
           menu_error_.clear();
           ShowNotice(n, "Quick Play");
         } else if (!QuickJoin()) {
-          menu_error_ = list_.reachable() ? QuickNoRoom() : "The servers do not answer. Check your internet connection.";
+          menu_error_ = list_.reachable() ? QuickNoRoom() : TR("The servers do not answer. Check your internet connection.");
           menu_error_at_ = MenuTime();
         }
       } else if (MenuTime() > quick_waiting_) {
@@ -1196,7 +1233,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
           menu_error_.clear();
           ShowNotice(n, "Quick Play");
         } else {
-          menu_error_ = "The servers do not answer. Check your internet connection.", menu_error_at_ = MenuTime();
+          menu_error_ = TR("The servers do not answer. Check your internet connection."), menu_error_at_ = MenuTime();
         }
       }
     }
@@ -1316,9 +1353,11 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const bool shader_page = page_ == Page::kShaders;
     if (shader_page && news_open_) news::VideoHide();
     if (tutorial_open_ && page_ != Page::kSetup) CloseTutorial("the game files page left");
+    StatsWarnTick();  // the playtest's stats warning, raised as a stats page opens (game_menu_progress.inc)
     const bool over_popup =
         !shader_page && (update_popup_ || whats_new_open_ || own_popup_ || tick_popup_ || pw_popup_ || exp_popup_ ||
-                         ping_popup_ || new_version_popup_ || notice_popup_ || news_open_ || queue_popup_ || tutorial_open_);
+                         ping_popup_ || new_version_popup_ || notice_popup_ || news_open_ || queue_popup_ || tutorial_open_ ||
+                         server_outdated_popup_ || stats_warn_popup_);
     const Input popup_in = in;
     const bool popup_down = io.MouseDown[0];
     const ImVec2 popup_delta = io.MouseDelta;
@@ -1338,6 +1377,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         case Page::kHelp: HelpPage(d, io, in); break;
         case Page::kControls: ControlsPage(d, io, in); break;
         case Page::kCredits: CreditsPage(d, io, in); break;
+        case Page::kLanguage: LanguagePage(d, io, in); break;
         case Page::kSetup: FilesPage(d, io, in); break;
         case Page::kName: AccountPage(d, io, in); break;
         case Page::kShaders: ShadersPage(d, io, in); break;
@@ -1345,6 +1385,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         case Page::kPrompts: PromptsA1Page(d, io, in); break;
         case Page::kVoice: VoicePage(d, io, in); break;
         case Page::kAllSet: ReadyPage(d, io, in); break;
+        case Page::kBriefing: BriefingPage(d, io, in); break;
         case Page::kHome: MenuPage(d, io, in); break;
         case Page::kProjects: ProjectsPage(d, io, in); break;
         case Page::kReport: ReportPage(d, io, in); break;
@@ -1367,6 +1408,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       io.MouseDown[0] = popup_down, io.MouseDelta = popup_delta, io.MouseWheel = popup_wheel;
       if (update_popup_) UpdatePopup(d, io, popup_in);
       else if (notice_popup_) NoticePopup(d, io, popup_in);
+      else if (server_outdated_popup_) ServerOutdatedPopup(d, io, popup_in);
       else if (queue_popup_) QueuePopup(d, io, popup_in);
       else if (new_version_popup_) NewVersionPopup(d, io, popup_in);
       else if (own_popup_) OwnBackendPopup(d, io, popup_in);
@@ -1374,6 +1416,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       else if (ping_popup_) FarServerPopup(d, io, popup_in);
       else if (tick_popup_) TickPopup(d, io, popup_in);
       else if (pw_popup_) PasswordPopup(d, io, popup_in);
+      else if (stats_warn_popup_) StatsWarnPopup(d, io, popup_in);
       else if (whats_new_open_) WhatsNewPopup(d, io, popup_in);
       else if (news_open_) NewsPopup(d, io, popup_in);
       else if (tutorial_open_) TutorialPopup(d, io, popup_in);
@@ -1776,7 +1819,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddRectFilled(ImVec2(a.x, b.y - 2 * px), ImVec2(b.x, b.y), kBfLine);
     const float h = b.y - a.y;
     const ImU32 ink = sel ? kBfGreenInk : ours_disabled ? kBfFaint : kBfInk;
-    if (BfLetters()) {
+    if (BfLetters() && !lang::NeedsWideFont(t)) {
       const float cap = 42 * px;
       BfText(d, ImVec2(a.x + 22 * px, a.y + (h - cap) * 0.5f), cap, ink, t);
     } else {
@@ -1866,10 +1909,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddRect(a, b, IM_COL32(30, 30, 30, 255), 0, 0, 1.5f);
   }
 
-  static std::string Upper(std::string t) {
-    for (char& c : t) c = char(std::toupper(static_cast<unsigned char>(c)));
-    return t;
-  }
+  // Capitals in any of our languages (é -> É, ß -> SS; Japanese as it is): lang.h.
+  static std::string Upper(const std::string& t) { return lang::Upper(t); }
 
   // Before BF's menu scene is up (its films and title): a plain backdrop in its colours, with the name.
   void BfBootBackdrop(ImDrawList* d, ImGuiIO& io) {
@@ -1895,6 +1936,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     setup_dir_ = std::move(game_dir);
     setup_done_ = std::move(done);
     page_ = Page::kSetup, row_ = 0, open_ = true, pre_game_ = true;
+    // The language page first, once (TekRantGaming, 1 Dec 2026): until a language was confirmed there or in Settings.
+    if (settings_.Get("language_chosen", "") != "1") BeginLanguagePage();
   }
   // The launcher before the game (TekRantGaming, 8 Nov evening: "When the launcher is opened the game is not to be loaded in
   // the background"): bf1943_app.h holds the runtime's start (OnFinalizePaths) and hands the start here; the setup or
@@ -2209,13 +2252,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // height): BF's eight rows in its order, with Server browser under Quick match and PC settings under Help &
   // options. Quick match is ours (the busiest server with room, as BF's would).
   static constexpr ListItem kMainItems[] = {
-      {"QUICK MATCH", 0, Does::kOurs},          {"SERVER BROWSER", -1, Does::kOurs},
-      {"JOIN MATCH WITH FRIENDS", 1, Does::kScreenThenOk},
-      {"CUSTOM MATCH", -1, Does::kOurs},
-      {"STATS & AWARDS", 3, Does::kScreen},
-      {"PC SETTINGS", -1, Does::kOurs},         {"ACHIEVEMENTS", 5, Does::kNothing},
-      {"LEADERBOARDS", 6, Does::kScreen},       {"HELP", -1, Does::kOurs},
-      {"RETURN TO GAME LIBRARY", 7, Does::kScreen}};
+      {N_("QUICK MATCH"), 0, Does::kOurs},          {N_("SERVER BROWSER"), -1, Does::kOurs},
+      {N_("JOIN MATCH WITH FRIENDS"), 1, Does::kScreenThenOk},
+      {N_("CUSTOM MATCH"), -1, Does::kOurs},
+      {N_("STATS & AWARDS"), 3, Does::kScreen},
+      {N_("PC SETTINGS"), -1, Does::kOurs},         {N_("ACHIEVEMENTS"), 5, Does::kNothing},
+      {N_("LEADERBOARDS"), 6, Does::kScreen},       {N_("HELP"), -1, Does::kOurs},
+      {N_("RETURN TO GAME LIBRARY"), 7, Does::kScreen}};
   // A main menu row by its name (the pages that go back to it).
   static int MainRowOf(const char* name) {
     for (int i = 0; i < int(std::size(kMainItems)); ++i)
@@ -2224,10 +2267,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   }
   // The pause (TekRantGaming's pick: BF's own list as it is, PC settings added under its last row).
   static constexpr ListItem kPauseItems[] = {
-      {"MY SQUAD", 0, Does::kScreen},       {"SCOREBOARD", 1, Does::kScreenThenGame},
-      {"HELP & OPTIONS", 2, Does::kHelp},    {"LEADERBOARDS", 3, Does::kScreen},
-      {"ACHIEVEMENTS", 4, Does::kNothing},  {"EXIT GAME", 5, Does::kLeave},
-      {"SUICIDE", 6, Does::kQuestion},      {"PC SETTINGS", -1, Does::kOurs}};
+      {N_("MY SQUAD"), 0, Does::kScreen},       {N_("SCOREBOARD"), 1, Does::kScreenThenGame},
+      {N_("HELP & OPTIONS"), 2, Does::kHelp},    {N_("LEADERBOARDS"), 3, Does::kScreen},
+      {N_("ACHIEVEMENTS"), 4, Does::kNothing},  {N_("EXIT GAME"), 5, Does::kLeave},
+      {N_("SUICIDE"), 6, Does::kQuestion},      {N_("PC SETTINGS"), -1, Does::kOurs}};
   static constexpr int kPauseSettings = 7;
 
   // BF's row `it.bf_row`: its selection moved there from where it is (BF keeps it), then A. Returns the presses.
@@ -2276,10 +2319,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // the menus' unit (one pixel of a 1080 high window).
   static void FlyingNotice(ImDrawList* d, ImVec2 tr, float w, float u) {
     const kit::Fonts& f = kit::GetFonts();
-    const std::string label = "PLAYTEST NOTICE";
-    const std::string heading = "NEW: PLANES FLY WITH THE MOUSE";
-    const std::string body = "The mouse moves the stick: left and right roll, back and forward pitch. A and D are the "
-                             "rudder. Tell us how it feels.";
+    const std::string label = TR("PLAYTEST NOTICE");
+    const std::string heading = TR("NEW: PLANES FLY WITH THE MOUSE");
+    const std::string body = TR("The mouse moves the stick: left and right roll, back and forward pitch. A and D are "
+                             "the rudder. Tell us how it feels.");
     const float pad = 24 * u, x = tr.x - w + 6 * u + pad, tw = w - 6 * u - 2 * pad;
     // The heading on one line: smaller when the box is narrow.
     const float k = std::min(1.0f, tw / std::max(1.0f, kit::SpacedWidth(f.ui_bold, 27 * u, heading, 2 * u)));
@@ -2326,8 +2369,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddRectFilled(ImVec2(cx1, 0), ImVec2(cx1 + 2 * u, sz.y), IM_COL32(201, 183, 122, 110));
     kit::Brand(d, ImVec2(cx0, 58 * u), u * 0.9f);
     const float hy = 150 * u;
-    kit::Spaced(d, f.typed, 20 * u, ImVec2(cx0, hy), kit::kKhakiDim, "PACIFIC THEATRE, 1943", 4 * u);
-    Text(d, f.stencil, 88 * u, ImVec2(cx0 - 4 * u, hy + 24 * u), kit::kCream, "MULTIPLAYER");
+    kit::Spaced(d, f.typed, 20 * u, ImVec2(cx0, hy), kit::kKhakiDim, TR("PACIFIC THEATRE, 1943"), 4 * u);
+    Text(d, f.stencil, 88 * u, ImVec2(cx0 - 4 * u, hy + 24 * u), kit::kCream, TR("MULTIPLAYER"));
     d->AddRectFilled(ImVec2(cx0, hy + 126 * u), ImVec2(cx0 + 64 * u, hy + 132 * u), kit::kStamp);
     const float ry = hy + 168 * u, rh = 62 * u;
     int clicked = -1;
@@ -2346,48 +2389,48 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       d->AddRectFilled(ImVec2(cx0, b.y - 1 * u), ImVec2(cx1 - 40 * u, b.y), IM_COL32(201, 183, 122, 30));
       kit::Spaced(d, f.typed, 15 * u, ImVec2(cx0, a.y + 23 * u), sel ? kit::kStamp : kit::kKhakiDim,
                   fmt::format("{:02d}", i + 1), 2 * u);
-      const std::string name = std::string(it.name) == "PC SETTINGS" ? "SETTINGS"
-                               : std::string(it.name) == "RETURN TO GAME LIBRARY" ? "QUIT GAME" : it.name;
+      const std::string name = std::string(it.name) == "PC SETTINGS" ? TR("SETTINGS")
+                               : std::string(it.name) == "RETURN TO GAME LIBRARY" ? TR("QUIT GAME") : TR(it.name);
       kit::Spaced(d, f.ui_bold, 33 * u, ImVec2(cx0 + 52 * u, a.y + 13 * u),
                   waits ? kit::kKhakiDim : sel ? kit::kCream : kit::kKhakiText, name, 3 * u);
     }
     // The selected row's card, at the right, and the backend's numbers.
     static const std::map<std::string, const char*> kAbout = {
-        {"QUICK MATCH", "Straight into the busiest server with room."},
-        {"SERVER BROWSER", "Every Reborn and community server: maps, players and ping."},
-        {"JOIN MATCH WITH FRIENDS", "The game's own friends list and invitations."},
-        {"CUSTOM MATCH", "Host a match on this PC for you and your friends: pick the map, then play. Friends "
-                                 "join it by Direct connect."},
-        {"STATS & AWARDS", "Your service record: rank, awards and best rounds."},
-        {"HELP & OPTIONS", "The game's controls, its own settings and how to play."},
-        {"PC SETTINGS", "Display, graphics, audio, controls (the game's own options with them) and gameplay."},
-        {"ACHIEVEMENTS", "The game's achievements, and Reborn's own."},
-        {"LEADERBOARDS", "Where you stand among every player."},
-        {"HELP", "The game's tutorial on Wake Island, its controls on foot, in vehicles and in planes, and the credits."},
-        {"RETURN TO GAME LIBRARY", "Close Battlefield 1943."}};
+        {"QUICK MATCH", N_("Straight into the busiest server with room.")},
+        {"SERVER BROWSER", N_("Every Reborn and community server: maps, players and ping.")},
+        {"JOIN MATCH WITH FRIENDS", N_("The game's own friends list and invitations.")},
+        {"CUSTOM MATCH", N_("Host a match on this PC for you and your friends: pick the map, then play. Friends "
+                                 "join it by Direct connect.")},
+        {"STATS & AWARDS", N_("Your service record: rank, awards and best rounds.")},
+        {"HELP & OPTIONS", N_("The game's controls, its own settings and how to play.")},
+        {"PC SETTINGS", N_("Display, graphics, audio, controls (the game's own options with them) and gameplay.")},
+        {"ACHIEVEMENTS", N_("The game's achievements, and Reborn's own.")},
+        {"LEADERBOARDS", N_("Where you stand among every player.")},
+        {"HELP", N_("The game's tutorial on Wake Island, its controls on foot, in vehicles and in planes, and the credits.")},
+        {"RETURN TO GAME LIBRARY", N_("Close Battlefield 1943.")}};
     {
       const ListItem& it = kMainItems[row_];
       const float w = 620 * u;
       const ImVec2 ca(sz.x * 0.95f - w, sz.y * 0.62f), cb(sz.x * 0.95f, sz.y * 0.62f + 170 * u);
       d->AddRectFilled(ca, cb, IM_COL32(15, 17, 13, 210));
       d->AddRectFilled(ca, ImVec2(ca.x + 6 * u, cb.y), kit::kStamp);
-      const std::string name = std::string(it.name) == "PC SETTINGS" ? "SETTINGS"
-                               : std::string(it.name) == "RETURN TO GAME LIBRARY" ? "QUIT GAME" : it.name;
+      const std::string name = std::string(it.name) == "PC SETTINGS" ? TR("SETTINGS")
+                               : std::string(it.name) == "RETURN TO GAME LIBRARY" ? TR("QUIT GAME") : TR(it.name);
       kit::Spaced(d, f.ui_bold, 30 * u, ImVec2(ca.x + 30 * u, ca.y + 22 * u), kit::kCream, name, 3 * u);
       const auto about = kAbout.find(it.name);
       kit::Wrapped(d, f.typed, 20 * u, ImVec2(ca.x + 30 * u, ca.y + 74 * u), kit::kKhakiText,
-                   about == kAbout.end() ? "" : about->second, w - 60 * u);
+                   about == kAbout.end() ? "" : TR(about->second), w - 60 * u);
     }
     FlyingNotice(d, ImVec2(sz.x * 0.95f, 200 * u), 620 * u, u);  // under the stamp, above the card
     const auto servers = list_.servers();
     int players = 0;
     for (const auto& sv : servers) players += sv.players;
     const ServerNotice notice = list_.notice();
-    const std::string online = !list_.asked()       ? "CONNECTING"
-                               : notice.active()    ? "SERVERS CLOSED \xC2\xB7 " + Upper(notice.title)
-                               : !list_.reachable() ? "SERVERS NOT REACHABLE"
-                               : fmt::format("{} {}  /  {} {}", servers.size(), servers.size() == 1 ? "SERVER" : "SERVERS",
-                                             players, players == 1 ? "PLAYER" : "PLAYERS");
+    const std::string online = !list_.asked()       ? TR("CONNECTING")
+                               : notice.active()    ? TRF("SERVERS CLOSED \xC2\xB7 {}", Upper(notice.title))
+                               : !list_.reachable() ? TR("SERVERS NOT REACHABLE")
+                               : fmt::format("{} {}  /  {} {}", servers.size(), servers.size() == 1 ? TR("SERVER") : TR("SERVERS"),
+                                             players, players == 1 ? TR("PLAYER") : TR("PLAYERS"));
     const float ow = kit::SpacedWidth(f.typed, 18 * u, online, 3 * u);
     d->AddCircleFilled(ImVec2(sz.x * 0.95f - ow - 22 * u, sz.y - 64 * u), 6 * u,
                        list_.reachable() ? kit::kGreenBright : kit::kStamp);
@@ -2396,10 +2439,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const float py = sz.y - 64 * u;
     float x = cx0;
     x += kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter", ImVec2(x, py), 34 * u) + 10 * u;
-    x += kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, "SELECT", 3 * u) + 34 * u;
+    x += kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, TR("SELECT"), 3 * u) + 34 * u;
     if (!SkipLauncher()) {
       x += kit::Glyph(d, PromptStyle(), kit::Button::kB, "Esc", ImVec2(x, py), 34 * u) + 10 * u;
-      kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, "HOME", 3 * u);
+      kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, TR("HOME"), 3 * u);
     }
     if (in.accept) clicked = row_;
     if (clicked < 0) return;
@@ -2470,7 +2513,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       std::ifstream in(from, std::ios::binary);
       char magic[4] = {};
       if (!in || !in.read(magic, 4) || std::memcmp(magic, "BFHD", 4) != 0) {
-        result = "Not an HD texture pack";
+        result = N_("Not an HD texture pack");
       } else {
         fs::create_directories(to.parent_path(), ec);
         const fs::path tmp = to.string() + ".part";
@@ -2489,11 +2532,11 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         }
         out.close();
         if (done != total || !out) {
-          result = "Could not copy it";
+          result = N_("Could not copy it");
           fs::remove(tmp, ec);
         } else {
           fs::rename(tmp, to, ec);
-          if (ec) result = "Could not copy it";
+          if (ec) result = N_("Could not copy it");
         }
       }
       if (result == "Imported") {
@@ -2505,7 +2548,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       }
       {
         std::lock_guard lock(state->mutex);
-        state->result = result == "Imported" ? "Imported: on at the next start" : result;
+        state->result = result == "Imported" ? N_("Imported: on at the next start") : result;
       }
       state->percent.store(-1);
     }).detach();
@@ -2544,6 +2587,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     constexpr bool join_full = false;
 #endif
     if ((sv.Tick() != 30 && sv.Tick() != 60) || (sv.players >= sv.max_players && !join_full)) return false;
+    if (sv.needs_update) return false;  // a community server not updated to this game's version yet (server_list.h)
     if (!best) return true;
     const bool own = sv.Tick() == TickRate(), best_own = best->Tick() == TickRate();
     if (own != best_own) return own;
@@ -2621,13 +2665,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const ImVec2 a = st.P(330, 180), b = st.P(950, 450);
     const std::string region = sv.region.empty() ? std::string() : " \xC2\xB7 " + Upper(sv.region);
     const char* paragraphs[] = {
-        "This server is far away from you. You may experience rubber-banding or overall poorer network performance.",
-        "For a better game, we recommend playing on a server in a region closer to where you are located."};
+        TR("This server is far away from you. You may experience rubber-banding or overall poorer network performance."),
+        TR("For a better game, we recommend playing on a server in a region closer to where you are located.")};
     {
       kit::Turn turn(d, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), -0.3f);
       kit::Paper(d, a, b, st.u);
       kit::Tape(d, ImVec2((a.x + b.x) * 0.5f, a.y), st(110), st(26), -3);
-      kit::Heading(d, st(36), ImVec2(a.x + st(30), a.y + st(26)), kit::kInk, "HIGH PING", st(1.5f), st(560));
+      kit::Heading(d, st(36), ImVec2(a.x + st(30), a.y + st(26)), kit::kInk, TR("HIGH PING"), st(1.5f), st(560));
       // The server, and its ping as the browser shows it (bars and ms).
       const float y0 = a.y + st(72);
       const float tw = kit::Spaced(d, f.typed, st(11), ImVec2(a.x + st(32), y0), kit::kStamp, Upper(sv.name) + region, st(1.5f));
@@ -2645,7 +2689,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     int clicked = -1;
     float x = a.x + st(30);
     for (int i = 0; i < 2; ++i) {
-      const char* label = i == 0 ? "Back to the list" : "Join anyway";
+      const char* label = i == 0 ? TR("Back to the list") : TR("Join anyway");
       const ImVec2 c0(x, b.y - st(70)), c1(x + st(250), b.y - st(26));
       const bool hover = ImGui::IsMouseHoveringRect(c0, c1);
       if (hover && io.MouseDelta.x + io.MouseDelta.y != 0) popup_row_ = i;
@@ -2679,39 +2723,39 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const kit::Fonts& f = kit::GetFonts();
     d->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(10, 12, 8, 190));
     const ImVec2 a = st.P(300, 150), b = st.P(980, 500);
-    const std::string first = fmt::format("You are connecting to an experimental server currently testing a {}Hz server tick rate.",
+    const std::string first = TRF("You are connecting to an experimental server currently testing a {}Hz server tick rate.",
                                           exp_popup_server_.Tick());
     std::vector<const char*> paragraphs;
     const std::string promo_from = exp_popup_server_.description.empty() ? std::string()
-                                   : "From the server: " + exp_popup_server_.description;
+                                   : TRF("From the server: {}", exp_popup_server_.description);
     if (exp_promo_) {
-      paragraphs = {"This server is run by a member of our community. It's in good standing, so we've listed it with ours "
-                    "on the Reborn tab as a Trusted Community Server.",
-                    "If you run into any problems, let the server's owner know, or tell us on Discord."};
+      paragraphs = {TR("This server is run by a member of our community. It's in good standing, so we've listed it "
+                    "with ours on the Reborn tab as a Trusted Community Server."),
+                    TR("If you run into any problems, let the server's owner know, or tell us on Discord.")};
       if (!promo_from.empty()) paragraphs.push_back(promo_from.c_str());
     } else if (exp_us_) {
-      paragraphs = {"US Central servers are currently playtesting a new server build. You may experience issues on this "
-                    "version.",
-                    "It is recommended you stick to the EU servers if you're looking to have a stable experience. However, "
-                    "we are actively collecting data from this US playtest.",
-                    "Once this test is concluded, you will see parity between the US servers and EU servers. Apologies for "
-                    "the inconvenience."};
+      paragraphs = {TR("US Central servers are currently playtesting a new server build. You may experience issues on "
+                    "this version."),
+                    TR("It is recommended you stick to the EU servers if you're looking to have a stable experience. "
+                    "However, we are actively collecting data from this US playtest."),
+                    TR("Once this test is concluded, you will see parity between the US servers and EU servers. "
+                    "Apologies for the inconvenience.")};
     } else {
       paragraphs = {
           first.c_str(),
-          "This server is known to have potential game breaking issues. Increasing the server tick rate introduces "
+          TR("This server is known to have potential game breaking issues. Increasing the server tick rate introduces "
           "changes to the physics engine, which is currently being decoupled from its original timing. This may cause "
-          "unexpected behaviour, physics inconsistencies, broken mechanics or other gameplay issues.",
-          "This server is available for testing and feedback purposes only. It is not representative of the stable "
-          "gameplay experience and is not recommended for normal gameplay."};
+          "unexpected behaviour, physics inconsistencies, broken mechanics or other gameplay issues."),
+          TR("This server is available for testing and feedback purposes only. It is not representative of the stable "
+          "gameplay experience and is not recommended for normal gameplay.")};
     }
     {
       kit::Turn turn(d, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), -0.3f);
       kit::Paper(d, a, b, st.u);
       kit::Tape(d, ImVec2((a.x + b.x) * 0.5f, a.y), st(110), st(26), -3);
       kit::Heading(d, st(36), ImVec2(a.x + st(30), a.y + st(26)), kit::kInk,
-                   exp_promo_ ? "TRUSTED COMMUNITY SERVER" : exp_us_ ? "US CENTRAL PLAYTEST" : "EXPERIMENTAL SERVER", st(1.5f),
-                   st(620));
+                   exp_promo_ ? TR("TRUSTED COMMUNITY SERVER") : exp_us_ ? TR("US CENTRAL PLAYTEST") : TR("EXPERIMENTAL SERVER"),
+                   st(1.5f), st(620));
       kit::Spaced(d, f.typed, st(11), ImVec2(a.x + st(32), a.y + st(72)), kit::kStamp,
                   fmt::format("{} \xC2\xB7 {} HZ", exp_popup_server_.name, exp_popup_server_.Tick()), st(1.5f));
       float y = a.y + st(98);
@@ -2723,7 +2767,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // A promoted server's "Don't show this again", above the buttons: X (F on a keyboard) or a click.
     if (exp_promo_) {
       const ImVec2 box0(a.x + st(30), b.y - st(108)), box1(box0.x + st(22), box0.y + st(22));
-      const char* label = "Don't show this again for this server";
+      const char* label = TR("Don't show this again for this server");
       const ImVec2 hit1(box1.x + st(12) + kit::TextWidth(f.ui, st(16), label), box1.y);
       d->AddRectFilled(box0, box1, kit::kPaperCard);
       d->AddRect(box0, box1, kit::kInk, 0, 0, st(2));
@@ -2743,8 +2787,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     int clicked = -1;
     float x = a.x + st(30);
     for (int i = 0; i < 2; ++i) {
-      const char* go = exp_us_ || exp_promo_ ? "Connect" : "Connect anyway";
-      const std::string label = i == 0 ? std::string(exp_us_ || exp_promo_ ? "Cancel" : "Close")
+      const char* go = exp_us_ || exp_promo_ ? TR("Connect") : TR("Connect anyway");
+      const std::string label = i == 0 ? std::string(exp_us_ || exp_promo_ ? TR("Cancel") : TR("Close"))
                                        : locked ? fmt::format("{} ({})", go, int(std::ceil(left)))
                                                 : std::string(go);
       const ImVec2 c0(x, b.y - st(70)), c1(x + st(250), b.y - st(26));
@@ -2809,7 +2853,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(10, 12, 8, 170));
     const ImVec2 a = st.P(390, 240), b = st.P(890, 460);
     kit::Paper(d, a, b, st.u);
-    kit::Spaced(d, f.typed, st(8), ImVec2(a.x + st(28), a.y + st(24)), kit::kInkSection, "THIS MATCH HAS A PASSWORD", st(2));
+    kit::Spaced(d, f.typed, st(8), ImVec2(a.x + st(28), a.y + st(24)), kit::kInkSection, TR("THIS MATCH HAS A PASSWORD"), st(2));
     kit::GameText(d, kit::GameFont::kHeadline, st(24), ImVec2(a.x + st(28), a.y + st(40)), kit::kInk, pw_server_.name);
     // the field: the keyboard types straight in
     {
@@ -2828,7 +2872,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const std::string shown = std::string(pw_text_.size(), '*') + (std::fmod(MenuTime(), 1.0) < 0.5 ? "_" : "");
     d->AddText(f.ui_bold, st(14), ImVec2(f0.x + st(10), f0.y + (f1.y - f0.y - st(14) * 1.45f) * 0.5f), kit::kInk, shown.c_str());
     kit::Wrapped(d, f.ui, st(11), ImVec2(a.x + st(28), a.y + st(134)), pw_error_.empty() ? kit::kInkFaint : kit::kRed,
-                 pw_error_.empty() ? std::string("Ask the match's host for it. Enter joins, Esc goes back.") : pw_error_,
+                 pw_error_.empty() ? std::string(TR("Ask the match's host for it. Enter joins, Esc goes back.")) : pw_error_,
                  b.x - a.x - st(56));
     const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || in.start;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) || in.back) {
@@ -2845,7 +2889,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const ServerInfo sv = pw_server_;
       Join(sv);
     } else {
-      pw_error_ = answer == 0 ? "That is not the password." : "The match's host does not answer. Try again in a moment.";
+      pw_error_ = answer == 0 ? TR("That is not the password.")
+                              : TR("The match's host does not answer. Try again in a moment.");
       pw_text_.clear();
     }
   }
@@ -2853,6 +2898,14 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // Maintenance mode (server_list.h ServerNotice): the backend refuses every join; said at once, no round trip. On a
     // LAN match's own backend the main one's notice says nothing.
     if (const ServerNotice n = list_.notice(); n.active() && own_backend_.empty()) return ShowNotice(n, sv.name);
+    // A community server that has not updated to this game's version yet (server_list.h needs_update): its pop-up,
+    // before any other question. The reservation below refuses it as well (a list from before it said so).
+    bool precheck = true;
+#if defined(BF_DEV_TOOLS)
+    // BF_DEV_NO_GATE_PRECHECK=1 (tests): neither gate asks the list's answer, so the reservation's refusal is what shows.
+    if (const char* v = std::getenv("BF_DEV_NO_GATE_PRECHECK"); v && *v == '1') precheck = false;
+#endif
+    if (precheck && sv.needs_update && own_backend_.empty()) return ShowServerOutdated(sv.name, sv.version, "the list");
     if (sv.locked && pw_passed_ != sv.gid + "@" + sv.address) {
       pw_popup_ = true, pw_server_ = sv, pw_text_.clear(), pw_error_.clear();
       return;
@@ -2870,10 +2923,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // The version gate (server_list.h): a game older than the version players need is not let in, and says so with
     // the update pop-up. Asked of the list's last answer first (no round trip), then of the reservation itself.
     std::string needs = list_.required_version();
-#if defined(BF_DEV_TOOLS)
-    // BF_DEV_NO_GATE_PRECHECK=1 (tests): the list's answer is not asked, so the reservation's refusal is what shows.
-    if (const char* v = std::getenv("BF_DEV_NO_GATE_PRECHECK"); v && *v == '1') needs.clear();
-#endif
+    if (!precheck) needs.clear();
     if (!needs.empty() && update::IsNewerVersion(needs, BfVersion())) return AskToUpdate(needs, sv.name);
     ServerNotice refusal;
     QueuePlace place;
@@ -2882,11 +2932,12 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       case ServerList::Reserved::kQueued: return EnterQueue(sv, place);  // full: a place in its queue (QueuePopup)
       case ServerList::Reserved::kOutdated: return AskToUpdate(needs, sv.name);
       case ServerList::Reserved::kRefused: return ShowNotice(refusal, sv.name);
+      case ServerList::Reserved::kServerOutdated: return ShowServerOutdated(sv.name, refusal.kind, "the reservation");
       case ServerList::Reserved::kNo:
         REXLOG_WARN("BF join: {} could not be reserved (no answer from the server list, or the server is gone)", sv.name);
-        menu_error_ = "Could not join that server: the server list did not answer. Try again in a moment.";
+        menu_error_ = TR("Could not join that server: the server list did not answer. Try again in a moment.");
         menu_error_at_ = MenuTime();
-        BrowserNote("COULD NOT JOIN: THE SERVER LIST DID NOT ANSWER");
+        BrowserNote(TR("COULD NOT JOIN: THE SERVER LIST DID NOT ANSWER"));
         return;
     }
     JoinReserved(sv);
@@ -2916,14 +2967,24 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // (TickServerLook: the world answer's flags 32 and 64), and until then, and with a host from before, as above.
     const bool player_match = sv.player_hosted || pm_hosting_ || !own_backend_.empty();
     look_join_at_ = world::Now();  // TickServerLook: answers from this server's host only
+    // Classic (TekRantGaming, 1 Dec 2026: Classic has no night or dawn, no volumetric clouds, no ground fog and no
+    // storms): a server listed as Classic keeps the original game's look and world whatever its host says (a host
+    // whose world is customised is listed as Reborn Operations: plasma.py world_is_custom).
+    look_classic_ = !player_match && !sv.RebornOperations();
+    world::SetClassicWorld(look_classic_);
     if (pm_hosting_) {
       const bool weather = PmWeatherTab() || pm_event_ != 0;
       ApplyLook(true, weather, weather ? "this PC's Custom Match or LAN, Weather on"
                                        : "this PC's Custom Match or LAN, Weather off");
     } else {
-      ApplyServerLook(player_match || sv.night || sv.daybreak, player_match ? "a Custom Match or LAN"
-                                                               : sv.night  ? "a Night Ops"
-                                                               : sv.daybreak ? "a Daybreak" : "a regular");
+      // (Reborn Operations, 1 Dec 2026: the look is the same for its night and dawn rounds; the round's time comes
+      // from the host's world, so nothing changes in the game between its rounds.)
+      ApplyServerLook(player_match || sv.RebornOperations(), player_match ? "a Custom Match or LAN"
+                                                             : sv.custom_world ? "a Reborn Operations (the host's own world)"
+                                                             : sv.reborn_ops ? (sv.night ? "a Reborn Operations (Night Ops round now)"
+                                                                                         : "a Reborn Operations (Daybreak round now)")
+                                                             : sv.night      ? "a Night Ops"
+                                                             : sv.daybreak   ? "a Daybreak" : "a regular");
     }
     joined_from_start_ = MenuDriverStage() < 2;  // its joining page shows the game's start first
     tutorial_ = false;
@@ -2951,7 +3012,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     std::string needs;
     ServerNotice refusal;
     const ServerList::Reserved answer = list_.Reserve(joined_gid_, &needs, &refusal);
-    const bool refused = answer == ServerList::Reserved::kRefused || answer == ServerList::Reserved::kOutdated;
+    const bool refused = answer == ServerList::Reserved::kRefused || answer == ServerList::Reserved::kOutdated ||
+                         answer == ServerList::Reserved::kServerOutdated;
     REXLOG_INFO("BF join: asked again signed in, {:.0f} s after the reservation: {}", MenuTime() - reserved_at_,
                 refused ? "refused" : answer == ServerList::Reserved::kYes ? "kept" : "no answer, going on");
     if (!refused) {
@@ -2966,6 +3028,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     ach_join_ = AchJoin::kNone;
     page_ = Page::kMain, row_ = 1;  // the game runs now: our main menu, the pop-up over it
     if (answer == ServerList::Reserved::kOutdated) AskToUpdate(needs, server);
+    else if (answer == ServerList::Reserved::kServerOutdated) ShowServerOutdated(server, refusal.kind, "the signed in reservation");
     else ShowNotice(refusal, server);
     return false;
   }
@@ -3024,7 +3087,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       return ShowNotice(snap.refusal, queue_server_.name);
     }
     REXLOG_WARN("BF join: the queue of {}: the server list stopped answering", queue_server_.name);
-    ShowNotice({"gone", "COULD NOT JOIN", "The server list stopped answering while you waited for a place. Try again in a moment."},
+    ShowNotice({"gone", TR("COULD NOT JOIN"),
+               TR("The server list stopped answering while you waited for a place. Try again in a moment.")},
                queue_server_.name);
   }
   void QueuePopup(ImDrawList* d, ImGuiIO& io, Input in) {
@@ -3042,16 +3106,16 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       kit::Paper(d, a, b, st.u);
       kit::Tape(d, ImVec2((a.x + b.x) * 0.5f, a.y), st(110), st(26), -3);
       float y = a.y + st(26);
-      kit::Spaced(d, f.typed, st(11), ImVec2(a.x + st(32), y), kit::kStamp, "THE SERVER LIST \xC2\xB7 SERVER FULL", st(1.5f));
+      kit::Spaced(d, f.typed, st(11), ImVec2(a.x + st(32), y), kit::kStamp, TR("THE SERVER LIST \xC2\xB7 SERVER FULL"), st(1.5f));
       y += st(22);
-      kit::Heading(d, st(40), ImVec2(a.x + st(30), y), kit::kInk, "IN QUEUE", st(1.5f), w);
+      kit::Heading(d, st(40), ImVec2(a.x + st(30), y), kit::kInk, TR("IN QUEUE"), st(1.5f), w);
       y += st(52);
       std::string name = queue_server_.name;  // one line: cut with an ellipsis when too long
       while (name.size() > 4 && kit::TextWidth(f.ui_bold, st(20), name + "...") > w) name.pop_back();
       if (name != queue_server_.name) name += "...";
       d->AddText(f.ui_bold, st(20), ImVec2(a.x + st(30), y), kit::kInkSoft, name.c_str());
       y += st(30);
-      const std::string place = fmt::format("Position {} of {}", pos, total);
+      const std::string place = TRF("Position {} of {}", pos, total);
       d->AddText(f.ui_bold, st(36), ImVec2(a.x + st(30), y), kit::kInk, place.c_str());
       // The breathing dot: the place is watched (it moves by itself).
       const float pulse = 0.5f + 0.5f * float(std::sin(MenuTime() * 3.0));
@@ -3079,7 +3143,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       y += st(34);
       const int secs = int(waited);
       kit::Wrapped(d, f.ui, st(16), ImVec2(a.x + st(30), y), kit::kInkFaint,
-                   fmt::format("You join by yourself when a place opens. Waiting {}:{:02d}.", secs / 60, secs % 60), w);
+                   TRF("You join by yourself when a place opens. Waiting {}:{:02d}.", secs / 60, secs % 60), w);
     }
     // Close, the only button (always the one picked): B or Esc, a click, or A on it.
     const ImVec2 c0(a.x + st(30), b.y - st(70)), c1(a.x + st(230), b.y - st(26));
@@ -3087,10 +3151,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddRectFilled(ImVec2(c0.x, c0.y + st(4)), ImVec2(c1.x, c1.y + st(4)), kit::kGreenShadow);
     d->AddRectFilled(c0, c1, kit::kGreen);
     const float gw = kit::Glyph(nullptr, PromptStyle(), kit::Button::kB, KeyFor(kit::Button::kB), ImVec2(0, 0), st(20), false);
-    const float tw = kit::TextWidth(f.ui_bold, st(20), "Close");
+    const float tw = kit::TextWidth(f.ui_bold, st(20), TR("Close"));
     const float x0 = (c0.x + c1.x - gw - st(8) - tw) * 0.5f;
     kit::Glyph(d, PromptStyle(), kit::Button::kB, KeyFor(kit::Button::kB), ImVec2(x0, (c0.y + c1.y) * 0.5f), st(20));
-    d->AddText(f.ui_bold, st(20), ImVec2(x0 + gw + st(8), c0.y + st(8)), IM_COL32(255, 255, 255, 255), "Close");
+    d->AddText(f.ui_bold, st(20), ImVec2(x0 + gw + st(8), c0.y + st(8)), IM_COL32(255, 255, 255, 255), TR("Close"));
     if (in.back) return LeaveQueue(device_.load() == Device::kPad ? "B" : "Esc");
     if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return LeaveQueue("a click on Close");
     if (in.accept && waited > 0.6) return LeaveQueue("A on Close");  // not the A of the join itself
@@ -3200,7 +3264,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       text = text.substr(0, colon);
     }
     if (text.empty() || port <= 0 || port > 65535) {
-      direct_error_ = "Type an address, like 203.0.113.24:18300, or a name.";
+      direct_error_ = TR("Type an address, like 203.0.113.24:18300, or a name.");
       return;
     }
     direct_error_.clear();
@@ -3279,7 +3343,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     LoadPrivateMatchChoices();
     pm_row_ = kPmHost;
     if (pre_game_) HostPrivateMatch();
-    else pm_error_ = "The LAN match could not be started. Close the game, start it again and host it first.";
+    else pm_error_ = TR("The LAN match could not be started. Close the game, start it again and host it first.");
   }
   void UseOwnBackend(const std::string& host) {
     own_backend_ = host;
@@ -3306,11 +3370,11 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   void TickPopup(ImDrawList* d, ImGuiIO& io, Input in) {
     const Stage st = StageOf(io);
     bool yes = false;
-    if (!Question(d, io, st, "RESTART TO JOIN",
-                  fmt::format("This server runs the game at {} Hz and your game is running at {} Hz. The game starts again "
+    if (!Question(d, io, st, TR("RESTART TO JOIN"),
+                  TRF("This server runs the game at {} Hz and your game is running at {} Hz. The game starts again "
                               "at the server's rate and joins it.",
                               tick_popup_server_.Tick(), TickRate()),
-                  "Cancel", "Restart and join", in, yes))
+                  TR("Cancel"), TR("Restart and join"), in, yes))
       return;
     tick_popup_ = false;
     if (!yes) return;
@@ -3337,10 +3401,17 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   bool look_on_ = false;
   bool look_day_night_ = false, look_weather_ = false;  // as last applied (ApplyLook)
   double look_join_at_ = -1;  // world::Now() at the join; -1: none to watch
+  bool look_classic_ = false;  // the joined server was listed as Classic: its look stays the original game's
   void TickServerLook() {
     if (look_join_at_ < 0) return;
     const world::Status s = world::Current();
     if (!s.answered || s.answered_at <= look_join_at_) return;
+    // Classic (1 Dec 2026): listed as Classic, or its host says so (flag 128): the original game's look, whatever
+    // else the host says (world_sync.cpp keeps its world the original game's too).
+    if (look_classic_ || s.classic) {
+      if (look_day_night_ || look_weather_) ApplyLook(false, false, "a Classic (the original game's look, locked)");
+      return;
+    }
     if (s.weather_told) {
       const bool weather = s.weather_system, day_night = weather || s.now.day_night;
       if (weather != look_weather_ || day_night != look_day_night_)
@@ -3369,17 +3440,17 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     }
     if (MenuTime() > tick_join_until_) {
       tick_join_address_.clear();
-      menu_error_ = "That server is not on the list any more. Open the server browser to see what is.";
+      menu_error_ = TR("That server is not on the list any more. Open the server browser to see what is.");
       menu_error_at_ = MenuTime();
     }
   }
   void OwnBackendPopup(ImDrawList* d, ImGuiIO& io, Input in) {
     const Stage st = StageOf(io);
     bool yes = false;
-    if (!Question(d, io, st, "RESTART TO JOIN",
-                  "This server is not on the main server list: it runs on its own backend, as LAN servers do. The game starts again to join "
-                  "it. The start after that is back on the main servers.",
-                  "Cancel", "Restart and join", in, yes))
+    if (!Question(d, io, st, TR("RESTART TO JOIN"),
+                  TR("This server is not on the main server list: it runs on its own backend, as LAN servers do. The "
+                  "game starts again to join it. The start after that is back on the main servers."),
+                  TR("Cancel"), TR("Restart and join"), in, yes))
       return;
     own_popup_ = false;
     if (!yes) return;
@@ -3413,7 +3484,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     }
     if (MenuTime() > own_join_until_) {
       own_join_port_.clear();
-      menu_error_ = "That server is not on its backend's list any more. Open the server browser to see what is.";
+      menu_error_ = TR("That server is not on its backend's list any more. Open the server browser to see what is.");
       menu_error_at_ = MenuTime();
     }
   }
@@ -3446,7 +3517,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         Join(sv);
         return;
       }
-      direct_error_ = "No server answers at that address through the main backend. Check the address and its port.";
+      direct_error_ = TR("No server answers at that address through the main backend. Check the address and its port.");
       direct_job_.reset();
     }
     const float w = x1 - x0, pw = w * 0.52f;
@@ -3454,12 +3525,12 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddRectFilled(a, b, kTablePaper);
     float y = top + 26 * s;
     const float px = x0 + 30 * s;
-    Text(d, g_fonts.bf_med, 21 * s, ImVec2(px, y), kTableFaint, "JOIN A SERVER BY ITS ADDRESS");
+    Text(d, g_fonts.bf_med, 21 * s, ImVec2(px, y), kTableFaint, TR("JOIN A SERVER BY ITS ADDRESS"));
     y += 34 * s;
-    Text(d, g_fonts.bf, 48 * s, ImVec2(px, y), kTableInk, "DIRECT CONNECT");
+    Text(d, g_fonts.bf, 48 * s, ImVec2(px, y), kTableInk, TR("DIRECT CONNECT"));
     y += 66 * s;
     d->AddText(g_fonts.bf_med, 24 * s, ImVec2(px, y), IM_COL32(60, 59, 50, 255),
-               "For a server that is not listed, such as a friend's private one. Ask its host for the address.", nullptr,
+               TR("For a server that is not listed, such as a friend's private one. Ask its host for the address."), nullptr,
                pw - 60 * s);
     y += 74 * s;
     const ImVec2 f0(px, y), f1(x0 + pw - 30 * s, y + 64 * s);
@@ -3473,13 +3544,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     }
     y += 76 * s;
     Text(d, g_fonts.bf_med, 20 * s, ImVec2(px, y), direct_error_.empty() ? kTableFaint : kBfRed,
-         direct_job_ ? "LOOKING FOR THE SERVER..." : direct_error_.empty() ? "AN ADDRESS AND PORT, OR A NAME. THE PORT IS 18300 IF YOU LEAVE IT OUT."
+         direct_job_ ? TR("LOOKING FOR THE SERVER...") : direct_error_.empty() ? TR("AN ADDRESS AND PORT, OR A NAME. THE PORT IS 18300 IF YOU LEAVE IT OUT.")
                                                                           : Upper(direct_error_));
     y += 44 * s;
     // Recent servers: a click (or Y with a controller) fills the address.
     const auto recent = RecentServers();
     if (!recent.empty()) {
-      Text(d, g_fonts.bf_med, 20 * s, ImVec2(px, y), kTableFaint, "RECENT");
+      Text(d, g_fonts.bf_med, 20 * s, ImVec2(px, y), kTableFaint, TR("RECENT"));
       y += 30 * s;
       for (size_t i = 0; i < recent.size() && i < 3; ++i) {
         const std::string& r = recent[i];
@@ -3492,14 +3563,14 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       if (in.y) direct_text_ = recent[0].substr(recent[0].find('|') + 1);
     }
     // The on screen keys: numbers, the dot and the colon; ABC for the letters of a name.
-    static const char* kDigits[] = {"1", "2", "3", "DEL", "4", "5", "6", ".", "7", "8", "9", ":", "ABC", "0", "-", "CONNECT"};
+    static const char* kDigits[] = {"1", "2", "3", "DEL", "4", "5", "6", ".", "7", "8", "9", ":", "ABC", "0", "-", N_("CONNECT")};
     static const char* kLetters[] = {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "A", "S", "D", "F", "G", "H",
-                                     "J", "K", "L", ".", "Z", "X", "C", "V", "B", "N", "M", "123", "DEL", "CONNECT"};
+                                     "J", "K", "L", ".", "Z", "X", "C", "V", "B", "N", "M", "123", "DEL", N_("CONNECT")};
     const int cols = direct_letters_ ? 10 : 4, count = direct_letters_ ? 30 : 16;
     const char* const* keys = direct_letters_ ? kLetters : kDigits;
     const float kx = x0 + pw + 40 * s, kw = x1 - kx, gap = 10 * s;
     const float cw = (kw - gap * float(cols - 1)) / float(cols), ch = direct_letters_ ? 70 * s : 86 * s;
-    Text(d, g_fonts.bf_med, 21 * s, ImVec2(kx, top - 2 * s), IM_COL32(201, 196, 178, 255), "ON SCREEN KEYS (A OPENS THEM ON A CONTROLLER)");
+    Text(d, g_fonts.bf_med, 21 * s, ImVec2(kx, top - 2 * s), IM_COL32(201, 196, 178, 255), TR("ON SCREEN KEYS (A OPENS THEM ON A CONTROLLER)"));
     direct_key_ = std::clamp(direct_key_, 0, count - 1);
     int pressed = -1;
     for (int k = 0; k < count; ++k) {
@@ -3508,8 +3579,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const bool sel = direct_keys_ && k == direct_key_;
       d->AddRectFilled(k0, k1, sel ? kTableGreen : IM_COL32(233, 230, 220, 255));
       const float size = std::string(keys[k]).size() > 1 ? 22 * s : 30 * s;
-      Text(d, g_fonts.bf, size, ImVec2((k0.x + k1.x - Width(g_fonts.bf, size, keys[k])) * 0.5f, CapTop(k0.y, ch, size)),
-           sel ? IM_COL32(255, 255, 255, 255) : kTableInk, keys[k]);
+      Text(d, g_fonts.bf, size, ImVec2((k0.x + k1.x - Width(g_fonts.bf, size, TR(keys[k]))) * 0.5f, CapTop(k0.y, ch, size)),
+           sel ? IM_COL32(255, 255, 255, 255) : kTableInk, TR(keys[k]));
       if (ImGui::IsMouseHoveringRect(k0, k1) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) pressed = k, direct_key_ = k;
     }
     if (direct_keys_) {
@@ -3537,8 +3608,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     if ((in.start || ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && !direct_job_)
       DirectConnect();
     BrowserHints(d, s, x0, io.DisplaySize.y - 62 * s,
-                 direct_keys_ ? std::vector<std::pair<std::string, std::string>>{{"A", "Type"}, {"X", "Delete"}, {"START", "Connect"}, {"B", "Done typing"}}
-                              : std::vector<std::pair<std::string, std::string>>{{"A", "Type"}, {"START", "Connect"}, {"LB", "Tabs"}, {"B", "Back"}});
+                 direct_keys_ ? std::vector<std::pair<std::string, std::string>>{{"A", TR("Type")}, {"X", TR("Delete")}, {"START", TR("Connect")}, {"B", TR("Done typing")}}
+                              : std::vector<std::pair<std::string, std::string>>{{"A", TR("Type")}, {"START", TR("Connect")}, {"LB", TR("Tabs")}, {"B", TR("Back")}});
     if (in.back) {
       if (direct_keys_) direct_keys_ = false;
       else page_ = Page::kMain, row_ = 1;
@@ -3617,9 +3688,9 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // more of the game found first are shown, greyed, with a note.
   // Diagnostics last (TekRantGaming, 26 Nov 2026: options for better logs for issue reports; diagnostics.h).
   enum Tab { kTabDisplay, kTabGraphics, kTabAudio, kTabControls, kTabGameplay, kTabEnhancements, kTabDiagnostics, kTabCount };
-  static constexpr const char* kTabNames[kTabCount] = {"DISPLAY", "GRAPHICS", "AUDIO", "CONTROLS", "GAMEPLAY",
-                                                       "ENHANCEMENTS", "DIAGNOSTICS"};
-  static constexpr const char* kNotYet = "Coming in a later version: this needs more of the game's own code found first.";
+  static constexpr const char* kTabNames[kTabCount] = {N_("DISPLAY"), N_("GRAPHICS"), N_("AUDIO"), N_("CONTROLS"), N_("GAMEPLAY"),
+                                                       N_("ENHANCEMENTS"), N_("DIAGNOSTICS")};
+  static constexpr const char* kNotYet = N_("Coming in a later version: this needs more of the game's own code found first.");
 
   struct SettingRow {
     std::string section, name, help;
@@ -3764,6 +3835,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     settings_.values["cvar." + name] = value;
     settings_.Save();
     rex::cvar::SetFlagByName(name, value);
+    // The game's language is ours too (lang.h): our menus switch at once, the game's own text at its next start.
+    if (name == "user_language") lang::SetCurrent(lang::FromGameValue(std::atoi(value.c_str())));
     diagnostics::NoteSettingChanged(name, value);
     // The Upscaler's rows and the Sharpness it stands in for: the renderer's settings follow before the game runs (Play
     // takes them; once it runs, they wait for the next start, as the rows say).
@@ -3821,7 +3894,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   std::vector<std::pair<std::string, std::string>> TemporalChoices() {
     const std::string supported = settings_.Get("temporal_support", "");
     const std::string chosen = Cvar("bf_temporal");
-    std::vector<std::pair<std::string, std::string>> out = {{"Off", "off"}};
+    std::vector<std::pair<std::string, std::string>> out = {{TR("Off"), "off"}};
     for (const auto& [title, value] : std::vector<std::pair<std::string, std::string>>{
              {"AMD FSR 3.1", "fsr"}, {"Intel XeSS", "xess"}, {"NVIDIA DLSS", "dlss"}})
       if (supported.find("," + value + ",") != std::string::npos || value == chosen) out.push_back({title, value});
@@ -3856,20 +3929,20 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const std::string cvar = audio_devices::CvarOf(role);
     const std::string cur = Cvar(cvar);
     std::vector<std::string> values{""};
-    r.options.push_back("System default");
+    r.options.push_back(TR("System default"));
     for (const std::string& n : device_names_[recording]) r.options.push_back(n), values.push_back(n);
     if (!cur.empty() && std::find(values.begin(), values.end(), cur) == values.end())
-      r.options.push_back(cur + " (not connected)"), values.push_back(cur);
+      r.options.push_back(TRF("{} (not connected)", cur)), values.push_back(cur);
     for (size_t i = 0; i < values.size(); ++i)
       if (values[i] == cur) r.index = int(i);
     r.choose = [this, cvar, values](int i) { SetCvar(cvar, values[size_t(i)]); };
-    r.help += " Now: " + r.options[size_t(r.index)] + ".";  // whole, where the row may have to cut a long name short
+    r.help += " " + TRF("Now: {}.", r.options[size_t(r.index)]);  // whole, where the row may have to cut a long name short
     return r;
   }
   std::vector<std::string> device_names_[2];  // playback, recording
   double devices_listed_at_[2] = {-10, -10};
   SettingRow Toggle(const std::string& section, const std::string& name, const std::string& help,
-                    const std::string& cvar, const std::string& off = "Off", const std::string& on = "On") {
+                    const std::string& cvar, const std::string& off = TR("Off"), const std::string& on = TR("On")) {
     SettingRow r = Choice(section, name, help, cvar, {{off, "false"}, {on, "true"}});
     r.index = Truthy(Cvar(cvar)) ? 1 : 0;
     return r;
@@ -3893,7 +3966,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     return r;
   }
   static SettingRow NotYet(SettingRow r) {
-    r.disabled = true, r.note = kNotYet;
+    r.disabled = true, r.note = TR(kNotYet);
     return r;
   }
   static std::string Percent(float v) { return std::to_string(int(std::lround(v))) + "%"; }
@@ -4054,8 +4127,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const DisplayMode desktop = DesktopDisplayMode(monitor, window);
     auto size = [](int w, int h) { return std::to_string(w) + " \xC3\x97 " + std::to_string(h); };
 
-    SettingRow mode{"Screen", "Window mode", "How the game fills your screen: in a window, borderless or fullscreen.",
-                    {"Windowed", "Borderless", "Fullscreen"}, !fullscreen ? 0 : exclusive ? 2 : 1};
+    SettingRow mode{N_("Screen"), N_("Window mode"), TR("How the game fills your screen: in a window, borderless or fullscreen."),
+                    {TR("Windowed"), TR("Borderless"), TR("Fullscreen")}, !fullscreen ? 0 : exclusive ? 2 : 1};
     mode.choose = [this, monitor, desktop](int i) {
       settings_.values["fullscreen"] = i ? "on" : "off";
       if (i == 1) settings_.values["fullscreen_mode"] = "desktop";
@@ -4069,9 +4142,9 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     };
     rows.push_back(mode);
 
-    SettingRow mon{"Screen", "Monitor", "Which display the game opens on. Applies at the next start.", {"Default"}, 0};
+    SettingRow mon{N_("Screen"), N_("Monitor"), TR("Which display the game opens on. Applies at the next start."), {TR("Default")}, 0};
     for (size_t i = 0; i < displays_.size(); ++i)
-      mon.options.push_back("Display " + std::to_string(i + 1) + (displays_[i].primary ? " (main)" : "") +
+      mon.options.push_back((displays_[i].primary ? TRF("Display {} (main)", i + 1) : TRF("Display {}", i + 1)) +
                             "  \xC2\xB7  " + size(displays_[i].width, displays_[i].height));
     mon.index = std::clamp(monitor, 0, int(mon.options.size()) - 1);
     mon.start_key = "monitor";
@@ -4084,7 +4157,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     if (!fullscreen) {
       static const std::pair<int, int> kSizes[] = {{0, 0},       {1280, 720},  {1600, 900},
                                                    {1920, 1080}, {2560, 1440}, {3200, 1800}};
-      SettingRow win{"Screen", "Window size", "The size of the game's window. Applies at the next start.", {}, 0};
+      SettingRow win{N_("Screen"), N_("Window size"), TR("The size of the game's window. Applies at the next start."), {}, 0};
       win.start_key = "window_width";
       std::vector<std::pair<int, int>> sizes;
       const int w = std::atoi(settings_.Get("window_width", "0").c_str());
@@ -4092,7 +4165,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       for (auto [sw, sh] : kSizes) {
         if (desktop.width && (sw >= desktop.width || sh >= desktop.height)) continue;  // must fit with its frame
         if (sw == w && sh == h) win.index = int(sizes.size());
-        win.options.push_back(sw ? size(sw, sh) : "Default");
+        win.options.push_back(sw ? size(sw, sh) : TR("Default"));
         sizes.emplace_back(sw, sh);
       }
       win.choose = [this, sizes](int i) {
@@ -4103,7 +4176,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       rows.push_back(win);
     } else if (exclusive) {
       const auto cur = ParseDisplayMode(mode_value);
-      SettingRow res{"Screen", "Resolution", "The size your screen switches to while the game runs.", {}, -1};
+      SettingRow res{N_("Screen"), N_("Resolution"), TR("The size your screen switches to while the game runs."), {}, -1};
       std::vector<std::pair<int, int>> sizes;
       for (const DisplayMode& m : modes_) {
         if (!sizes.empty() && sizes.back() == std::pair<int, int>{m.width, m.height}) continue;
@@ -4114,7 +4187,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       if (res.index < 0 && cur) {  // a size this display doesn't have
         res.index = int(sizes.size());
         sizes.emplace_back(cur->width, cur->height);
-        res.options.push_back(size(cur->width, cur->height) + " (not on this display)");
+        res.options.push_back(TRF("{} (not on this display)", size(cur->width, cur->height)));
       }
       res.index = std::max(res.index, 0);
       res.choose = [this, sizes, monitor](int i) {
@@ -4125,7 +4198,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       };
       rows.push_back(res);
     } else {
-      SettingRow res{"Screen", "Resolution", "Borderless shows the game at your desktop's size.", {}, 0};
+      SettingRow res{N_("Screen"), N_("Resolution"), TR("Borderless shows the game at your desktop's size."), {}, 0};
       res.value = size(desktop.width, desktop.height);
       rows.push_back(res);
     }
@@ -4135,17 +4208,17 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const DisplayMode shown = exclusive && cur ? DisplayMode{cur->width, cur->height,
                                                                HighestRefreshAt(modes_, cur->width, cur->height)}
                                                  : desktop;
-      SettingRow rate{"Screen", "Refresh rate", "", {}, 0};
+      SettingRow rate{N_("Screen"), N_("Refresh rate"), "", {}, 0};
       rate.value = shown.refresh > 0 ? shown.RateLabel() : "";
       if (exclusive) {
-        rate.help = "Fullscreen switches your screen to its highest refresh rate.";
+        rate.help = TR("Fullscreen switches your screen to its highest refresh rate.");
       } else {
         const float highest = HighestRefreshAt(modes_, desktop.width, desktop.height);
         rate.help = DesktopBelowHighest(desktop, highest)
-                        ? "Windows runs your screen at " + desktop.RateLabel() + ", but it can run at " +
-                              DisplayMode{0, 0, highest}.RateLabel() + ". Your screen shows at most " +
-                              std::to_string(int(std::lround(desktop.refresh))) + " pictures a second until then."
-                        : "The game uses the refresh rate Windows has set for your screen.";
+                        ? TRF("Windows runs your screen at {}, but it can run at {}. Your screen shows at most {} "
+                              "pictures a second until then.", desktop.RateLabel(),
+                              DisplayMode{0, 0, highest}.RateLabel(), int(std::lround(desktop.refresh)))
+                        : TR("The game uses the refresh rate Windows has set for your screen.");
       }
       rows.push_back(rate);
     }
@@ -4153,10 +4226,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // Ultrawide (0.4.0): NativeXRenderer fills a screen of any shape with a wider view (Hor+, fov.cpp), the HUD kept at
     // 16:9 in the middle; or the 16:9 picture with bars. "Stretch" did nothing under NativeXRenderer (it always
     // letterboxed). Read at the start (the render scale is fixed then).
-    SettingRow aspect{"Screen", "Aspect ratio",
-                      "Fill screen: on an ultrawide or other non 16:9 screen you see more to the sides, nothing is "
-                      "stretched and the HUD stays 16:9 in the middle. Letterbox: the 16:9 picture with bars.",
-                      {"Fill screen", "Letterbox 16:9"}, Cvar("native_x_renderer_fill_screen") == "false" ? 1 : 0};
+    SettingRow aspect{N_("Screen"), N_("Aspect ratio"),
+                      TR("Fill screen: on an ultrawide or other non 16:9 screen you see more to the sides, nothing is "
+                      "stretched and the HUD stays 16:9 in the middle. Letterbox: the 16:9 picture with bars."),
+                      {TR("Fill screen"), TR("Letterbox 16:9")}, Cvar("native_x_renderer_fill_screen") == "false" ? 1 : 0};
     aspect.start_key = "cvar.native_x_renderer_fill_screen";
     aspect.choose = [this](int i) {
       const char* v = i ? "false" : "true";
@@ -4167,10 +4240,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     rows.push_back(aspect);
     // With Fill screen on a wider screen: the HUD at the screen's edges (the minimap left, the ammo right) or all of it
     // in 16:9 in the middle. At once.
-    SettingRow hud{"Screen", "HUD layout",
-                   "With Fill screen on an ultrawide screen: Edges puts the minimap and ammo at the screen's sides; "
-                   "Centered keeps the whole HUD in 16:9 in the middle.",
-                   {"Edges", "Centered"}, Cvar("native_x_renderer_hud_layout") == "centered" ? 1 : 0};
+    SettingRow hud{N_("Screen"), N_("HUD layout"),
+                   TR("With Fill screen on an ultrawide screen: Edges puts the minimap and ammo at the screen's sides; "
+                   "Centered keeps the whole HUD in 16:9 in the middle."),
+                   {TR("Edges"), TR("Centered")}, Cvar("native_x_renderer_hud_layout") == "centered" ? 1 : 0};
     hud.choose = [this](int i) {
       const char* v = i ? "centered" : "edges";
       settings_.values["cvar.native_x_renderer_hud_layout"] = v;
@@ -4181,29 +4254,29 @@ class GameMenu final : public rex::ui::ImGuiDialog {
 
     // Picture: brightness and gamma of the game's picture, in the GPU plugin's gamma ramp (King Kong's curve), at
     // once; our menus and the overlays stay as they are.
-    rows.push_back(Slider("Picture", "Brightness",
-                          "Raises or lowers the darkest parts of the game's picture. Higher shows more in dark places, "
-                          "lower gives deeper blacks. White stays the same. The menus do not change. 0 is the game's "
-                          "own picture.",
+    rows.push_back(Slider(N_("Picture"), N_("Brightness"),
+                          TR("Raises or lowers the darkest parts of the game's picture. Higher shows more in dark "
+                          "places, lower gives deeper blacks. White stays the same. The menus do not change. 0 is the "
+                          "game's own picture."),
                           "bf_brightness", -50, 50, 1, [](float v) {
                             const int n = int(std::lround(v));
                             return n > 0 ? "+" + std::to_string(n) : std::to_string(n);
                           }));
-    rows.push_back(Slider("Picture", "Gamma",
-                          "Brightens or darkens the middle tones of the game's picture while black and white stay "
-                          "the same. Above 1.00 is brighter, below is darker. 1.00 is the game's own picture.",
+    rows.push_back(Slider(N_("Picture"), N_("Gamma"),
+                          TR("Brightens or darkens the middle tones of the game's picture while black and white stay "
+                          "the same. Above 1.00 is brighter, below is darker. 1.00 is the game's own picture."),
                           "bf_gamma", 0.5f, 1.5f, 0.05f, [](float v) {
                             char b[16];
                             std::snprintf(b, sizeof(b), "%.2f", std::round(v * 20.0f) / 20.0f);
                             return std::string(b);
                           }));
-    rows.push_back(GameSlider("Picture", "Game brightness",
-                              "The game's own brightness from its Image settings, 50% as it starts. Brightness and "
-                              "Gamma above change the picture on top of it.",
+    rows.push_back(GameSlider(N_("Picture"), N_("Game brightness"),
+                              TR("The game's own brightness from its Image settings, 50% as it starts. Brightness and "
+                              "Gamma above change the picture on top of it."),
                               "GstRender", "Brightness", 0.5f));
 
-    SettingRow vsync{"Frame rate", "VSync", "Makes each frame wait for your screen's next refresh.",
-                     {"Off", "On"}, settings_.Get("vsync", "off") == "on" ? 1 : 0};
+    SettingRow vsync{N_("Frame rate"), "VSync", TR("Makes each frame wait for your screen's next refresh."),
+                     {TR("Off"), TR("On")}, settings_.Get("vsync", "off") == "on" ? 1 : 0};
     vsync.choose = [this](int i) {
       settings_.values["vsync"] = i ? "on" : "off";
       native_x_renderer::SetVsync(i);
@@ -4215,12 +4288,12 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const std::vector<std::string> rates = OfferedRates();
     std::vector<std::string> rate_names;
     for (const std::string& r : rates)
-      rate_names.push_back(r == "30" ? "30 (Xbox 360)" : r == "unlimited" ? "Unlimited" : r);
+      rate_names.push_back(r == "30" ? "30 (Xbox 360)" : r == "unlimited" ? TR("Unlimited") : r);
     const std::string fps = EffectiveFrameRate();
     std::string help =
-        "The most frames the game draws a second. The game updates its world 30 times a second, so these rates keep "
-        "motion even. The Xbox 360 ran it at 30. Applies at once.";
-    SettingRow frame{"Frame rate", "Frame rate", help, rate_names,
+        TR("The most frames the game draws a second. The game updates its world 30 times a second, so these rates keep "
+        "motion even. The Xbox 360 ran it at 30. Applies at once.");
+    SettingRow frame{N_("Frame rate"), N_("Frame rate"), help, rate_names,
                      int(std::find(rates.begin(), rates.end(), fps) - rates.begin())};
     if (frame.index >= int(rates.size())) frame.index = std::min(1, int(rates.size()) - 1);
     frame.choose = [this, rates](int i) {
@@ -4229,9 +4302,9 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       ApplyFrameRate();
     };
     rows.push_back(frame);
-    rows.push_back(Toggle("Frame rate", "Future frame rendering",
-                          "Renders a frame ahead for a higher frame rate, but adds input lag. Off gives the lowest "
-                          "input lag. Applies at once.",
+    rows.push_back(Toggle(N_("Frame rate"), N_("Future frame rendering"),
+                          TR("Renders a frame ahead for a higher frame rate, but adds input lag. Off gives the lowest "
+                          "input lag. Applies at once."),
                           "bf_two_frames_in_flight"));
 
     return rows;
@@ -4267,14 +4340,14 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // The preset first: it sets the rows below it (GraphicsPresets); Custom once one of them is changed.
     {
       const auto& presets = GraphicsPresets();
-      SettingRow r{"Quality", "Graphics preset",
-                   "Sets every setting on this page at once. Potato is for integrated graphics and the oldest cards, "
-                   "Medium for a GTX 1060 or RX 580 at 1080p, Ultra for the fastest cards. Custom means a setting below "
-                   "was changed since. Some of them apply at the next start."};
+      SettingRow r{N_("Quality"), N_("Graphics preset"),
+                   TR("Sets every setting on this page at once. Potato is for integrated graphics and the oldest "
+                   "cards, Medium for a GTX 1060 or RX 580 at 1080p, Ultra for the fastest cards. Custom means a "
+                   "setting below was changed since. Some of them apply at the next start.")};
       for (const auto& p : presets) r.options.push_back(p.name);
       r.index = CurrentGraphicsPreset();
       if (r.index < 0) {
-        r.options.push_back("Custom");
+        r.options.push_back(N_("Custom"));
         r.index = int(presets.size());
       }
       r.choose = [this](int i) { ApplyGraphicsPreset(size_t(i), ""); };
@@ -4292,17 +4365,17 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const std::string temporal_now = Cvar("bf_temporal");  // (through Cvar: a change waiting for Apply shows)
     const bool temporal = temporal_now == "fsr4" || temporal_now == "fsr" || temporal_now == "dlss" ||
                           temporal_now == "xess" || temporal_now == "taa";
-    SettingRow aa_row = Choice("Image", "Antialiasing",
-                          "Smooths jagged edges. FXAA is the lightest and softens the whole picture a little. SMAA "
+    SettingRow aa_row = Choice(N_("Image"), N_("Antialiasing"),
+                          TR("Smooths jagged edges. FXAA is the lightest and softens the whole picture a little. SMAA "
                           "finds the edges and smooths only those, so textures and text stay sharp: Low and Medium "
                           "are faster, High and Ultra search further along each edge. CMAA 2 (Intel's) smooths "
                           "edges and long slanted lines while leaving everything else untouched, the sharpest of the "
-                          "three; Ultra catches fainter edges.",
+                          "three; Ultra catches fainter edges."),
                           "bf_post_aa",
-                          {{"Off", "off"}, {"FXAA", "fxaa"}, {"SMAA Low", "smaa_low"}, {"SMAA Medium", "smaa_medium"},
-                           {"SMAA High", "smaa_high"}, {"SMAA Ultra", "smaa_ultra"}, {"CMAA 2", "cmaa"},
-                           {"CMAA 2 Ultra", "cmaa_ultra"}});
-    if (temporal) aa_row.disabled = true, aa_row.note = "The upscaler below antialiases the picture itself.";
+                          {{TR("Off"), "off"}, {"FXAA", "fxaa"}, {TR("SMAA Low"), "smaa_low"}, {TR("SMAA Medium"), "smaa_medium"},
+                           {TR("SMAA High"), "smaa_high"}, {TR("SMAA Ultra"), "smaa_ultra"}, {"CMAA 2", "cmaa"},
+                           {TR("CMAA 2 Ultra"), "cmaa_ultra"}});
+    if (temporal) aa_row.disabled = true, aa_row.note = TR("The upscaler below antialiases the picture itself.");
     rows.push_back(aa_row);
     // 13 Nov 2026, "Let's build MSAA 2x and 4x": the renderer's own multisampling of the game's view (NativeXRenderer
     // targets.h), for what is thinner than a pixel at a distance (the radio mast, power lines), which the antialiasing
@@ -4314,53 +4387,63 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // player's (flashes and a shaking view: some players need them off).
     // (The clock and the weather are not here: "take them out of the graphics settings. Players use what the server
     // sets", 15 Nov 2026. A match's host sets them: Custom match's Weather and time, the admin's F9, a server's page.)
-    rows.push_back(Toggle("Weather", "Lightning",
-                          "A storm's lightning: flashes in the clouds, on the fog and on the ground. Off, the storm "
-                          "keeps its rain, mist and wind without them. Applies at once.",
+    rows.push_back(Toggle(N_("Weather"), N_("Lightning"),
+                          TR("A storm's lightning: flashes in the clouds, on the fog and on the ground. Off, the storm "
+                          "keeps its rain, mist and wind without them. Applies at once."),
                           "native_x_renderer_lightning"));
-    rows.push_back(Toggle("Weather", "Storm shake",
-                          "In a strong storm's wind the view shakes lightly and its edges blur, while you are on foot "
-                          "and outside (not in a vehicle or under a roof). Off, the view stays still. Applies at once.",
+    rows.push_back(Toggle(N_("Weather"), N_("Storm shake"),
+                          TR("In a strong storm's wind the view shakes lightly and its edges blur, while you are on "
+                          "foot and outside (not in a vehicle or under a roof). Off, the view stays still. Applies at "
+                          "once."),
                           "native_x_renderer_storm_sway"));
-    rows.push_back(Choice("Image", "MSAA",
-                          "Draws the edges of everything in the world with 2 or 4 samples in each pixel, so thin "
+    // 30 Nov 2026 (ally-0486): the clouds' checkerboard (NativeXRenderer), which only the settings file reached. On a
+    // ROG Ally the clouds' march was a quarter of the GPU frame (4.0 of 15.4 ms); on, it took 2.3-2.7 ms (+8.6 % FPS,
+    // runs c_cbab_day, c_cb_1/2), stills alike.
+    rows.push_back(Toggle(N_("Weather"), N_("Fast clouds"),
+                          TR("Works out half of the clouds' pixels each frame and fills in the rest from their "
+                          "neighbours and the last frames, and takes half the steps through a storm's rain shafts: the "
+                          "sky looks the same standing still and a little softer while turning fast, for a noticeably "
+                          "higher frame rate on handhelds and integrated graphics. Applies at once."),
+                          "native_x_renderer_cloud_checkerboard"));
+    rows.push_back(Choice(N_("Image"), "MSAA",
+                          TR("Draws the edges of everything in the world with 2 or 4 samples in each pixel, so thin "
                           "distant things (masts, power lines, railings) stay whole instead of breaking into dots, "
                           "and edges are smoother. Works together with Antialiasing above. Costs frame rate and "
                           "video memory, 4x more than 2x; the first minutes after a change can stutter while the "
-                          "game's shaders are prepared again. Applies at once.",
-                          "native_x_renderer_msaa", {{"Off", "1"}, {"2x", "2"}, {"4x", "4"}}));
+                          "game's shaders are prepared again. Applies at once."),
+                          "native_x_renderer_msaa", {{TR("Off"), "1"}, {"2x", "2"}, {"4x", "4"}}));
     // The Upscaling section (13 Nov 2026): the temporal upscalers, their mode and their own sharpness. They work on
     // the 3D view before the game's post-processing, with the picture's motion, so they also steady shimmer that the
     // antialiasing above cannot. Not offered since 0.4.4 (kTemporalUpscalers): FSR 1 and NIS below stay.
     if (kTemporalUpscalers) {
-    rows.push_back(Choice("Upscaling", "Upscaler",
-                          "Antialiases, and in the modes below Native upscales, with what the last frames showed: the "
-                          "steadiest picture. Only the upscalers your graphics card runs are listed: AMD FSR 3.1 and "
-                          "Intel XeSS where AMD's and Intel's libraries run on your card, NVIDIA DLSS on a GeForce "
-                          "RTX. TAA is the game's own plain temporal antialiasing, at "
-                          "your display's resolution only, on any card. Replaces Antialiasing and the spatial "
-                          "upscaler. Applies at the next start.",
+    rows.push_back(Choice(N_("Upscaling"), N_("Upscaler"),
+                          TR("Antialiases, and in the modes below Native upscales, with what the last frames showed: "
+                          "the steadiest picture. Only the upscalers your graphics card runs are listed: AMD FSR 3.1 "
+                          "and Intel XeSS where AMD's and Intel's libraries run on your card, NVIDIA DLSS on a GeForce "
+                          "RTX. TAA is the game's own plain temporal antialiasing, at your display's resolution only, "
+                          "on any card. Replaces Antialiasing and the spatial upscaler. Applies at the next start."),
                           "bf_temporal", TemporalChoices()));
     {
-      SettingRow mode = Choice("Upscaling", "Upscaler mode",
-                               "Native AA draws the game at your display's resolution and only antialiases. The others "
-                               "draw fewer pixels and upscale: faster, a little softer. Applies at the next start.",
+      SettingRow mode = Choice(N_("Upscaling"), N_("Upscaler mode"),
+                               TR("Native AA draws the game at your display's resolution and only antialiases. The "
+                               "others draw fewer pixels and upscale: faster, a little softer. Applies at the next "
+                               "start."),
                                "bf_temporal_mode",
-                               {{"Native AA", "native"}, {"Quality", "quality"}, {"Balanced", "balanced"},
-                                {"Performance", "performance"}, {"Ultra Performance", "ultra_performance"}});
-      SettingRow sharp = Choice("Upscaling", "Upscaler sharpness",
-                                "The upscaler's own sharpening of its result (AMD FSR). Applies at once.",
+                               {{TR("Native AA"), "native"}, {TR("Quality"), "quality"}, {TR("Balanced"), "balanced"},
+                                {TR("Performance"), "performance"}, {TR("Ultra Performance"), "ultra_performance"}});
+      SettingRow sharp = Choice(N_("Upscaling"), N_("Upscaler sharpness"),
+                                TR("The upscaler's own sharpening of its result (AMD FSR). Applies at once."),
                                 "native_x_renderer_upscaler_sharpness",
-                                {{"Off", "0.000000"}, {"Low", "0.250000"}, {"Medium", "0.500000"}, {"High", "0.800000"}});
+                                {{TR("Off"), "0.000000"}, {TR("Low"), "0.250000"}, {TR("Medium"), "0.500000"}, {TR("High"), "0.800000"}});
       if (!temporal) {
         mode.disabled = sharp.disabled = true;
-        mode.note = sharp.note = "Choose an upscaler first.";
+        mode.note = sharp.note = TR("Choose an upscaler first.");
       } else if (Cvar("bf_temporal") == "taa") {
         mode.disabled = sharp.disabled = true;
-        mode.note = "TAA works at your display's resolution.";
-        sharp.note = "TAA uses the Sharpness row below.";
+        mode.note = TR("TAA works at your display's resolution.");
+        sharp.note = TR("TAA uses the Sharpness row below.");
       } else if (Cvar("bf_temporal") == "dlss" || Cvar("bf_temporal") == "xess") {
-        sharp.disabled = true, sharp.note = "Only AMD FSR has a sharpening of its own here.";
+        sharp.disabled = true, sharp.note = TR("Only AMD FSR has a sharpening of its own here.");
       }
       rows.push_back(mode);
       rows.push_back(sharp);
@@ -4380,14 +4463,14 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     if (scaling == "nis" && !nis_offered) scaling = "fsr";
     const bool upscaler = scaling == "fsr" || scaling == "nis";
     {
-      std::vector<std::pair<std::string, std::string>> choices = {{"Off", "bilinear"}, {"AMD FSR 1", "fsr"}};
+      std::vector<std::pair<std::string, std::string>> choices = {{TR("Off"), "bilinear"}, {"AMD FSR 1", "fsr"}};
       if (nis_offered) choices.push_back({"NVIDIA NIS", "nis"});
-      SettingRow r = Choice("Upscaling", "Spatial upscaler",
-                            std::string("Scales the picture up to your screen and sharpens it, for a clearer image when "
-                                        "the game draws fewer pixels than your screen has. ") +
-                                (nis_offered ? "AMD FSR 1 and NVIDIA Image Scaling (NIS) work on any graphics card. "
-                                             : "AMD FSR 1 works on any graphics card. ") +
-                                "Off draws the game at your display's resolution. Applies at the next start.",
+      SettingRow r = Choice(N_("Upscaling"), N_("Spatial upscaler"),
+                            std::string(TR("Scales the picture up to your screen and sharpens it, for a clearer image "
+                                        "when the game draws fewer pixels than your screen has.")) + " " +
+                                (nis_offered ? TR("AMD FSR 1 and NVIDIA Image Scaling (NIS) work on any graphics card.")
+                                             : TR("AMD FSR 1 works on any graphics card.")) + " " +
+                                TR("Off draws the game at your display's resolution. Applies at the next start."),
                             "native_x_renderer_scaling", choices);
       if (Cvar("native_x_renderer_scaling") == "nis" && !nis_offered) r.index = 1;  // runs as FSR 1 here
       // The player's own pick: no automatic NVIDIA NIS after it (upscaler_auto, NoteNisSupport).
@@ -4395,7 +4478,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         settings_.values.erase("upscaler_auto");
         pick(i);
       };
-      if (temporal) r.disabled = true, r.note = "The upscaler above does this.";
+      if (temporal) r.disabled = true, r.note = TR("The upscaler above does this.");
       rows.push_back(r);
     }
     if (upscaler) {
@@ -4404,59 +4487,60 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const int out_w = int(std::lround(io.DisplaySize.x * io.DisplayFramebufferScale.x));
       const int out_h = int(std::lround(io.DisplaySize.y * io.DisplayFramebufferScale.y));
       const std::string mode = Cvar("bf_upscaler_mode");
-      std::string help = "How many pixels the game draws before the upscaler scales them to your screen. Applies at the "
-                         "next start.";
+      std::string help = TR("How many pixels the game draws before the upscaler scales them to your screen. Applies at "
+                         "the next start.");
       std::vector<std::pair<std::string, std::string>> options;
-      for (const auto& m : kUpscalerModes) options.push_back({m.label, m.value});
+      for (const auto& m : kUpscalerModes) options.push_back({TR(m.label), m.value});
       for (const auto& m : kUpscalerModes) {
         if (mode != m.value) continue;
         const auto drawn = DrawnSizeFor(out_w, out_h, m.ratio);
         auto size = [](std::pair<int, int> s) { return std::to_string(s.first) + "x" + std::to_string(s.second); };
-        help += " Draws " + size(drawn) + " for your " + size({out_w, out_h}) +
-                (settings_.Get("fullscreen", "") == "on" ? " screen." : " window.");
+        help += " " + (settings_.Get("fullscreen", "") == "on"
+                           ? TRF("Draws {} for your {} screen.", size(drawn), size({out_w, out_h}))
+                           : TRF("Draws {} for your {} window.", size(drawn), size({out_w, out_h})));
         std::string same;
         for (const auto& o : kUpscalerModes)
           if (o.value != m.value && DrawnSizeFor(out_w, out_h, o.ratio) == drawn)
-            same += std::string(same.empty() ? "" : " and ") + o.label;
-        if (!same.empty()) help += " Same as " + same + " here.";
+            same = same.empty() ? std::string(TR(o.label)) : TRF("{} and {}", same, TR(o.label));
+        if (!same.empty()) help += " " + TRF("Same as {} here.", same);
       }
-      rows.push_back(Choice("Upscaling", "Spatial upscaler mode", help, "bf_upscaler_mode", options));
+      rows.push_back(Choice(N_("Upscaling"), N_("Spatial upscaler mode"), help, "bf_upscaler_mode", options));
     }
-    rows.push_back(Choice("Image", "Shadow quality",
-                          "The shadow maps' detail. Original draws them at the render resolution. Applies at the next "
-                          "start.",
+    rows.push_back(Choice(N_("Image"), N_("Shadow quality"),
+                          TR("The shadow maps' detail. Original draws them at the render resolution. Applies at the "
+                          "next start."),
                           "native_x_renderer_shadow_scale",
-                          {{"Original", "0.000000"}, {"High (2x)", "2.000000"}, {"Ultra (4x)", "4.000000"}}));
+                          {{TR("Original"), "0.000000"}, {TR("High (2x)"), "2.000000"}, {TR("Ultra (4x)"), "4.000000"}}));
     // Sharpness: CAS when presenting (native_x_renderer_sharpness, 0 to 1), at the next start; with FSR 1 or NIS their
     // own sharpening instead (King Kong offers no sharpness for them).
     {
-      SettingRow sharp = Choice("Image", "Sharpness", "Makes fine detail crisper. Applies at the next start.",
+      SettingRow sharp = Choice(N_("Image"), N_("Sharpness"), TR("Makes fine detail crisper. Applies at the next start."),
                                 "native_x_renderer_sharpness",
-                                {{"Off", "0.000000"}, {"Low", "0.250000"}, {"Medium", "0.500000"}, {"High", "0.800000"}});
+                                {{TR("Off"), "0.000000"}, {TR("Low"), "0.250000"}, {TR("Medium"), "0.500000"}, {TR("High"), "0.800000"}});
       if (upscaler || (temporal && Cvar("bf_temporal") != "taa"))
-        sharp.disabled = true, sharp.note = "The upscaler sharpens the picture itself.";
+        sharp.disabled = true, sharp.note = TR("The upscaler sharpens the picture itself.");
       rows.push_back(sharp);
     }
     // 13 Nov 2026 (the rendering quirks: "shimmering smoke effects ... texture shimmer"): what the game draws with
     // alpha to coverage (leaves, fences, some effects) is dithered at the console's 1x, in a 2x2 pattern that
     // sparkles as the camera moves at a PC's resolution. Smooth blends it by its alpha instead (NativeXRenderer D69).
-    rows.push_back(Choice("Image", "Transparent edges",
-                          "How leaves, fences and other see-through edges are drawn. Original dithers them in a fine "
-                          "dot pattern, as on the console: solid from afar, but it can sparkle as you move. Smooth "
-                          "blends them instead: no sparkle, a little softer, and thin leaves can look more see-through. "
-                          "Applies at the next start.",
-                          "native_x_renderer_alpha_to_coverage", {{"Original", "auto"}, {"Smooth", "blend"}}));
+    rows.push_back(Choice(N_("Image"), N_("Transparent edges"),
+                          TR("How leaves, fences and other see-through edges are drawn. Original dithers them in a "
+                          "fine dot pattern, as on the console: solid from afar, but it can sparkle as you move. "
+                          "Smooth blends them instead: no sparkle, a little softer, and thin leaves can look more "
+                          "see-through. Applies at the next start."),
+                          "native_x_renderer_alpha_to_coverage", {{TR("Original"), "auto"}, {TR("Smooth"), "blend"}}));
     // 0.4.2 ("can we interpolate animations to the client's frame rate"): tick_blend.cpp's bone blending, which is
     // not finished (the first person weapon and hands still step), offered as an experiment.
-    rows.push_back(Toggle("Image", "Animation smoothing",
-                          "Experimental. Soldiers, turrets and other animated parts are blended between the game's "
+    rows.push_back(Toggle(N_("Image"), N_("Animation smoothing"),
+                          TR("Experimental. Soldiers, turrets and other animated parts are blended between the game's "
                           "ticks, so their animations move on every frame you draw instead of in the game's steps. "
                           "Your own weapon and hands in first person are not smoothed yet and can still step. "
-                          "Animated things are drawn one tick behind. Off is the game's own animation.",
+                          "Animated things are drawn one tick behind. Off is the game's own animation."),
                           "bf_smooth_bones"));
-    rows.push_back(Choice("Image", "Texture filtering", "Keeps the ground and distant textures sharp at steep angles.",
+    rows.push_back(Choice(N_("Image"), N_("Texture filtering"), TR("Keeps the ground and distant textures sharp at steep angles."),
                           "anisotropic_override",
-                          {{"Game", "-1"}, {"Off", "0"}, {"2\xC3\x97", "2"}, {"4\xC3\x97", "3"}, {"8\xC3\x97", "4"},
+                          {{TR("Game"), "-1"}, {TR("Off"), "0"}, {"2\xC3\x97", "2"}, {"4\xC3\x97", "3"}, {"8\xC3\x97", "4"},
                            {"16\xC3\x97", "5"}}));
     // Grass and shrubs (NativeXRenderer grass.cpp) are always on (TekRantGaming, 10 Nov 2026): no row turns them off, only
     // their distance below is the player's (the F8 panel still switches them, for testing).
@@ -4468,47 +4552,47 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const fs::path pack = HdPackPath(UserDir());
       std::error_code ec;
       const bool have = fs::exists(pack, ec);
-      SettingRow hd = Toggle("Textures", "HD textures",
-                             "The game's textures at twice their size, from an HD texture pack you have imported. "
-                             "Uses more graphics memory. Applies at the next start.",
+      SettingRow hd = Toggle(N_("Textures"), N_("HD textures"),
+                             TR("The game's textures at twice their size, from an HD texture pack you have imported. "
+                             "Uses more graphics memory. Applies at the next start."),
                              "native_x_renderer_hd_textures");
       hd.start_key = "cvar.native_x_renderer_hd_textures";
-      if (!have) hd.disabled = true, hd.note = "Import an HD texture pack first";
+      if (!have) hd.disabled = true, hd.note = TR("Import an HD texture pack first");
       rows.push_back(hd);
-      SettingRow import{"Textures", "Import HD texture pack",
-                        "Choose an HD texture pack file (.bfhd) to copy into the game. It replaces one imported "
-                        "before."};
+      SettingRow import{N_("Textures"), N_("Import HD texture pack"),
+                        TR("Choose an HD texture pack file (.bfhd) to copy into the game. It replaces one imported "
+                        "before.")};
       const int percent = hd_import_->percent.load();
       std::string result;
       {
         std::lock_guard lock(hd_import_->mutex);
-        result = hd_import_->result;
+        result = TR(hd_import_->result);
       }
-      import.value = percent >= 0 ? "Copying " + std::to_string(percent) + "%"
+      import.value = percent >= 0 ? TRF("Copying {}%", percent)
                      : !result.empty() ? result
-                     : have ? std::to_string(fs::file_size(pack, ec) >> 20) + " MB imported" : "None";
+                     : have ? TRF("{} MB imported", fs::file_size(pack, ec) >> 20) : TR("None");
       import.activate = [this] { ImportHdPack(); };
       rows.push_back(import);
     }
     // How far the grass reaches (TekRantGaming, 9 Nov: "Right now it's too small"; later the same day: more grass appeared as
     // he walked towards it, so on the maps every plant within the distance is drawn at its full density, NXR D152;
     // Full map is the default). On a level without a grass map the far rings still have larger, sparser tufts.
-    rows.push_back(Choice("Grass", "Grass distance",
-                          "How far from you the grass and shrubs are drawn. Every plant within it is drawn, as dense far "
-                          "away as near; the smallest far ones fade out. Applies at once.",
+    rows.push_back(Choice(N_("Grass"), N_("Grass distance"),
+                          TR("How far from you the grass and shrubs are drawn. Every plant within it is drawn, as "
+                          "dense far away as near; the smallest far ones fade out. Applies at once."),
                           "native_grass_radius",
-                          {{"Low", "45.000000"}, {"Medium", "90.000000"}, {"High", "180.000000"},
-                           {"Extreme", "360.000000"}, {"Full map", "1440.000000"}}));
+                          {{TR("Low"), "45.000000"}, {TR("Medium"), "90.000000"}, {TR("High"), "180.000000"},
+                           {TR("Extreme"), "360.000000"}, {TR("Full map"), "1440.000000"}}));
     // Rebuild shaders (TekRantGaming, 18 Nov 2026: players fixed black bars and black textures by deleting the shader
     // cache by hand): the whole cache deleted at the next start and the shader page builds it again (update.cpp).
     {
       const fs::path cache = REXCVAR_GET(cache_root).empty() ? UserDir() / "cache" : fs::path(REXCVAR_GET(cache_root));
       const bool waiting = update::ShaderRebuildRequested(cache);
-      SettingRow rebuild{"Shaders", "Rebuild shaders",
-                         "Deletes the game's saved shaders and builds them all again the next time the game starts, "
+      SettingRow rebuild{N_("Shaders"), N_("Rebuild shaders"),
+                         TR("Deletes the game's saved shaders and builds them all again the next time the game starts, "
                          "behind the shader screen. Use it if you see black textures, black bars or other drawing "
-                         "faults. Applies at the next start."};
-      rebuild.value = waiting ? "At the next start" : "Rebuild";
+                         "faults. Applies at the next start.")};
+      rebuild.value = waiting ? TR("At the next start") : TR("Rebuild");
       rebuild.activate = [this, cache] {
         if (update::RequestShaderRebuild(cache)) {
           settings_.values["shaders_prepared_for"] = "";  // the shader page shows at the next start
@@ -4531,79 +4615,86 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     std::vector<SettingRow> rows;
     // Which device each sound uses (TekRantGaming, 23 Nov 2026: "so users can set what device they have to be output or
     // input devices for both game sound and the game chat"), audio_devices.h.
-    rows.push_back(DeviceChoice("Devices", "Game sound output",
-                                "Where the game's sound plays: the battle, the music, the menus' sounds and the "
-                                "achievement chime. System default follows your system's default device. Applies at once.",
+    rows.push_back(DeviceChoice(N_("Devices"), N_("Game sound output"),
+                                TR("Where the game's sound plays: the battle, the music, the menus' sounds and the "
+                                "achievement chime. System default follows your system's default device. Applies at "
+                                "once."),
                                 audio_devices::Role::kGame));
-    rows.push_back(DeviceChoice("Devices", "Chat output",
-                                "Where other players' voices play, for example a headset while the game plays on "
-                                "speakers. System default follows your system's default device. Applies at once.",
+    rows.push_back(DeviceChoice(N_("Devices"), N_("Chat output"),
+                                TR("Where other players' voices play, for example a headset while the game plays on "
+                                "speakers. System default follows your system's default device. Applies at once."),
                                 audio_devices::Role::kChatOut));
-    rows.push_back(DeviceChoice("Devices", "Chat input",
-                                "The microphone the voice chat records you from. System default follows your system's "
-                                "default microphone. Applies at once.",
+    rows.push_back(DeviceChoice(N_("Devices"), N_("Chat input"),
+                                TR("The microphone the voice chat records you from. System default follows your "
+                                "system's default microphone. Applies at once."),
                                 audio_devices::Role::kChatIn));
-    rows.push_back(Slider("Game audio", "Master volume", "How loud all game audio is. Applies during play.",
+    rows.push_back(Slider(N_("Game audio"), N_("Master volume"), TR("How loud all game audio is. Applies during play."),
                           "bf_master_volume", 0, 100, 1, Percent));
-    rows.push_back(Slider("Game audio", "Music volume", "How loud the game's music is, in menus, loading and matches. Applies at once.", "bf_music_volume", 0,
+    rows.push_back(Slider(N_("Game audio"), N_("Music volume"), TR("How loud the game's music is, in menus, loading and matches. Applies at once."), "bf_music_volume", 0,
                                  100, 1, Percent, 100));
-    rows.push_back(Slider("Game audio", "Effects volume", "How loud the game's sound effects are: gunfire, explosions, vehicles and the rest. Applies at once.",
+    rows.push_back(Slider(N_("Game audio"), N_("Effects volume"), TR("How loud the game's sound effects are: gunfire, explosions, vehicles and the rest. Applies at once."),
                                  "bf_effects_volume", 0, 100, 1, Percent, 100));
-    rows.push_back(Slider("Game audio", "Voices volume", "How loud the soldiers' voices and radio calls are. Applies at once.",
+    rows.push_back(Slider(N_("Game audio"), N_("Voices volume"), TR("How loud the soldiers' voices and radio calls are. Applies at once."),
                                  "bf_voices_volume", 0, 100, 1, Percent, 100));
     // The weather's sounds (weather_audio.cpp; the user, 17 Nov 2026: their own recordings).
-    rows.push_back(Slider("Game audio", "Weather volume",
-                          "How loud the rain, the wind and the thunder are in a match. Applies at once.",
+    rows.push_back(Slider(N_("Game audio"), N_("Weather volume"),
+                          TR("How loud the rain, the wind and the thunder are in a match. Applies at once."),
                           "bf_weather_volume", 0, 100, 1, Percent, 100));
-    rows.push_back(Toggle("Menu", "Menu music",
-                          "The game's main menu music in the launcher, made from your game files. Applies at once.",
+    rows.push_back(Toggle(N_("Menu"), N_("Menu music"),
+                          TR("The game's main menu music in the launcher, made from your game files. Applies at once."),
                           "bf_menu_music"));
-    rows.push_back(NotYet(Slider("Menu", "Menu music volume", "How loud the menu's music is.", "bf_menu_music_volume", 0,
+    rows.push_back(NotYet(Slider(N_("Menu"), N_("Menu music volume"), TR("How loud the menu's music is."), "bf_menu_music_volume", 0,
                                  100, 5, Percent, 100)));
-    rows.push_back(Toggle("Menu", "Menu sounds",
-                          "The original menus' own sounds as you move and press in our menus and the pause, made from "
-                          "your game files. Applies at once.",
+    rows.push_back(Toggle(N_("Menu"), N_("Menu sounds"),
+                          TR("The original menus' own sounds as you move and press in our menus and the pause, made "
+                          "from your game files. Applies at once."),
                           "bf_menu_sounds"));
-    rows.push_back(Slider("Menu", "Menu sound volume", "How loud the menu sounds are (with the master volume). Applies at once.",
+    rows.push_back(Slider(N_("Menu"), N_("Menu sound volume"), TR("How loud the menu sounds are (with the master volume). Applies at once."),
                           "bf_menu_sounds_volume", 0, 100, 5, Percent, 100));
+    // The first start's narrator and the "Two ways to play" narration (game_menu_voiceover.inc; TekRantGaming's recorded
+    // lines, 1 Dec 2026). 0 is off: nothing plays and the music is not lowered.
+    rows.push_back(Slider(N_("Menu"), N_("Voice-over volume"),
+                          TR("How loud the narrator is on the first start's pages and on Two ways to play (with the "
+                          "master volume). 0 turns it off. Applies at once."),
+                          "bf_voiceover_volume", 0, 100, 5, Percent, 100));
     // The achievement popup and its chime (achievement_toast.h).
-    rows.push_back(Toggle("Achievements", "Achievement popups",
-                          "A note at the top right when you unlock an achievement, with a short chime unless "
-                          "Achievement sound is off.",
+    rows.push_back(Toggle(N_("Achievements"), N_("Achievement popups"),
+                          TR("A note at the top right when you unlock an achievement, with a short chime unless "
+                          "Achievement sound is off."),
                           "bf_achievement_popups"));
     // (The user, 23 Nov 2026: "Add an option to toggle the Achievement sound".)
-    rows.push_back(Toggle("Achievements", "Achievement sound",
-                          "The chime that plays with an achievement's popup. Off: the popup alone, silent. "
+    rows.push_back(Toggle(N_("Achievements"), N_("Achievement sound"),
+                          TR("The chime that plays with an achievement's popup. Off: the popup alone, silent. "
                           "Your own sounds\\achievement.wav in the game's user folder plays in place of the chime. "
-                          "Applies at once.",
+                          "Applies at once."),
                           "bf_achievement_sound"));
-    rows.push_back(Slider("Achievements", "Achievement sound volume", "How loud the achievement chime is. 0 is silent.",
+    rows.push_back(Slider(N_("Achievements"), N_("Achievement sound volume"), TR("How loud the achievement chime is. 0 is silent."),
                           "bf_achievement_volume", 0, 100, 5, Percent, 80));
     // The rest of the game's own Sound page (its master, music and dialogue volumes are the rows above).
-    rows.push_back(GameChoice("Game sound", "Sound system",
-                              "What you listen on, as the game's own setting: it mixes its sound for that.",
+    rows.push_back(GameChoice(N_("Game sound"), N_("Sound system"),
+                              TR("What you listen on, as the game's own setting: it mixes its sound for that."),
                               "GstAudio", {"SoundSystemSize"}, "1",
-                              {{"TV", "0"}, {"Hi-fi", "1"}, {"Home cinema", "2"}}));
-    rows.push_back(GameChoice("Game sound", "Voiceover language",
-                              "The soldiers' voices: Localized in your game's language, Original as they were "
-                              "recorded.",
-                              "GstAudio", {"VOLanguage"}, "0", {{"Localized", "0"}, {"Original", "1"}}));
+                              {{TR("TV"), "0"}, {TR("Hi-fi"), "1"}, {TR("Home cinema"), "2"}}));
+    rows.push_back(GameChoice(N_("Game sound"), N_("Voiceover language"),
+                              TR("The soldiers' voices: Localized in your game's language, Original as they were "
+                              "recorded."),
+                              "GstAudio", {"VOLanguage"}, "0", {{TR("Localized"), "0"}, {TR("Original"), "1"}}));
     // Voice chat in matches (comms.cpp): players near you hear you, both teams.
-    rows.push_back(Choice("Voice chat", "Voice chat",
-                          "Talk to the players near you through your microphone: both teams hear a voice close by, "
+    rows.push_back(Choice(N_("Voice chat"), N_("Voice chat"),
+                          TR("Talk to the players near you through your microphone: both teams hear a voice close by, "
                           "fading with distance. Push to talk sends while its key is held (Keyboard bindings), Open "
-                          "mic whenever you speak.",
-                          "bf_voice_mode", {{"Push to talk", "push"}, {"Open mic", "open"}, {"Off", "off"}}));
+                          "mic whenever you speak."),
+                          "bf_voice_mode", {{TR("Push to talk"), "push"}, {TR("Open mic"), "open"}, {TR("Off"), "off"}}));
     // To 500% (TekRantGaming, 13 Nov 2026: voices were too quiet at 200%). Every voice is also brought to the same
     // speaking level now (comms.cpp VoiceLevel), so 100% is already well above what a quiet microphone gave.
-    rows.push_back(Slider("Voice chat", "Voice volume",
-                          "How loud other players' voices are. Every voice plays at the same level, whatever its "
-                          "microphone; raise this to hear them over the battle.",
+    rows.push_back(Slider(N_("Voice chat"), N_("Voice volume"),
+                          TR("How loud other players' voices are. Every voice plays at the same level, whatever its "
+                          "microphone; raise this to hear them over the battle."),
                           "bf_voice_volume", 0, 500, 10, Percent, 100));
-    rows.push_back(Slider("Voice chat", "Microphone sensitivity",
-                          "Open mic: higher picks up quieter speech, and more of the room around you.",
+    rows.push_back(Slider(N_("Voice chat"), N_("Microphone sensitivity"),
+                          TR("Open mic: higher picks up quieter speech, and more of the room around you."),
                           "bf_voice_mic_sensitivity", 0, 100, 5, Percent, 50));
-    SettingRow reset{"Reset", "Reset page", "Put these settings back to their defaults."};
+    SettingRow reset{N_("Reset"), N_("Reset page"), TR("Put these settings back to their defaults.")};
     reset.activate = [this] {
       SetCvar("bf_master_volume", "100");
       SetGameValue("GstAudio", {"SoundSystemSize"}, "1");
@@ -4620,28 +4711,29 @@ class GameMenu final : public rex::ui::ImGuiDialog {
 
   std::vector<SettingRow> ControlsRows() {
     std::vector<SettingRow> rows;
-    rows.push_back(Toggle("Input", "Keyboard & mouse",
-                          "Controllers always work. With this on, a keyboard and mouse work too, at the same time: the "
-                          "mouse turns the camera and stays in the game window while you play (our menu frees it). The "
-                          "keys are under Keyboard bindings.",
-                          "mnk_mode", "Off", "On"));
-    rows.push_back(Choice("Input", "Button prompts",
-                          "Which buttons our menus show in their hints. Automatic follows what you used last: the Xbox "
-                          "360's buttons for a controller, the keys for the keyboard and mouse.",
+    rows.push_back(Toggle(N_("Input"), N_("Keyboard & mouse"),
+                          TR("Controllers always work. With this on, a keyboard and mouse work too, at the same time: "
+                          "the mouse turns the camera and stays in the game window while you play (our menu frees it). "
+                          "The keys are under Keyboard bindings."),
+                          "mnk_mode", TR("Off"), TR("On")));
+    rows.push_back(Choice(N_("Input"), N_("Button prompts"),
+                          TR("Which buttons our menus show in their hints. Automatic follows what you used last: the "
+                          "Xbox 360's buttons for a controller, the keys for the keyboard and mouse."),
                           "bf_button_prompts",
-                          {{"Automatic", "auto"}, {"Xbox 360", "xbox360"}, {"Xbox Series", "xbox_series"},
+                          {{TR("Automatic"), "auto"}, {"Xbox 360", "xbox360"}, {"Xbox Series", "xbox_series"},
                            {"PlayStation 3", "ps3"}, {"PlayStation 5", "ps5"}, {"Steam Deck", "steam_deck"},
-                           {"Keyboard and mouse", "keyboard"}}));
-    rows.push_back(Toggle("Input", "Camera turning",
-                          "Every frame turns the camera on each frame you see, with the stick and the mouse, so turning "
-                          "is as smooth as your frame rate. Original turns it 30 times a second, as on the Xbox 360.",
-                          "bf_look", "Original", "Every frame"));
+                           {TR("Keyboard and mouse"), "keyboard"}}));
+    rows.push_back(Toggle(N_("Input"), N_("Camera turning"),
+                          TR("Every frame turns the camera on each frame you see, with the stick and the mouse, so "
+                          "turning is as smooth as your frame rate. Original turns it 30 times a second, as on the "
+                          "Xbox 360."),
+                          "bf_look", TR("Original"), TR("Every frame")));
     const bool mnk = Truthy(Cvar("mnk_mode"));
-    const std::string mnk_note = "Used when Keyboard & mouse is on.";
+    const std::string mnk_note = TR("Used when Keyboard & mouse is on.");
     {
-      SettingRow r = Slider("Keyboard & mouse", "Mouse sensitivity",
-                            "How far the camera turns as you move the mouse. It turns the same however fast you move "
-                            "it, as in other first person games.", "bf_mouse_sensitivity", 0.1f, 5.0f, 0.05f,
+      SettingRow r = Slider(N_("Keyboard & mouse"), N_("Mouse sensitivity"),
+                            TR("How far the camera turns as you move the mouse. It turns the same however fast you "
+                            "move it, as in other first person games."), "bf_mouse_sensitivity", 0.1f, 5.0f, 0.05f,
                             [](float v) {
                               char b[32];
                               std::snprintf(b, sizeof(b), "%.2f\xC3\x97", v);
@@ -4649,16 +4741,16 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                             });
       if (!mnk) r.disabled = true, r.note = mnk_note;
       rows.push_back(r);
-      SettingRow zoom = Slider("Keyboard & mouse", "Aiming sensitivity",
-                               "How fast the mouse turns while you aim down sights or through a scope. At 100% a mouse "
-                               "movement moves the view the same distance on screen as without zoom, for every sight "
-                               "and scope.",
+      SettingRow zoom = Slider(N_("Keyboard & mouse"), N_("Aiming sensitivity"),
+                               TR("How fast the mouse turns while you aim down sights or through a scope. At 100% a "
+                               "mouse movement moves the view the same distance on screen as without zoom, for every "
+                               "sight and scope."),
                                "bf_mouse_zoom_sensitivity", 25, 200, 5, Percent);
       if (!mnk) zoom.disabled = true, zoom.note = mnk_note;
       rows.push_back(zoom);
-      SettingRow veh = Slider("Keyboard & mouse", "Vehicle sensitivity",
-                              "How fast the mouse turns vehicles and their guns (planes have Plane mouse "
-                              "sensitivity). The mouse's own: the controller's camera sensitivity does not change it.",
+      SettingRow veh = Slider(N_("Keyboard & mouse"), N_("Vehicle sensitivity"),
+                              TR("How fast the mouse turns vehicles and their guns (planes have Plane mouse "
+                              "sensitivity). The mouse's own: the controller's camera sensitivity does not change it."),
                               "bf_mouse_vehicle_sensitivity", 0.1f, 5.0f, 0.05f, [](float v) {
                                 char b[32];
                                 std::snprintf(b, sizeof(b), "%.2f×", v);
@@ -4666,107 +4758,107 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                               });
       if (!mnk) veh.disabled = true, veh.note = mnk_note;
       rows.push_back(veh);
-      SettingRow aim = Toggle("Keyboard & mouse", "Aim",
-                              "Hold: keep the right mouse button held to aim. Toggle: click once to aim and again to "
-                              "stop. The controller has its own choice.",
-                              "bf_mouse_toggle_aim", "Hold", "Toggle");
+      SettingRow aim = Toggle(N_("Keyboard & mouse"), N_("Aim"),
+                              TR("Hold: keep the right mouse button held to aim. Toggle: click once to aim and again "
+                              "to stop. The controller has its own choice."),
+                              "bf_mouse_toggle_aim", TR("Hold"), TR("Toggle"));
       if (!mnk) aim.disabled = true, aim.note = mnk_note;
       rows.push_back(aim);
 // (No Aim assist row here since 13 Nov 2026: the mouse never has it.)
-      SettingRow cam = Toggle("Keyboard & mouse", "Mouse camera",
-                              "Turn the camera with the mouse. Off, it turns with the keys bound to the right stick.",
+      SettingRow cam = Toggle(N_("Keyboard & mouse"), N_("Mouse camera"),
+                              TR("Turn the camera with the mouse. Off, it turns with the keys bound to the right stick."),
                               "mnk_mouse");
       if (!mnk) cam.disabled = true, cam.note = mnk_note;
       rows.push_back(cam);
-      SettingRow inv = Toggle("Keyboard & mouse", "Invert camera",
-                              "Inverts the mouse's up and down on foot.", "bf_mouse_invert_y", "Normal", "Inverted");
+      SettingRow inv = Toggle(N_("Keyboard & mouse"), N_("Invert camera"),
+                              TR("Inverts the mouse's up and down on foot."), "bf_mouse_invert_y", TR("Normal"), TR("Inverted"));
       if (!mnk || !Truthy(Cvar("mnk_mouse"))) inv.disabled = true, inv.note = mnk_note;
       rows.push_back(inv);
       // Issue #3: vehicles' own, so the soldier and a tank can each be normal or inverted.
-      SettingRow vinv = Toggle("Keyboard & mouse", "Invert vehicle",
-                               "Inverts the mouse's up and down for a tank's gun, mounted machine guns, AA guns and "
+      SettingRow vinv = Toggle(N_("Keyboard & mouse"), N_("Invert vehicle"),
+                               TR("Inverts the mouse's up and down for a tank's gun, mounted machine guns, AA guns and "
                                "looking around in a vehicle. Normal: up aims up, as on foot. Not planes: they have "
-                               "their own (Invert flight, Invert Free-Look in planes).",
-                               "bf_mouse_invert_y_vehicle", "Normal", "Inverted");
+                               "their own (Invert flight, Invert Free-Look in planes)."),
+                               "bf_mouse_invert_y_vehicle", TR("Normal"), TR("Inverted"));
       if (!mnk || !Truthy(Cvar("mnk_mouse"))) vinv.disabled = true, vinv.note = mnk_note;
       rows.push_back(vinv);
-      SettingRow finv = Toggle("Keyboard & mouse", "Invert flight",
-                               "Inverts the mouse's up and down in planes. Normal: pulling the mouse back climbs, as a "
-                               "flight stick. Inverted: pushing it forward climbs.",
-                               "bf_mouse_invert_y_flight", "Normal", "Inverted");
+      SettingRow finv = Toggle(N_("Keyboard & mouse"), N_("Invert flight"),
+                               TR("Inverts the mouse's up and down in planes. Normal: pulling the mouse back climbs, "
+                               "as a flight stick. Inverted: pushing it forward climbs."),
+                               "bf_mouse_invert_y_flight", TR("Normal"), TR("Inverted"));
       if (!mnk || !Truthy(Cvar("mnk_mouse"))) finv.disabled = true, finv.note = mnk_note;
       rows.push_back(finv);
       // 18 Nov 2026 (the user: "For planes, we want to be able to rebind the mouse's axes too, so players who prefer to
       // control the planes Pitch, Roll and Yaw with either mouse or keyboard inputs can freely remap those"):
       // plane_mouse.cpp. The keys for what the mouse leaves are in Bindings, the Air vehicles tab.
       const std::vector<std::pair<std::string, std::string>> flies = {
-          {"Roll", "roll"}, {"Pitch", "pitch"}, {"Yaw (rudder)", "yaw"}, {"Nothing", "none"}};
-      SettingRow fx = Choice("Keyboard & mouse", "Mouse left and right in planes",
-                             "What moving the mouse left and right flies in a plane. Roll as it starts. What the mouse "
-                             "does not fly stays on the keys (Bindings, Air vehicles), and an axis both fly takes the "
-                             "stronger.",
+          {TR("Roll"), "roll"}, {TR("Pitch"), "pitch"}, {TR("Yaw (rudder)"), "yaw"}, {TR("Nothing"), "none"}};
+      SettingRow fx = Choice(N_("Keyboard & mouse"), N_("Mouse left and right in planes"),
+                             TR("What moving the mouse left and right flies in a plane. Roll as it starts. What the "
+                             "mouse does not fly stays on the keys (Bindings, Air vehicles), and an axis both fly "
+                             "takes the stronger."),
                              "bf_plane_mouse_x", flies);
-      SettingRow fy = Choice("Keyboard & mouse", "Mouse forward and back in planes",
-                             "What moving the mouse forward and back flies in a plane. Pitch as it starts (Invert "
+      SettingRow fy = Choice(N_("Keyboard & mouse"), N_("Mouse forward and back in planes"),
+                             TR("What moving the mouse forward and back flies in a plane. Pitch as it starts (Invert "
                              "flight says which way). What the mouse does not fly stays on the keys (Bindings, Air "
-                             "vehicles).",
+                             "vehicles)."),
                              "bf_plane_mouse_y", flies);
-      SettingRow fxi = Toggle("Keyboard & mouse", "Invert flight left and right",
-                              "Inverts the mouse's left and right in planes, for whatever it flies.",
-                              "bf_mouse_invert_x_flight", "Normal", "Inverted");
+      SettingRow fxi = Toggle(N_("Keyboard & mouse"), N_("Invert flight left and right"),
+                              TR("Inverts the mouse's left and right in planes, for whatever it flies."),
+                              "bf_mouse_invert_x_flight", TR("Normal"), TR("Inverted"));
       // 23 Nov 2026 (Plane flight): the planes' own mouse sensitivity (plane_mouse.cpp), a setting with no row before.
-      SettingRow fs = Slider("Keyboard & mouse", "Plane mouse sensitivity",
-                             "How far a plane's controls go as you move the mouse: at 1, about 50 counts is the stick "
-                             "all the way. The mouse's stick springs back to the centre when the mouse stops.",
+      SettingRow fs = Slider(N_("Keyboard & mouse"), N_("Plane mouse sensitivity"),
+                             TR("How far a plane's controls go as you move the mouse: at 1, about 50 counts is the "
+                             "stick all the way. The mouse's stick springs back to the centre when the mouse stops."),
                              "bf_plane_mouse_sensitivity", 0.1f, 5.0f, 0.05f, [](float v) {
                                char b[32];
                                std::snprintf(b, sizeof(b), "%.2f\xC3\x97", v);
                                return std::string(b);
                              }, 1.0f);
       // Free-Look's own up and down in a plane (plane_mouse.cpp), never Invert vehicle's (TekRantGaming, 23 Nov 2026).
-      SettingRow fli = Toggle("Keyboard & mouse", "Invert Free-Look in planes",
-                              "Inverts the mouse's up and down while Free-Look is held in a plane (the mouse turns the "
-                              "view). Normal: up looks up. Planes only: Invert vehicle never changes it.",
-                              "bf_mouse_invert_y_air_look", "Normal", "Inverted");
+      SettingRow fli = Toggle(N_("Keyboard & mouse"), N_("Invert Free-Look in planes"),
+                              TR("Inverts the mouse's up and down while Free-Look is held in a plane (the mouse turns "
+                              "the view). Normal: up looks up. Planes only: Invert vehicle never changes it."),
+                              "bf_mouse_invert_y_air_look", TR("Normal"), TR("Inverted"));
       for (SettingRow* r : {&fx, &fy, &fxi, &fli, &fs}) {
         if (!mnk || !Truthy(Cvar("mnk_mouse"))) r->disabled = true, r->note = mnk_note;
         rows.push_back(*r);
       }
       // The flight rows (game_menu_controls.inc FlightRows) are in the bindings' Air vehicles tab since 24 Nov 2026.
     }
-    rows.push_back(Slider("Controller", "Camera sensitivity",
-                          "How fast the right stick turns the camera and moves your aim.", "bf_camera_sensitivity", 25,
+    rows.push_back(Slider(N_("Controller"), N_("Camera sensitivity"),
+                          TR("How fast the right stick turns the camera and moves your aim."), "bf_camera_sensitivity", 25,
                           300, 5, Percent));
-    rows.push_back(Slider("Controller", "Vehicle camera sensitivity",
-                          "How fast the right stick turns the camera and the guns in a vehicle's or a boat's seats, "
-                          "apart from the sensitivity on foot. Planes keep the game's own. Applies at once.",
+    rows.push_back(Slider(N_("Controller"), N_("Vehicle camera sensitivity"),
+                          TR("How fast the right stick turns the camera and the guns in a vehicle's or a boat's seats, "
+                          "apart from the sensitivity on foot. Planes keep the game's own. Applies at once."),
                           "bf_vehicle_camera_sensitivity", 25, 300, 5, Percent, 100));
-    rows.push_back(Toggle("Controller", "Camera response",
-                          "Modern turns the camera the same way in every direction, so circles and diagonals feel even. "
-                          "Original passes the stick to the game as the Xbox 360 did.",
-                          "bf_camera_modern", "Original", "Modern"));
-    rows.push_back(Slider("Controller", "Stick deadzone",
-                          "Ignores small stick movements. Raise it if the camera or cursor drifts.", "bf_deadzone", 0,
+    rows.push_back(Toggle(N_("Controller"), N_("Camera response"),
+                          TR("Modern turns the camera the same way in every direction, so circles and diagonals feel "
+                          "even. Original passes the stick to the game as the Xbox 360 did."),
+                          "bf_camera_modern", TR("Original"), TR("Modern")));
+    rows.push_back(Slider(N_("Controller"), N_("Stick deadzone"),
+                          TR("Ignores small stick movements. Raise it if the camera or cursor drifts."), "bf_deadzone", 0,
                           40, 1, Percent));
-    rows.push_back(Toggle("Controller", "Camera horizontal",
-                          "Which way the camera turns when you push the right stick left or right.", "bf_invert_rs_x",
-                          "Normal", "Inverted"));
+    rows.push_back(Toggle(N_("Controller"), N_("Camera horizontal"),
+                          TR("Which way the camera turns when you push the right stick left or right."), "bf_invert_rs_x",
+                          TR("Normal"), TR("Inverted")));
     // One invert for each of on foot, vehicles and planes (13 Nov: several "Invert look" rows in different sections).
     // They are the game's own FlipY settings; the older stick-level Camera vertical is folded into them once, at the
     // start (MigrateInvert041), so it is off here.
-    rows.push_back(GameChoice("Controller", "Invert camera",
-                              "Inverts the right stick's up and down on foot, and in gunner and passenger seats.",
-                              "GstInput", {"Scheme1FlipY"}, "0", {{"Normal", "0"}, {"Inverted", "1"}}));
-    rows.push_back(GameChoice("Controller", "Invert vehicle",
-                              "Inverts the right stick's up and down when you drive a tank, a jeep or a boat.",
+    rows.push_back(GameChoice(N_("Controller"), N_("Invert camera"),
+                              TR("Inverts the right stick's up and down on foot, and in gunner and passenger seats."),
+                              "GstInput", {"Scheme1FlipY"}, "0", {{TR("Normal"), "0"}, {TR("Inverted"), "1"}}));
+    rows.push_back(GameChoice(N_("Controller"), N_("Invert vehicle"),
+                              TR("Inverts the right stick's up and down when you drive a tank, a jeep or a boat."),
                               "GstInput", {"Scheme2FlipY", "Scheme4FlipY"}, "0",
-                              {{"Normal", "0"}, {"Inverted", "1"}}));
-    rows.push_back(GameChoice("Controller", "Invert flight",
-                              "Which way a plane pitches. Normal: pushing the stick up climbs. Inverted: pushing it up "
-                              "dives, as in a real plane.",
-                              "GstInput", {"Scheme3FlipY"}, "1", {{"Normal", "1"}, {"Inverted", "0"}}));
+                              {{TR("Normal"), "0"}, {TR("Inverted"), "1"}}));
+    rows.push_back(GameChoice(N_("Controller"), N_("Invert flight"),
+                              TR("Which way a plane pitches. Normal: pushing the stick up climbs. Inverted: pushing it "
+                              "up dives, as in a real plane."),
+                              "GstInput", {"Scheme3FlipY"}, "1", {{TR("Normal"), "1"}, {TR("Inverted"), "0"}}));
     {
-      SettingRow ls{"Controller", "Left stick", "Invert the left stick's axes.", {"Normal", "Invert X", "Invert Y", "Both"}};
+      SettingRow ls{N_("Controller"), N_("Left stick"), TR("Invert the left stick's axes."), {TR("Normal"), TR("Invert X"), TR("Invert Y"), TR("Both")}};
       const bool x = Truthy(Cvar("bf_invert_ls_x")), y = Truthy(Cvar("bf_invert_ls_y"));
       ls.index = x && y ? 3 : x ? 1 : y ? 2 : 0;
       ls.choose = [this](int i) {
@@ -4775,58 +4867,58 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       };
       rows.push_back(ls);
     }
-    rows.push_back(Toggle("Controller", "Aim",
-                          "Hold: keep the left trigger held to aim, as on the console. Toggle: press it once to aim and "
-                          "again to stop. Opening the menu stops aiming.",
-                          "bf_toggle_aim", "Hold", "Toggle"));
+    rows.push_back(Toggle(N_("Controller"), N_("Aim"),
+                          TR("Hold: keep the left trigger held to aim, as on the console. Toggle: press it once to aim "
+                          "and again to stop. Opening the menu stops aiming."),
+                          "bf_toggle_aim", TR("Hold"), TR("Toggle")));
     // Aim assist (GitHub issue 4): the game's own, one setting for each device (look.cpp, sub_822B0F40).
-    rows.push_back(Toggle("Controller", "Aim assist",
-                          "The game's own help with aiming at enemies while you aim with a controller. Off, the aim "
-                          "moves only as you move it.",
+    rows.push_back(Toggle(N_("Controller"), N_("Aim assist"),
+                          TR("The game's own help with aiming at enemies while you aim with a controller. Off, the aim "
+                          "moves only as you move it."),
                           "bf_aim_assist"));
-    rows.push_back(Slider("Controller", "Aim assist strength",
-                          "How strongly the aim assist pulls your aim. 100% is the console's.", "bf_aim_assist_strength",
+    rows.push_back(Slider(N_("Controller"), N_("Aim assist strength"),
+                          TR("How strongly the aim assist pulls your aim. 100% is the console's."), "bf_aim_assist_strength",
                           0, 100, 5, Percent));
-    rows.push_back(Toggle("Controller", "Vibration", "Controller rumble.", "bf_vibration"));
+    rows.push_back(Toggle(N_("Controller"), N_("Vibration"), TR("Controller rumble."), "bf_vibration"));
     {
-      SettingRow strength = Slider("Controller", "Vibration strength",
-                                   "How strong the rumble is. Above 100% it is stronger than on the Xbox 360, up to the "
-                                   "controller's full strength.",
+      SettingRow strength = Slider(N_("Controller"), N_("Vibration strength"),
+                                   TR("How strong the rumble is. Above 100% it is stronger than on the Xbox 360, up to "
+                                   "the controller's full strength."),
                                    "bf_vibration_strength", 10, 200, 5, Percent);
       if (!Truthy(Cvar("bf_vibration"))) strength.disabled = true, strength.note = "Switch Vibration on to set its strength.";
       rows.push_back(strength);
     }
     // The game's own Controls page, row for row, with its names and choices.
-    rows.push_back(GameChoice("Game controls", "Soldier controls",
-                              "The game's own button layouts for playing on foot, from its Controls page.",
+    rows.push_back(GameChoice(N_("Game controls"), N_("Soldier controls"),
+                              TR("The game's own button layouts for playing on foot, from its Controls page."),
                               "GstInput", {"Scheme1InputType"}, "0",
-                              {{"Normal", "0"}, {"Southpaw", "1"}, {"Lefty", "2"}, {"Lefty southpaw", "3"}}));
-    rows.push_back(GameChoice("Game controls", "Land and boat controls",
-                              "The game's own button layouts for driving tanks, jeeps and boats.", "GstInput",
+                              {{TR("Normal"), "0"}, {TR("Southpaw"), "1"}, {TR("Lefty"), "2"}, {TR("Lefty southpaw"), "3"}}));
+    rows.push_back(GameChoice(N_("Game controls"), N_("Land and boat controls"),
+                              TR("The game's own button layouts for driving tanks, jeeps and boats."), "GstInput",
                               {"Scheme2InputType"}, "0",
-                              {{"Normal", "0"}, {"Stickdrive", "1"}, {"Southpaw", "2"}, {"Southpaw stickdrive", "3"}}));
-    rows.push_back(GameChoice("Game controls", "Plane controls", "The game's own button layouts for flying planes.",
+                              {{TR("Normal"), "0"}, {TR("Stickdrive"), "1"}, {TR("Southpaw"), "2"}, {TR("Southpaw stickdrive"), "3"}}));
+    rows.push_back(GameChoice(N_("Game controls"), N_("Plane controls"), TR("The game's own button layouts for flying planes."),
                               "GstInput", {"Scheme3InputType"}, "0",
-                              {{"Normal", "0"}, {"Southpaw", "1"}, {"Lefty", "2"}, {"Lefty southpaw", "3"}}));
-    rows.push_back(GameSlider("Game controls", "Game sensitivity",
-                              "The game's own controller sensitivity, 50% as it starts. Camera sensitivity above works "
-                              "on top of it.",
+                              {{TR("Normal"), "0"}, {TR("Southpaw"), "1"}, {TR("Lefty"), "2"}, {TR("Lefty southpaw"), "3"}}));
+    rows.push_back(GameSlider(N_("Game controls"), N_("Game sensitivity"),
+                              TR("The game's own controller sensitivity, 50% as it starts. Camera sensitivity above "
+                              "works on top of it."),
                               "GstInput", "Scheme1Sensitivity", 0.5f));
-    rows.push_back(GameChoice("Game controls", "Game vibration",
-                              "The game's own vibration strength. Vibration and Vibration strength above work on top "
-                              "of it.",
+    rows.push_back(GameChoice(N_("Game controls"), N_("Game vibration"),
+                              TR("The game's own vibration strength. Vibration and Vibration strength above work on "
+                              "top of it."),
                               "GstInput", {"Vibration"}, "2",
-                              {{"Off", "0"}, {"Weak", "1"}, {"Fairly strong", "2"}, {"Strong", "3"}}));
-    SettingRow remap{"Mapping", "Button remapping", "Choose what each controller button does in the game."};
+                              {{TR("Off"), "0"}, {TR("Weak"), "1"}, {TR("Fairly strong"), "2"}, {TR("Strong"), "3"}}));
+    SettingRow remap{N_("Mapping"), N_("Button remapping"), TR("Choose what each controller button does in the game.")};
     remap.value = ">";
     remap.activate = [this] { sub_ = kSubRemap, row_ = 0; };
     if (!controls_buttons_) rows.push_back(remap);
-    SettingRow keys{"Mapping", "Keyboard bindings",
-                    "The keys and mouse buttons for each of the game's actions, when Keyboard & mouse is on."};
+    SettingRow keys{N_("Mapping"), N_("Keyboard bindings"),
+                    TR("The keys and mouse buttons for each of the game's actions, when Keyboard & mouse is on.")};
     keys.value = ">";
     keys.activate = [this] { sub_ = kSubKeys, row_ = 0; };
     if (!controls_buttons_) rows.push_back(keys);
-    SettingRow metrics_key{"Keys while playing", "Performance metrics", "F2 switches the performance metrics while you play."};
+    SettingRow metrics_key{N_("Keys while playing"), N_("Performance metrics"), TR("F2 switches the performance metrics while you play.")};
     metrics_key.value = "F2";
     rows.push_back(metrics_key);
     return rows;
@@ -4836,24 +4928,24 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   std::vector<SettingRow> RemapRows() {
     static const std::pair<const char*, const char*> kButtonsShown[] = {
         {"a", "A"},           {"b", "B"},           {"x", "X"},           {"y", "Y"},
-        {"lb", "Left bumper"}, {"rb", "Right bumper"}, {"lt", "Left trigger"}, {"rt", "Right trigger"},
-        {"ls", "Left stick press"}, {"rs", "Right stick press"}, {"back", "Back"}, {"start", "Start"},
-        {"up", "D-pad up"},   {"down", "D-pad down"}, {"left", "D-pad left"}, {"right", "D-pad right"}};
+        {"lb", N_("Left bumper")}, {"rb", N_("Right bumper")}, {"lt", N_("Left trigger")}, {"rt", N_("Right trigger")},
+        {"ls", N_("Left stick press")}, {"rs", N_("Right stick press")}, {"back", "Back"}, {"start", "Start"},
+        {"up", N_("D-pad up")},   {"down", N_("D-pad down")}, {"left", N_("D-pad left")}, {"right", N_("D-pad right")}};
     std::vector<std::pair<std::string, std::string>> targets;
-    for (const auto& [id, label] : kButtonsShown) targets.push_back({label, id});
-    targets.push_back({"Nothing", "none"});
+    for (const auto& [id, label] : kButtonsShown) targets.push_back({TR(label), id});
+    targets.push_back({TR("Nothing"), "none"});
     std::vector<SettingRow> rows;
-    rows.push_back(BindSetRow("Button remapping", true));  // 18 Nov 2026: each vehicle kind's own (vehicle_binds.h)
+    rows.push_back(BindSetRow(N_("Button remapping"), true));  // 18 Nov 2026: each vehicle kind's own (vehicle_binds.h)
     const int set = BindSet();
     for (const auto& [id, label] : kButtonsShown)
-      rows.push_back(Choice("Button remapping", label, std::string("What ") + label + " does in the game.",
+      rows.push_back(Choice(N_("Button remapping"), label, TRF("What {} does in the game.", TR(label)),
                             bf1943::RemapCvar(set, id), targets));
-    SettingRow reset{"Reset", "Reset remapping", "Every button of this tab back to its own action."};
+    SettingRow reset{N_("Reset"), N_("Reset remapping"), TR("Every button of this tab back to its own action.")};
     reset.activate = [this, set] {
       for (const auto& [id, label] : kButtonsShown) SetCvar(bf1943::RemapCvar(set, id), id);
     };
     rows.push_back(reset);
-    PadStickRows(rows, "Sticks");
+    PadStickRows(rows, N_("Sticks"));
     return rows;
   }
 
@@ -4889,7 +4981,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     };
     std::vector<SettingRow> rows;
     // 18 Nov 2026: whose keys and buttons (the infantry's or a vehicle kind's, game_menu_controls.inc BindSetRow).
-    rows.push_back(BindSetRow("Bindings"));
+    rows.push_back(BindSetRow(N_("Bindings")));
     const int set = std::clamp(bind_set_, 0, int(bf1943::kBindSetCount) - 1);
     int index = 1;
     bool flight_shown = false;
@@ -4897,24 +4989,24 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       if (!bf1943::BindInSet(set, infantry)) continue;
       // The Air vehicles tab: the flight rows in place of its pitch, yaw and roll (their first box the mouse's
       // movement in place of the controller's stick; game_menu_controls.inc FlightInBindings).
-      if (FlightInBindings(set, infantry, rows, "Bindings", flight_shown)) {
+      if (FlightInBindings(set, infantry, rows, N_("Bindings"), flight_shown)) {
         index = int(rows.size());
         continue;
       }
       const std::string cvar = bf1943::BindCvar(set, infantry);
-      SettingRow r{"Bindings", bf1943::BindLabel(set, infantry, label),
-                   "The controller's button, two keys and two mouse buttons for each action: any of them does it. "
+      SettingRow r{N_("Bindings"), bf1943::BindLabel(set, infantry, label),
+                   TR("The controller's button, two keys and two mouse buttons for each action: any of them does it. "
                    "Controller: click the slot (or A on it) for the next button; the two actions swap buttons. "
                    "Keyboard and mouse: click a slot (or A on it), then press the key or the mouse button; the mouse "
                    "columns also take the side buttons and, for the button actions, a wheel notch. Esc keeps what "
-                   "it has; hold Esc to clear the slot."};
+                   "it has; hold Esc to clear the slot.")};
       const std::string name = cvar;
       const bool chosen = index++ == row_;
       const std::array<std::string, 4> slots = BindSlots(Cvar(cvar));
       const std::string action = pad_action(infantry);
       const bool stick = name.find("stick_") != std::string::npos && action.empty();
       const int button = action.empty() ? -1 : pad_button(action);
-      r.slots.push_back(stick ? (name.find("lstick") != std::string::npos ? "L stick" : "R stick")
+      r.slots.push_back(stick ? (name.find("lstick") != std::string::npos ? TR("L stick") : TR("R stick"))
                               : button >= 0 ? kPadNames[button].second : "");
       r.slots.insert(r.slots.end(), slots.begin(), slots.end());
       r.slot_cursor = chosen ? std::clamp(slot_cursor_, 0, 4) : -1;
@@ -4937,15 +5029,15 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       r.nudge = [this](int by) { slot_cursor_ = std::clamp(slot_cursor_ + by, 0, 4); };
       // The older panel (the pause menu's) shows the slots as text, the chosen one in brackets.
       for (int s = 0; s < 5; ++s) {
-        std::string shown = r.slot_capture == s ? "PRESS" : r.slots[size_t(s)].empty() ? "-" : r.slots[size_t(s)];
+        std::string shown = r.slot_capture == s ? TR("PRESS") : r.slots[size_t(s)].empty() ? "-" : r.slots[size_t(s)];
         if (chosen && r.slot_cursor == s) shown = "[" + shown + "]";
         r.value += (s == 0 ? "" : s == 1 || s == 3 ? "   |   " : "  ") + shown;
       }
       rows.push_back(r);
     }
-    SettingRow reset{"Reset", ResetBindsName(),
-                     "Every key, mouse button and controller button of this tab back to its default (the other "
-                     "tabs keep theirs)."};
+    SettingRow reset{N_("Reset"), ResetBindsName(),
+                     TR("Every key, mouse button and controller button of this tab back to its default (the other "
+                     "tabs keep theirs).")};
     reset.activate = [this, set] {
       for (const auto& [infantry, label] : kBinds) {
         if (!bf1943::BindInSet(set, infantry)) continue;
@@ -4955,7 +5047,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       ResetPadButtons(set);
     };
     rows.push_back(reset);
-    if (set == bf1943::kBindAir) FlightResetRow(rows, "Reset");
+    if (set == bf1943::kBindAir) FlightResetRow(rows, N_("Reset"));
     return rows;
   }
 
@@ -4964,18 +5056,18 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // with its own switch. Not a step of the first start's setup (game_menu_setup.inc has its own list).
   std::vector<SettingRow> EnhancementsRows() {
     std::vector<SettingRow> rows;
-    rows.push_back(Toggle("Enhancements", "Lettered flags",
-                          "A letter inside every capture point's flag: in the row under the ticket bars, on the markers in "
-                          "the world, on the minimap, the deploy screen's map and the pause menu's map. The same point has "
-                          "the same letter in every match. Off: the game's own plain flags.",
+    rows.push_back(Toggle(N_("Enhancements"), N_("Lettered flags"),
+                          TR("A letter inside every capture point's flag: in the row under the ticket bars, on the "
+                          "markers in the world, on the minimap, the deploy screen's map and the pause menu's map. The "
+                          "same point has the same letter in every match. Off: the game's own plain flags."),
                           "bf_flag_letters"));
     // TekRantGaming, 13 Nov 2026: "add a modern sniper scope implementation ... off by default ... marked as
     // (experimental)", picture in picture (NativeXRenderer D168, fov.cpp); not in 0.4.1 (scope_pip.h).
     if (kScopePip)
-      rows.push_back(Toggle("Enhancements", "Sniper scope (experimental)",
-                            "Picture in picture: through a sniper scope only its lens zooms in, and you still see the "
-                            "world around it, darkened. The world around the lens is the one you saw as the scope came "
-                            "up, turned with your aim. Off: the game's own scope, which fills the screen.",
+      rows.push_back(Toggle(N_("Enhancements"), N_("Sniper scope (experimental)"),
+                            TR("Picture in picture: through a sniper scope only its lens zooms in, and you still see "
+                            "the world around it, darkened. The world around the lens is the one you saw as the scope "
+                            "came up, turned with your aim. Off: the game's own scope, which fills the screen."),
                             "bf_scope_pip"));
     // The first person weapon's and the vehicles' own (the user, 18 Nov 2026): off, the gun and the vehicles' views
     // follow the Field of view (Gameplay > Camera); on, Weapon FOV, ADS FOV and Vehicle FOV set them (fov.cpp). All the
@@ -4983,9 +5075,9 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // Gameplay > Camera's own slider (TekRantGaming, 12 Nov 2026), independent of the custom switch.
     {
       const bool custom = Truthy(Cvar("bf_weapon_fov_custom"));
-      SettingRow on = Toggle("Field of view", "Custom FOV",
-                             "Off: the gun and hands, and the vehicles' views, follow your Field of view (Gameplay > "
-                             "Camera). On: Weapon FOV, ADS FOV and Vehicle FOV below set them. Applies at once.",
+      SettingRow on = Toggle(N_("Field of view"), N_("Custom FOV"),
+                             TR("Off: the gun and hands, and the vehicles' views, follow your Field of view (Gameplay "
+                             "> Camera). On: Weapon FOV, ADS FOV and Vehicle FOV below set them. Applies at once."),
                              "bf_weapon_fov_custom");
       // Switched on: a slider still where it starts (86, or the vehicles' 0, the game's own) starts at the Field of view.
       on.choose = [this](int i) {
@@ -5002,31 +5094,31 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       };
       rows.push_back(on);
       const auto degrees = [](float v) { return std::to_string(int(std::lround(v))) + "\xC2\xB0"; };
-      SettingRow hip = Slider("Field of view", "Weapon FOV",
-                              "How the gun and hands are drawn from the hip: as seen by a camera this wide. 86\xC2\xB0 "
-                              "is the game's own look; wider draws them smaller and further from the eye. Your Field of "
-                              "view is not changed. Applies at once.",
+      SettingRow hip = Slider(N_("Field of view"), N_("Weapon FOV"),
+                              TR("How the gun and hands are drawn from the hip: as seen by a camera this wide. "
+                              "86\xC2\xB0 is the game's own look; wider draws them smaller and further from the eye. "
+                              "Your Field of view is not changed. Applies at once."),
                               "bf_weapon_fov", 86, 120, 1, degrees, 86);
-      SettingRow ads = Slider("Field of view", "ADS FOV",
-                              "How the gun is drawn while you aim down its sights, on the same scale as Weapon FOV. "
-                              "86\xC2\xB0 is the game's own look. Scopes are not changed. Applies at once.",
+      SettingRow ads = Slider(N_("Field of view"), N_("ADS FOV"),
+                              TR("How the gun is drawn while you aim down its sights, on the same scale as Weapon FOV. "
+                              "86\xC2\xB0 is the game's own look. Scopes are not changed. Applies at once."),
                               "bf_ads_fov", 86, 120, 1, degrees, 86);
       // (The user, 24 Nov 2026: "We should separate 1st-person and 3rd-person Vehicle FOV into two sliders".) Not set yet,
       // the first person one starts where the one slider was (0 follows it, but would show the game's own 86).
       if (std::atof(Cvar("bf_fov_vehicle_fp").c_str()) <= 0.0 && std::atof(Cvar("bf_fov_vehicle").c_str()) > 0.0)
         SetCvar("bf_fov_vehicle_fp", Cvar("bf_fov_vehicle"));
-      SettingRow veh_fp = Slider("Field of view", "Vehicle FOV (1st person)",
-                                 "The camera's width in a vehicle's first person views: a plane's cockpit, a gun or "
-                                 "turret seat, a tank's periscope. In a gun seat hold the left trigger or the right mouse "
-                                 "button to zoom in. 86\xC2\xB0 is the game's own. Applies at once.",
+      SettingRow veh_fp = Slider(N_("Field of view"), N_("Vehicle FOV (1st person)"),
+                                 TR("The camera's width in a vehicle's first person views: a plane's cockpit, a gun or "
+                                 "turret seat, a tank's periscope. In a gun seat hold the left trigger or the right "
+                                 "mouse button to zoom in. 86\xC2\xB0 is the game's own. Applies at once."),
                                  "bf_fov_vehicle_fp", 86, 120, 1, degrees, 86);
-      SettingRow veh = Slider("Field of view", "Vehicle FOV (3rd person)",
-                              "The camera's width in a vehicle's outside views: behind the tank, jeep, boat or plane. "
-                              "86\xC2\xB0 is the game's own. Applies at once.",
+      SettingRow veh = Slider(N_("Field of view"), N_("Vehicle FOV (3rd person)"),
+                              TR("The camera's width in a vehicle's outside views: behind the tank, jeep, boat or "
+                              "plane. 86\xC2\xB0 is the game's own. Applies at once."),
                               "bf_fov_vehicle", 86, 120, 1, degrees, 86);
       if (!custom)
         hip.disabled = ads.disabled = veh.disabled = veh_fp.disabled = true,
-        hip.note = ads.note = veh.note = veh_fp.note = "Switch Custom FOV on to set it. Off, it follows your Field of view.";
+        hip.note = ads.note = veh.note = veh_fp.note = TR("Switch Custom FOV on to set it. Off, it follows your Field of view.");
       rows.push_back(hip);
       rows.push_back(ads);
       rows.push_back(veh_fp);
@@ -5037,15 +5129,15 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // essentially the full model is rendered farther out?"). Runs lod_w*, lod_g*: 2x costs nothing measurable, 4x up
     // to 1.7 ms a frame, 8x 2.3 to 2.7 ms (the CPU's: twice the draws), and only 8x draws the far forests' trees as
     // models instead of flat pictures.
-    rows.push_back(Slider("Distance", "Detail distance",
-                          "How far away buildings, vehicles, soldiers, trees, bushes and rocks keep their full models "
-                          "before they switch to simpler ones, and how far small things are drawn at all. 1x is the "
-                          "original game's. 2x keeps the far islands' buildings and trees at no measurable cost. 8x "
-                          "also draws distant forests as full trees instead of flat pictures, at a cost of about 2 to 3 "
-                          "ms a frame. Applies within a second.",
+    rows.push_back(Slider(N_("Distance"), N_("Detail distance"),
+                          TR("How far away buildings, vehicles, soldiers, trees, bushes and rocks keep their full "
+                          "models before they switch to simpler ones, and how far small things are drawn at all. 1x is "
+                          "the original game's. 2x keeps the far islands' buildings and trees at no measurable cost. "
+                          "8x also draws distant forests as full trees instead of flat pictures, at a cost of about 2 "
+                          "to 3 ms a frame. Applies within a second."),
                           "bf_lod_distance", 1.0f, 8.0f, 1.0f,
                           [](float v) {
-                            return v < 1.5f ? std::string("1\xC3\x97 (original)") : fmt::format("{:.0f}\xC3\x97", v);
+                            return v < 1.5f ? std::string(TR("1\xC3\x97 (original)")) : fmt::format("{:.0f}\xC3\x97", v);
                           },
                           1.0f));
     // The night's lamps (NativeXRenderer D183): Lamp glow and Lens flare, in Enhancements until 20 Nov 2026, are the
@@ -5054,24 +5146,24 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // Textures sections to the Enhancements menu tab").
     // Soft sun shadows (NativeXRenderer D197; the user, 18 Nov 2026: "Is there a way we can also drastically improve
     // shadow and lighting quality?").
-    rows.push_back(Choice("Lighting", "Soft shadows",
-                          "Sun shadows with soft edges that widen with the distance to what casts them, as real "
-                          "sunlight does: sharp at a post's foot, blurred under a tree's top. Off keeps the game's hard "
-                          "edges. Applies at once.",
-                          "native_x_renderer_soft_shadows", {{"Off", "off"}, {"Soft", "soft"}, {"Softer", "softer"}}));
+    rows.push_back(Choice(N_("Lighting"), N_("Soft shadows"),
+                          TR("Sun shadows with soft edges that widen with the distance to what casts them, as real "
+                          "sunlight does: sharp at a post's foot, blurred under a tree's top. Off keeps the game's "
+                          "hard edges. Applies at once."),
+                          "native_x_renderer_soft_shadows", {{TR("Off"), "off"}, {TR("Soft"), "soft"}, {TR("Softer"), "softer"}}));
     // Reflections (the user, 19 Nov 2026: "an option for planar reflections. This is be in the enhancements tab as
     // \"Reflections\" with Off / SSR / Planar"): moved here from Graphics > Sky's Sea reflections. D252: the world drawn
     // again mirrored in the water (native_x_renderer_reflection_mode). D253 (the user, 28 Nov 2026: "New planar
     // reflections replace regular SSR as well. And in-game options, \"Reflections\" will just be a simple
     // \"Original\" for off, and \"Enhanced\" for on"): two choices; a setting saved as SSR shows as Enhanced.
     {
-      SettingRow reflections = Choice("Lighting", "Reflections",
-                          "How the sea reflects. Enhanced: what is around it from what is on the screen, the shore, "
+      SettingRow reflections = Choice(N_("Lighting"), N_("Reflections"),
+                          TR("How the sea reflects. Enhanced: what is around it from what is on the screen, the shore, "
                           "ships and the sky as it is now, day or night. Original: the game's own water with the sky "
-                          "of the hour. Needs the volumetric sky. Applies at once.",
+                          "of the hour. Needs the volumetric sky. Applies at once."),
                           // 0.4.8.4: Enhanced is SSR (1) again; planar (2, saved by 0.4.8.3) is drawn as SSR too
                           // (renderer.cpp: planar's black textures in 0.4.8.3).
-                          "native_x_renderer_reflection_mode", {{"Original", "0"}, {"Enhanced", "1"}});
+                          "native_x_renderer_reflection_mode", {{TR("Original"), "0"}, {TR("Enhanced"), "1"}});
       const std::string saved = Cvar("native_x_renderer_reflection_mode");
       const int mode = saved.empty() || saved == "-1" ? (Truthy(Cvar("native_x_renderer_reflections")) ? 2 : 0)
                                                       : std::atoi(saved.c_str());
@@ -5079,35 +5171,43 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       rows.push_back(reflections);
     }
     // Ambient occlusion: King Kong's three rows (GTAO, NativeXRenderer D132), all applied at once.
-    rows.push_back(Choice("Lighting", "Ambient occlusion",
-                          "Soft shadows where objects meet the ground and each other, under vehicles and in corners. "
-                          "Applies at once.",
-                          "native_ao_mode", {{"Off", "0"}, {"On", "1"}}));
-    rows.push_back(Choice("Lighting", "AO strength", "How dark the ambient occlusion is. Applies at once.",
-                          "native_ao_strength", {{"Light", "1"}, {"Medium", "2"}, {"Strong", "3"}}));
-    rows.push_back(Choice("Lighting", "AO quality",
-                          "How many samples the ambient occlusion takes. Higher is smoother and costs more. Applies at "
-                          "once.",
-                          "native_ao_samples", {{"Low", "1"}, {"Medium", "2"}, {"High", "3"}}));
+    rows.push_back(Choice(N_("Lighting"), N_("Ambient occlusion"),
+                          TR("Soft shadows where objects meet the ground and each other, under vehicles and in "
+                          "corners. Applies at once."),
+                          "native_ao_mode", {{TR("Off"), "0"}, {TR("On"), "1"}}));
+    rows.push_back(Choice(N_("Lighting"), N_("AO strength"), TR("How dark the ambient occlusion is. Applies at once."),
+                          "native_ao_strength", {{TR("Light"), "1"}, {TR("Medium"), "2"}, {TR("Strong"), "3"}}));
+    rows.push_back(Choice(N_("Lighting"), N_("AO quality"),
+                          TR("How many samples the ambient occlusion takes. Higher is smoother and costs more. Applies "
+                          "at once."),
+                          "native_ao_samples", {{TR("Low"), "1"}, {TR("Medium"), "2"}, {TR("High"), "3"}}));
+    // 30 Nov 2026 (ally-0486): GTAO's working resolution, which only the settings file reached. Auto works at full
+    // resolution below a render scale of 1.5 (NativeXRenderer D150): on a ROG Ally (1280x720 into 1080p) GTAO took 2.5
+    // ms of a 15.4 ms GPU frame at full resolution.
+    rows.push_back(Choice(N_("Lighting"), N_("AO resolution"),
+                          TR("The resolution the ambient occlusion works at. Half costs about half as much and looks "
+                          "nearly the same; worth it on handhelds and integrated graphics. Auto: full on smaller "
+                          "pictures, half from 1080p up. Applies at once."),
+                          "native_ao_quality", {{TR("Auto"), "auto"}, {TR("Half"), "half"}, {TR("Full"), "full"}}));
     // Global illumination: King Kong's SSGI (NativeXRenderer D133), one bounce of light from the lit scene, live.
-    rows.push_back(Choice("Lighting", "Global illumination",
-                          "Sunlight bouncing off the ground and walls onto what is next to them. Applies at once.",
-                          "native_gi_mode", {{"Off", "0"}, {"On", "1"}}));
-    rows.push_back(Choice("Lighting", "GI quality", "How many directions the bounce light is gathered from. Applies at once.",
-                          "native_gi_quality", {{"Low", "1"}, {"Medium", "2"}, {"High", "3"}}));
+    rows.push_back(Choice(N_("Lighting"), N_("Global illumination"),
+                          TR("Sunlight bouncing off the ground and walls onto what is next to them. Applies at once."),
+                          "native_gi_mode", {{TR("Off"), "0"}, {TR("On"), "1"}}));
+    rows.push_back(Choice(N_("Lighting"), N_("GI quality"), TR("How many directions the bounce light is gathered from. Applies at once."),
+                          "native_gi_quality", {{TR("Low"), "1"}, {TR("Medium"), "2"}, {TR("High"), "3"}}));
     // Far is the most this page offers (TekRantGaming, 13 Nov 2026: "the GI option should never expose full on the
     // settings only the f8 menu the max setting I weant them to be able to ask for in menu is far"). Full stays in the
     // F8 panel (f8_panel.cpp): one saved there shows here as what is in use, and changing the row leaves it for Near,
     // Medium or Far.
     {
       const bool full = std::atof(Cvar("native_gi_distance").c_str()) >= 4.0;
-      std::vector<std::pair<std::string, std::string>> distances = {{"Near", "1"}, {"Medium", "2"}, {"Far", "3"}};
-      if (full) distances.push_back({"Full (F8 panel)", "4"});
-      SettingRow r = Choice("Lighting", "GI distance", "How far away the bounce light is drawn. Applies at once.",
+      std::vector<std::pair<std::string, std::string>> distances = {{TR("Near"), "1"}, {TR("Medium"), "2"}, {TR("Far"), "3"}};
+      if (full) distances.push_back({TR("Full (F8 panel)"), "4"});
+      SettingRow r = Choice(N_("Lighting"), N_("GI distance"), TR("How far away the bounce light is drawn. Applies at once."),
                             "native_gi_distance", distances);
       if (full) {
         r.index = 3;
-        r.note = "Full was chosen in the F8 panel. This page offers Near, Medium and Far.";
+        r.note = TR("Full was chosen in the F8 panel. This page offers Near, Medium and Far.");
         r.choose = [this](int i) { SetCvar("native_gi_distance", i <= 0 ? "1" : i == 1 ? "2" : "3"); };
       }
       rows.push_back(r);
@@ -5120,36 +5220,36 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const fs::path pack = HdPackPath(UserDir());
       std::error_code ec;
       const bool have = fs::exists(pack, ec);
-      SettingRow hd = Toggle("Textures", "HD textures",
-                             "The game's textures at twice their size, from an HD texture pack you have imported. "
-                             "Uses more graphics memory. Applies at the next start.",
+      SettingRow hd = Toggle(N_("Textures"), N_("HD textures"),
+                             TR("The game's textures at twice their size, from an HD texture pack you have imported. "
+                             "Uses more graphics memory. Applies at the next start."),
                              "native_x_renderer_hd_textures");
       hd.start_key = "cvar.native_x_renderer_hd_textures";
-      if (!have) hd.disabled = true, hd.note = "Import an HD texture pack first";
+      if (!have) hd.disabled = true, hd.note = TR("Import an HD texture pack first");
       rows.push_back(hd);
-      SettingRow import{"Textures", "Import HD texture pack",
-                        "Choose an HD texture pack file (.bfhd) to copy into the game. It replaces one imported "
-                        "before."};
+      SettingRow import{N_("Textures"), N_("Import HD texture pack"),
+                        TR("Choose an HD texture pack file (.bfhd) to copy into the game. It replaces one imported "
+                        "before.")};
       const int percent = hd_import_->percent.load();
       std::string result;
       {
         std::lock_guard lock(hd_import_->mutex);
-        result = hd_import_->result;
+        result = TR(hd_import_->result);
       }
-      import.value = percent >= 0 ? "Copying " + std::to_string(percent) + "%"
+      import.value = percent >= 0 ? TRF("Copying {}%", percent)
                      : !result.empty() ? result
-                     : have ? std::to_string(fs::file_size(pack, ec) >> 20) + " MB imported" : "None";
+                     : have ? TRF("{} MB imported", fs::file_size(pack, ec) >> 20) : TR("None");
       import.activate = [this] { ImportHdPack(); };
       rows.push_back(import);
     }
     // HUD scale (the user, 19 Nov 2026; sharp_text.cpp, NativeXRenderer D200): the game's text and HUD pictures, made
     // for 720p, drawn from sharper copies the game builds from its own files at the start of each level. Nothing is
     // downloaded or shipped; an HD pack's picture of the HUD comes first where it has one.
-    rows.push_back(Choice("Textures", "HUD scale",
-                          "The game's text, crosshairs, minimap compass and HUD icons. Original: as the game draws them, "
-                          "made for 720p. High-Res: sharp copies your game builds from its own files, at your screen's "
-                          "resolution. Applies at once.",
-                          "bf_hud_scale", {{"Original (Xbox 360)", "original"}, {"High-Res", "high"}}));
+    rows.push_back(Choice(N_("Textures"), N_("HUD scale"),
+                          TR("The game's text, crosshairs, minimap compass and HUD icons. Original: as the game draws "
+                          "them, made for 720p. High-Res: sharp copies your game builds from its own files, at your "
+                          "screen's resolution. Applies at once."),
+                          "bf_hud_scale", {{TR("Original (Xbox 360)"), "original"}, {TR("High-Res"), "high"}}));
     return rows;
   }
 
@@ -5178,61 +5278,61 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       return r;
     };
     using diagnostics::Area;
-    static const std::string kCost =
-        " Makes the log larger and costs a little speed; off for the best frame rate. Applies at once.";
+    const std::string kCost =  // (not static: in the language now)
+        std::string(" ") + TR("Makes the log larger and costs a little speed; off for the best frame rate. Applies at once.");
     // Each area on or off; how much the ones on say: Logging verbosity below (27 Nov 2026: "a setting that lets users
     // select their logging verbosity, make normal the lowest option").
-    const std::vector<std::pair<std::string, std::string>> on_off = {{"Off", "0"}, {"On", "1"}};
-    rows.push_back(key_choice("Logs for reports", "Audio logging",
-                              "Sound problems in the log: the output running dry (crackles, gaps), voices cut short "
+    const std::vector<std::pair<std::string, std::string>> on_off = {{TR("Off"), "0"}, {TR("On"), "1"}};
+    rows.push_back(key_choice(N_("Logs for reports"), N_("Audio logging"),
+                              TR("Sound problems in the log: the output running dry (crackles, gaps), voices cut short "
                               "or starved of data, the game's mixer late. A line every 5 seconds when one happened, "
-                              "and one a minute either way." + kCost,
+                              "and one a minute either way.") + kCost,
                               diagnostics::Key(Area::kAudio), "1", on_off));
-    rows.push_back(key_choice("Logs for reports", "Rendering logging",
-                              "Frame rate and stutter in the log: frame times every 5 seconds, each frame over 50 ms "
-                              "and what it waited for, and your graphics settings at the start." + kCost,
+    rows.push_back(key_choice(N_("Logs for reports"), N_("Rendering logging"),
+                              TR("Frame rate and stutter in the log: frame times every 5 seconds, each frame over 50 "
+                              "ms and what it waited for, and your graphics settings at the start.") + kCost,
                               diagnostics::Key(Area::kRender), "1", on_off));
-    rows.push_back(key_choice("Logs for reports", "Network logging",
-                              "Connection problems in the log: in a match, the packets from the server every 10 "
+    rows.push_back(key_choice(N_("Logs for reports"), N_("Network logging"),
+                              TR("Connection problems in the log: in a match, the packets from the server every 10 "
                               "seconds, the gaps between them (lag, rubber banding) and your ping; online requests "
-                              "that fail or are slow (the server list, joining, updates)." + kCost,
+                              "that fail or are slow (the server list, joining, updates).") + kCost,
                               diagnostics::Key(Area::kNetwork), "1", on_off));
-    rows.push_back(key_choice("Logs for reports", "Input logging",
-                              "Your controls' settings and bindings in the log at the start, beside the controllers "
-                              "connected and removed." + kCost,
+    rows.push_back(key_choice(N_("Logs for reports"), N_("Input logging"),
+                              TR("Your controls' settings and bindings in the log at the start, beside the controllers "
+                              "connected and removed.") + kCost,
                               diagnostics::Key(Area::kInput), "1", on_off));
-    rows.push_back(key_choice("Logs for reports", "System logging",
-                              "Your PC and the game's health in the log: the system at the start; every minute the "
+    rows.push_back(key_choice(N_("Logs for reports"), N_("System logging"),
+                              TR("Your PC and the game's health in the log: the system at the start; every minute the "
                               "memory in use (the game's and the PC's), the CPU, the game's file reads, power and the "
                               "CPU's clock; as they happen, a change to battery, the CPU slowed by heat or power "
-                              "saving, memory running out, the window losing focus." + kCost,
+                              "saving, memory running out, the window losing focus.") + kCost,
                               diagnostics::Key(Area::kSystem), "1", on_off));
-    rows.push_back(key_choice("Logs for reports", "Black box",
-                              "The last 30 seconds of every frame kept in memory and written to the log when something "
-                              "goes wrong: a frame over 100 ms while playing, a hang, a crash, or your mark key (F10). "
-                              "Applies at once.",
+    rows.push_back(key_choice(N_("Logs for reports"), N_("Black box"),
+                              TR("The last 30 seconds of every frame kept in memory and written to the log when "
+                              "something goes wrong: a frame over 100 ms while playing, a hang, a crash, or your mark "
+                              "key (F10). Applies at once."),
                               diagnostics::Key(Area::kBlackBox), "1", on_off));
-    rows.push_back(key_choice("Logs for reports", "Logging verbosity",
-                              "How much the logging that is on writes. Normal: each problem as it happens, summaries "
-                              "of every scene and minute, the black box's slow frames and their causes. Detailed: more "
-                              "of each kind of line, and every part of a slow frame's time (the renderer's work by "
-                              "kind, our own work, the game's code by function, the audio threads). Verbose: "
-                              "everything, the 2 seconds around a black box trigger frame by frame (a much larger "
-                              "log, and a little more speed). Applies at once.",
+    rows.push_back(key_choice(N_("Logs for reports"), N_("Logging verbosity"),
+                              TR("How much the logging that is on writes. Normal: each problem as it happens, "
+                              "summaries of every scene and minute, the black box's slow frames and their causes. "
+                              "Detailed: more of each kind of line, and every part of a slow frame's time (the "
+                              "renderer's work by kind, our own work, the game's code by function, the audio threads). "
+                              "Verbose: everything, the 2 seconds around a black box trigger frame by frame (a much "
+                              "larger log, and a little more speed). Applies at once."),
                               diagnostics::kVerbosityKey, "normal",
-                              {{"Normal", "normal"}, {"Detailed", "detailed"}, {"Verbose", "verbose"}}));
-    rows.push_back(key_choice("Log file", "Log file size",
-                              "How large bf1943.log may grow before an older part is set aside. Automatic: 25 MB "
-                              "while any logging above is on, else 5 MB. Applies at the next start.",
+                              {{TR("Normal"), "normal"}, {TR("Detailed"), "detailed"}, {TR("Verbose"), "verbose"}}));
+    rows.push_back(key_choice(N_("Log file"), N_("Log file size"),
+                              TR("How large bf1943.log may grow before an older part is set aside. Automatic: 25 MB "
+                              "while any logging above is on, else 5 MB. Applies at the next start."),
                               diagnostics::kLogSizeKey, "auto",
-                              {{"Automatic", "auto"}, {"Small (5 MB)", "small"}, {"Large (200 MB)", "large"}}));
-    SettingRow privacy{"Log file", "Privacy",
-                       "Your log is anonymized as it is written: your soldier name, other players' names, your PC "
+                              {{TR("Automatic"), "auto"}, {TR("Small (5 MB)"), "small"}, {TR("Large (200 MB)"), "large"}}));
+    SettingRow privacy{N_("Log file"), N_("Privacy"),
+                       TR("Your log is anonymized as it is written: your soldier name, other players' names, your PC "
                        "and user names, addresses, keys and codes are replaced, and chat text is left out. Report an "
-                       "issue sends it only when you choose to."};
-    privacy.value = diagnostics::Anonymized() ? "Anonymized" : "Not anonymized (BF_DEV_LOG_RAW, a dev build)";
+                       "issue sends it only when you choose to.")};
+    privacy.value = diagnostics::Anonymized() ? TR("Anonymized") : "Not anonymized (BF_DEV_LOG_RAW, a dev build)";
     rows.push_back(privacy);
-    SettingRow folder{"Log file", "Open the log folder", "Shows bf1943.log in its folder, to attach it to a report yourself."};
+    SettingRow folder{N_("Log file"), N_("Open the log folder"), TR("Shows bf1943.log in its folder, to attach it to a report yourself.")};
     folder.activate = [this] {
       std::filesystem::path log = rex::cvar::GetFlagByName("log_file");
       if (log.empty()) log = settings_.path.parent_path() / "bf1943.log";
@@ -5246,7 +5346,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
 #endif
     };
     rows.push_back(folder);
-    SettingRow reset{"Reset", "Reset page", "Every logging area back on, the log's size Automatic."};
+    SettingRow reset{N_("Reset"), N_("Reset page"), TR("Every logging area back on, the log's size Automatic.")};
     reset.activate = [this] {
       for (int a = 0; a < int(Area::kCount); ++a) settings_.values[diagnostics::Key(Area(a))] = "1";
       settings_.values[diagnostics::kLogSizeKey] = "auto";
@@ -5258,8 +5358,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
 
   std::vector<SettingRow> GameplayRows() {
     std::vector<SettingRow> rows;
-    SettingRow name{"Player", "Name", name_saved_.empty() ? "The name other players see in the game."
-                                                          : "Saved: other players see it from your next start."};
+    SettingRow name{N_("Player"), N_("Name"), name_saved_.empty() ? TR("The name other players see in the game.")
+                                                          : TR("Saved: other players see it from your next start.")};
     name.value = settings_.Get("player_name", "");
     name.activate = [this] { BeginName(nullptr); };
     rows.push_back(name);
@@ -5267,117 +5367,130 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // console's language setting as the runtime gives it (user_language, read by the game through
     // ExGetXConfigSetting's XCONFIG_USER_LANGUAGE at its start), the six the game has text for (build_overlay-00.fbrb
     // language_<name>_normal.bin). Run lang1: French, "APPUYER SUR B POUR ENTRER" on the HUD.
-    rows.push_back(Choice("Player", "Game language",
-                          "The language of the game's own text: its menus, HUD and loading screens. The menus of this "
-                          "launcher stay in English. Applies at the next start.",
-                          "user_language",
-                          {{"English", "1"}, {"French", "4"}, {"German", "3"}, {"Italian", "6"}, {"Spanish", "5"},
-                           {"Japanese", "2"}}));
+    // Since 1 Dec 2026 our menus follow it too (lang.h; TekRantGaming: "an option to change the language later in
+    // Settings"): they switch at once, the game's own text at its next start. Each language by its own name.
+    {
+      std::vector<std::pair<std::string, std::string>> options;
+      for (int i = 0; i < lang::kCount; ++i)
+        options.emplace_back(lang::OwnName(lang::Lang(i)), std::to_string(lang::GameValue(lang::Lang(i))));
+      SettingRow language = Choice(N_("Player"), N_("Language"),
+                                   TR("The language of these menus and of the game's own text (its menus, HUD and "
+                                   "loading screens). These menus change at once; the game's own text at the next "
+                                   "start."),
+                                   "user_language", options);
+      auto choose = language.choose;
+      language.choose = [this, choose](int i) {
+        choose(i);
+        settings_.values["language_chosen"] = "1";
+        settings_.Save();
+      };
+      rows.push_back(language);
+    }
     // Discord Rich Presence (discord_presence.cpp; TekRantGaming, 15 Nov 2026), on by default.
-    rows.push_back(Toggle("Player", "Discord status",
-                          "Your Discord profile shows what you are doing: the menus, or the map, your team, the "
+    rows.push_back(Toggle(N_("Player"), N_("Discord status"),
+                          TR("Your Discord profile shows what you are doing: the menus, or the map, your team, the "
                           "server's name and how many play, with the time in the match. Never an address or another "
-                          "player's name. Needs the Discord app running on this PC. Applies at once.",
+                          "player's name. Needs the Discord app running on this PC. Applies at once."),
                           "bf_discord_status"));
-    rows.push_back(Toggle("Player", "Text chat",
-                          "Messages top left in a match: T to everyone, Y to your team, U to your squad (Keyboard "
-                          "bindings). Off hides them and the chat box.",
+    rows.push_back(Toggle(N_("Player"), N_("Text chat"),
+                          TR("Messages top left in a match: T to everyone, Y to your team, U to your squad (Keyboard "
+                          "bindings). Off hides them and the chat box."),
                           "bf_text_chat"));
     // Camera: King Kong's rows, moved here from Display (the user, 18 Nov 2026: "move the Camera settings from Display
     // to the Gameplay tab").
     // Field of view (fov.cpp): horizontal at 16:9; the game's own is 86. Aiming down sights still narrows it.
-    rows.push_back(Slider("Camera", "Field of view",
-                          "How wide the camera sees, across the screen at 16:9. The game's own is 86\xC2\xB0. "
-                          "Aiming down sights still zooms in. Applies at once.",
+    rows.push_back(Slider(N_("Camera"), N_("Field of view"),
+                          TR("How wide the camera sees, across the screen at 16:9. The game's own is 86\xC2\xB0. "
+                          "Aiming down sights still zooms in. Applies at once."),
                           "bf_fov", 86, 120, 1,
                           [](float v) { return std::to_string(int(std::lround(v))) + "\xC2\xB0"; }, 86));
     // 0.4.2: the renderer's own motion blur (NativeXRenderer motion_blur.h) in place of the game's camera blur.
-    rows.push_back(Choice("Camera", "Motion blur",
-                          "Blurs the picture along the camera's movement. Low, Medium and High are its quality "
-                          "(how many samples each pixel takes): higher is smoother and costs more. Applies at once.",
-                          "native_x_renderer_motion_blur", {{"Off", "off"}, {"Low", "low"}, {"Medium", "medium"}, {"High", "high"}}));
-    rows.push_back(Slider("Camera", "Motion blur strength",
-                          "How long the blur's streaks are. It is the same at every frame rate. Applies at once.",
+    rows.push_back(Choice(N_("Camera"), N_("Motion blur"),
+                          TR("Blurs the picture along the camera's movement. Low, Medium and High are its quality "
+                          "(how many samples each pixel takes): higher is smoother and costs more. Applies at once."),
+                          "native_x_renderer_motion_blur", {{TR("Off"), "off"}, {TR("Low"), "low"}, {TR("Medium"), "medium"}, {TR("High"), "high"}}));
+    rows.push_back(Slider(N_("Camera"), N_("Motion blur strength"),
+                          TR("How long the blur's streaks are. It is the same at every frame rate. Applies at once."),
                           "native_x_renderer_motion_blur_strength", 0, 100, 5, Percent, 50));
-    rows.push_back(Toggle("Camera", "Object motion blur",
-                          "With Motion blur on: soldiers, vehicles and other moving things blur by their own "
-                          "movement too, not only the camera's. Applies at once.",
+    rows.push_back(Toggle(N_("Camera"), N_("Object motion blur"),
+                          TR("With Motion blur on: soldiers, vehicles and other moving things blur by their own "
+                          "movement too, not only the camera's. Applies at once."),
                           "native_x_renderer_motion_blur_objects"));
     // After 0.4.5: the renderer's own depth of field while aiming (NativeXRenderer dof.h); the game's zoom blur is gone.
-    rows.push_back(Toggle("Camera", "ADS depth of field",
-                          "While you aim down the sights, the back of the gun near your eye goes softly out of focus, "
-                          "less toward its front; the sights and what you aim at stay sharp. Off: everything stays "
-                          "sharp. Applies at once.",
+    rows.push_back(Toggle(N_("Camera"), N_("ADS depth of field"),
+                          TR("While you aim down the sights, the back of the gun near your eye goes softly out of "
+                          "focus, less toward its front; the sights and what you aim at stay sharp. Off: everything "
+                          "stays sharp. Applies at once."),
                           "native_x_renderer_ads_dof"));
-    rows.push_back(Choice("Camera", "ADS depth of field strength",
-                          "How soft the gun goes while you aim: Low a little, Strong more. The sights stay sharp. "
-                          "Applies at once.",
-                          "native_x_renderer_ads_dof_strength", {{"Low", "low"}, {"Default", "default"}, {"Strong", "strong"}}));
-    rows.push_back(Choice("Camera", "Depth of field quality",
-                          "How smooth the out of focus blur is: higher takes more samples for each pixel and costs "
-                          "more. Applies at once.",
-                          "native_x_renderer_dof_quality", {{"Low", "low"}, {"Medium", "medium"}, {"High", "high"}}));
-    rows.push_back(Toggle("Camera", "Hit and explosion blur",
-                          "The game's screen blur from nearby explosions, bullets and low health. Applies at once.",
+    rows.push_back(Choice(N_("Camera"), N_("ADS depth of field strength"),
+                          TR("How soft the gun goes while you aim: Low a little, Strong more. The sights stay sharp. "
+                          "Applies at once."),
+                          "native_x_renderer_ads_dof_strength", {{TR("Low"), "low"}, {TR("Default"), "default"}, {TR("Strong"), "strong"}}));
+    rows.push_back(Choice(N_("Camera"), N_("Depth of field quality"),
+                          TR("How smooth the out of focus blur is: higher takes more samples for each pixel and costs "
+                          "more. Applies at once."),
+                          "native_x_renderer_dof_quality", {{TR("Low"), "low"}, {TR("Medium"), "medium"}, {TR("High"), "high"}}));
+    rows.push_back(Toggle(N_("Camera"), N_("Hit and explosion blur"),
+                          TR("The game's screen blur from nearby explosions, bullets and low health. Applies at once."),
                           "bf_motion_blur"));
-    rows.push_back(Toggle("Camera", "Camera shake", "The camera shaking from explosions and gunfire. Applies at once.",
+    rows.push_back(Toggle(N_("Camera"), N_("Camera shake"), TR("The camera shaking from explosions and gunfire. Applies at once."),
                                  "bf_camera_shake"));
-    rows.push_back(Slider("Camera", "Camera shake strength",
-                                 "How hard the camera shakes. 100% is the Xbox 360's; lower it if the shaking bothers "
-                                 "you.",
+    rows.push_back(Slider(N_("Camera"), N_("Camera shake strength"),
+                                 TR("How hard the camera shakes. 100% is the Xbox 360's; lower it if the shaking "
+                                 "bothers you."),
                                  "bf_camera_shake_strength", 10, 200, 5, Percent, 100));
     // 13 Nov 2026: the HUD's size (the soldier's and the vehicles' HUD and the crosshair; NativeXRenderer scales each
     // part about the screen's corner, edge or centre it hangs on) and, apart from it, the minimap's.
     // 0.4.2 ("a toggle-able option above HUD scale for SMG ADS being either Zoom In or Iron Sight"): fov.cpp.
-    rows.push_back(Toggle("HUD", "SMG aiming",
-                          "What aiming does with a submachine gun. Zoom In is the game's own: the gun is pulled in "
+    rows.push_back(Toggle(N_("HUD"), N_("SMG aiming"),
+                          TR("What aiming does with a submachine gun. Zoom In is the game's own: the gun is pulled in "
                           "and you aim with the crosshair. Iron Sight brings the gun's own sights to your eye, as "
                           "the rifles and pistols do. Only your view changes: where the "
-                          "shots go is the same. Applies at once.",
-                          "bf_smg_sights", "Zoom In", "Iron Sight"));
-    rows.push_back(Toggle("HUD", "Iron Sight crosshair",
-                          "With SMG aiming at Iron Sight: whether the crosshair shows while you aim down the "
-                          "sights. Hidden is how the rifles and pistols aim. Applies at once.",
-                          "bf_smg_sights_no_crosshair", "Shown", "Hidden"));
+                          "shots go is the same. Applies at once."),
+                          "bf_smg_sights", TR("Zoom In"), TR("Iron Sight")));
+    rows.push_back(Toggle(N_("HUD"), N_("Iron Sight crosshair"),
+                          TR("With SMG aiming at Iron Sight: whether the crosshair shows while you aim down the "
+                          "sights. Hidden is how the rifles and pistols aim. Applies at once."),
+                          "bf_smg_sights_no_crosshair", TR("Shown"), TR("Hidden")));
 #if defined(BF_INTERNAL_TOOLS)  // an internal build's only
-    rows.push_back(Toggle("HUD", "Sight alignment",
-                          "For lining the SMG's sights up yourself. On, with SMG aiming at Iron Sight: aim with an "
+    rows.push_back(Toggle(N_("HUD"), N_("Sight alignment"),
+                          TR("For lining the SMG's sights up yourself. On, with SMG aiming at Iron Sight: aim with an "
                           "SMG in a match and nudge the gun with the keyboard. Arrow keys move it left, right, up "
                           "and down; Page Up and Page Down forward and back; number pad 4 and 6 turn it, 8 and 2 "
                           "tilt it, 7 and 9 roll it, 0 resets. Shift makes steps larger, Ctrl smaller. The values "
-                          "show on screen and are saved for that gun. Switch it off when you are done.",
+                          "show on screen and are saved for that gun. Switch it off when you are done."),
                           "bf_smg_sight_tune"));
 #endif
-    rows.push_back(Slider("HUD", "HUD scale",
-                          "The size of the HUD and the crosshair on foot and in vehicles. 100% is the game's own; the "
-                          "three crosshairs over the slider show the size you pick. The minimap has its own size "
-                          "below. Applies at once.",
+    rows.push_back(Slider(N_("HUD"), N_("HUD scale"),
+                          TR("The size of the HUD and the crosshair on foot and in vehicles. 100% is the game's own; "
+                          "the three crosshairs over the slider show the size you pick. The minimap has its own size "
+                          "below. Applies at once."),
                           "native_x_renderer_hud_scale", 50, 100, 5, Percent));
-    rows.push_back(Choice("HUD", "Minimap size", "The minimap's size, apart from the HUD scale. Applies at once.",
+    rows.push_back(Choice(N_("HUD"), N_("Minimap size"), TR("The minimap's size, apart from the HUD scale. Applies at once."),
                           "native_x_renderer_minimap_scale",
-                          {{"Small", "75.000000"}, {"Medium", "100.000000"}, {"Large", "125.000000"}}));
+                          {{TR("Small"), "75.000000"}, {TR("Medium"), "100.000000"}, {TR("Large"), "125.000000"}}));
     rows[rows.size() - 2].preview = 1, rows.back().preview = 2;  // drawn over the rows, at their sizes
     // 29 Nov 2026 (GitHub issue 102, a player found the green too loud and offered #7DB1A2 and #606E3A; TekRantGaming:
     // an optional setting): squad_colors.cpp.
-    rows.push_back(Choice("HUD", "Squad colour",
-                          "The colour of your squad and your own icon on the HUD, the minimap and the maps, and of "
+    rows.push_back(Choice(N_("HUD"), N_("Squad colour"),
+                          TR("The colour of your squad and your own icon on the HUD, the minimap and the maps, and of "
                           "the squad list and squad chat. Radar green is the default. Original is the Xbox 360 "
                           "game's own light blue. Shallow water is a soft green blue and Palm green a darker moss "
-                          "green. Applies at once.",
+                          "green. Applies at once."),
                           "bf_hud_squad_colour",
-                          {{"Radar green", "green"}, {"Original", "original"}, {"Shallow water", "water"},
-                           {"Palm green", "palm"}}));
-    rows.push_back(Choice("Overlay", "Performance metrics",
-                          "Readings in the top left corner while you play. F2 switches between them.",
-                          "bf_performance_metrics", {{"Off", "off"}, {"FPS only", "fps"}, {"Full", "full"}}));
-    rows.push_back(Toggle("Sharing", "Share graphics data",
-                          "Uploads graphics pipeline state, shader hashes, a random install ID, the game version, "
-                          "the renderer API and levels played. Requires a configured upload endpoint.",
+                          {{TR("Radar green"), "green"}, {TR("Original"), "original"}, {TR("Shallow water"), "water"},
+                           {TR("Palm green"), "palm"}}));
+    rows.push_back(Choice(N_("Overlay"), N_("Performance metrics"),
+                          TR("Readings in the top left corner while you play. F2 switches between them."),
+                          "bf_performance_metrics", {{TR("Off"), "off"}, {TR("FPS only"), "fps"}, {TR("Full"), "full"}}));
+    rows.push_back(Toggle(N_("Sharing"), N_("Share graphics data"),
+                          TR("Uploads graphics pipeline state, shader hashes, a random install ID, the game version, "
+                          "the renderer API and levels played. Requires a configured upload endpoint."),
                           "bf_share_pipelines"));
-    rows.push_back(GameChoice("Sharing", "Telemetry",
-                              "The game's own play reports, from its Sound / Image page. They went to EA's servers, "
-                              "which are gone, so this changes nothing you can see.",
-                              "GstGameplay", {"Telemetry"}, "1", {{"Off", "0"}, {"On", "1"}}));
+    rows.push_back(GameChoice(N_("Sharing"), N_("Telemetry"),
+                              TR("The game's own play reports, from its Sound / Image page. They went to EA's servers, "
+                              "which are gone, so this changes nothing you can see."),
+                              "GstGameplay", {"Telemetry"}, "1", {{TR("Off"), "0"}, {TR("On"), "1"}}));
     return rows;
   }
 
@@ -5576,14 +5689,14 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddRectFilled(ImVec2(0, 0), sz, IM_COL32(12, 14, 11, 186));
     {
       const kit::Fonts& kf = kit::GetFonts();
-      kit::Spaced(d, kf.typed, 16 * s, ImVec2(sz.x * 0.14f, sz.y * 0.035f), kit::kKhakiDim, "PACIFIC THEATRE, 1943", 4 * s);
-      Text(d, kf.stencil, 54 * s, ImVec2(sz.x * 0.14f - 3 * s, sz.y * 0.052f), kit::kCream, "SETTINGS");
+      kit::Spaced(d, kf.typed, 16 * s, ImVec2(sz.x * 0.14f, sz.y * 0.035f), kit::kKhakiDim, TR("PACIFIC THEATRE, 1943"), 4 * s);
+      Text(d, kf.stencil, 54 * s, ImVec2(sz.x * 0.14f - 3 * s, sz.y * 0.052f), kit::kCream, TR("SETTINGS"));
     }
     if (SettingsPanel(d, ImVec2(sz.x * 0.14f, sz.y * 0.13f), ImVec2(sz.x * 0.86f, sz.y * 0.80f), in, true))
       page_ = Page::kMain, row_ = MainRowOf("PC SETTINGS");
-    BfTags(d, io, {{"LB RB", "Section"}, {"B", "Back"}});
+    BfTags(d, io, {{"LB RB", TR("Section")}, {"B", TR("Back")}});
     if (RestartPending()) {  // the rows marked NEXT START (SERVERS-PLAN.md section 3)
-      const std::string t = "SETTINGS MARKED NEXT START TAKE EFFECT WHEN THE GAME STARTS AGAIN";
+      const std::string t = TR("SETTINGS MARKED NEXT START TAKE EFFECT WHEN THE GAME STARTS AGAIN");
       Text(d, g_fonts.bf_med, 22 * s, ImVec2(sz.x * 0.86f - Width(g_fonts.bf_med, 22 * s, t), sz.y * 0.815f),
            IM_COL32(236, 235, 230, 255), t);
     }
@@ -5605,7 +5718,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       // The tabs, spread over the bar; a click switches.
       float tab_size = std::min(28 * s, (b.x - a.x) / 26.0f);
       float total = 0;
-      for (int t = 0; t < kTabCount; ++t) total += Width(g_fonts.bf, tab_size, kTabNames[t]);
+      for (int t = 0; t < kTabCount; ++t) total += Width(g_fonts.bf, tab_size, TR(kTabNames[t]));
       // Smaller type when the tabs would not fit with their least gap (seven since Diagnostics, 26 Nov 2026).
       const float room = (b.x - a.x) - 40 * s - 18 * s * float(kTabCount);
       if (room > 0 && total > room) tab_size *= room / total, total = room;
@@ -5613,9 +5726,9 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       float tx = a.x + 20 * s + gap * 0.5f;
       for (int t = 0; t < kTabCount; ++t) {
         const bool cur = t == tab_;
-        const float tw = Width(g_fonts.bf, tab_size, kTabNames[t]);
+        const float tw = Width(g_fonts.bf, tab_size, TR(kTabNames[t]));
         Text(d, g_fonts.bf, tab_size, ImVec2(tx, CapTop(a.y, bar, tab_size)),
-             cur ? IM_COL32(242, 242, 238, 255) : IM_COL32(118, 118, 116, 255), kTabNames[t]);
+             cur ? IM_COL32(242, 242, 238, 255) : IM_COL32(118, 118, 116, 255), TR(kTabNames[t]));
         if (cur) d->AddRectFilled(ImVec2(tx, a.y + bar - 7 * s), ImVec2(tx + tw, a.y + bar - 3 * s), kBfGreen);
         if (ImGui::IsMouseHoveringRect(ImVec2(tx, a.y), ImVec2(tx + tw, a.y + bar)) &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -5623,7 +5736,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         tx += tw + gap;
       }
     } else {
-      const std::string t = sub_ == kSubRemap ? "CONTROLS  /  BUTTON REMAPPING" : "CONTROLS  /  KEYBOARD BINDINGS";
+      const std::string t = sub_ == kSubRemap ? TR("CONTROLS  /  BUTTON REMAPPING") : TR("CONTROLS  /  KEYBOARD BINDINGS");
       Text(d, g_fonts.bf, 28 * s, ImVec2((a.x + b.x - Width(g_fonts.bf, 28 * s, t)) * 0.5f, CapTop(a.y, bar, 28 * s)),
            IM_COL32(242, 242, 238, 255), t);
     }
@@ -5655,7 +5768,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const float y = top + ys[size_t(i)] - scroll_;
       if (it.section != section) {
         section = it.section;
-        const std::string head = Upper(section);
+        const std::string head = Upper(TR(section));
         Text(d, g_fonts.bf, 19 * s, ImVec2(x0, CapTop(y - sh, sh, 19 * s)), kBfFaint, head);
         const float hx = x0 + Width(g_fonts.bf, 19 * s, head) + 10 * s;
         d->AddLine(ImVec2(hx, y - sh * 0.5f), ImVec2(x1, y - sh * 0.5f), IM_COL32(176, 174, 168, 255), 1.0f);
@@ -5670,19 +5783,19 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const bool sel = focused && i == row_;
       if (sel) d->AddRectFilled(r0, r1, kBfGreen);
       const ImU32 ink = it.disabled ? (sel ? IM_COL32(170, 176, 150, 255) : kBfFaint) : sel ? kBfGreenInk : kBfInk;
-      Text(d, g_fonts.bf_med, name_size, ImVec2(x0 + 12 * s, CapTop(y, rh, name_size)), ink, Upper(it.name));
+      Text(d, g_fonts.bf_med, name_size, ImVec2(x0 + 12 * s, CapTop(y, rh, name_size)), ink, Upper(TR(it.name)));
       std::string shown = it.slider ? (it.format ? it.format(it.val) : std::to_string(it.val))
                           : it.options.empty() ? it.value
-                                               : it.options[size_t(std::clamp(it.index, 0, int(it.options.size()) - 1))];
+                                               : TR(it.options[size_t(std::clamp(it.index, 0, int(it.options.size()) - 1))]);
       shown = Upper(shown);
       const float vs = 23 * s, w = Width(g_fonts.bf_med, vs, shown);
       const bool changeable = !it.disabled && (it.choose || it.slider);
       const float vx = x1 - 34 * s - w;
       Text(d, g_fonts.bf_med, vs, ImVec2(vx, CapTop(y, rh, vs)), sel ? kBfGreenInk : changeable ? kBfInk : kBfFaint, shown);
       if (Pending(it)) {  // changed, taken at the next start
-        const float ts = 16 * s, tw = Width(g_fonts.bf_med, ts, "NEXT START");
+        const float ts = 16 * s, tw = Width(g_fonts.bf_med, ts, TR("NEXT START"));
         Text(d, g_fonts.bf_med, ts, ImVec2(vx - (sel ? 44 : 22) * s - tw, CapTop(y, rh, ts)),
-             sel ? kBfGreenInk : IM_COL32(176, 52, 40, 255), "NEXT START");
+             sel ? kBfGreenInk : IM_COL32(176, 52, 40, 255), TR("NEXT START"));
       }
       const float t0 = x0 + (x1 - x0) * 0.52f, t1 = vx - 26 * s;
       if (it.slider) {  // the slider's track left of its value
@@ -5729,7 +5842,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     d->AddLine(ImVec2(x0, bottom + 2 * s), ImVec2(x1, bottom + 2 * s), IM_COL32(60, 60, 58, 255), 1.5f * s);
     const SettingRow& it = rows[size_t(row_)];
     if (focused) {
-      Text(d, g_fonts.bf, 24 * s, ImVec2(x0, bottom + 10 * s), it.disabled ? kBfFaint : kBfInk, Upper(it.name));
+      Text(d, g_fonts.bf, 24 * s, ImVec2(x0, bottom + 10 * s), it.disabled ? kBfFaint : kBfInk, Upper(TR(it.name)));
       d->AddText(g_fonts.body, 19 * s, ImVec2(x0, bottom + 46 * s), IM_COL32(40, 40, 38, 255), it.help.c_str(), nullptr,
                  x1 - x0);
       if (!it.note.empty()) {
@@ -5737,7 +5850,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         d->AddText(g_fonts.body, 17 * s, ImVec2(x0, bottom + 50 * s + hh), kBfRed, it.note.c_str(), nullptr, x1 - x0);
       }
     } else {
-      Text(d, g_fonts.bf_med, 21 * s, ImVec2(x0, bottom + 14 * s), kBfFaint, "PRESS A TO CHANGE THE SETTINGS");
+      Text(d, g_fonts.bf_med, 21 * s, ImVec2(x0, bottom + 14 * s), kBfFaint, TR("PRESS A TO CHANGE THE SETTINGS"));
     }
     if (!focused || !in.back) return false;
     if (sub_ != kSubNone) {
@@ -5867,6 +5980,24 @@ class GameMenu final : public rex::ui::ImGuiDialog {
         const size_t slash = w.find('/', 4);
         GameCommand(w.substr(4, slash == std::string::npos ? std::string::npos : slash - 4),
                     slash == std::string::npos ? "" : w.substr(slash + 1));
+      }
+      // page/browser, page/quick: the server type page as Home's Server Browser or Quick Play opens it (the browser's
+      // tests, 1 Dec 2026: no walk through Home's rows).
+      else if (w == "page/browser" || w == "page/quick") {
+        open_ = true;
+        OpenModes(w == "page/quick");
+      }
+      // page/voice: the first start's step 7 (voice chat), whose A goes on to "Two ways to play"; page/setupbriefing
+      // that step 8 itself; forget/briefing: as a player who never heard it (game_menu_briefing.inc's tests).
+      else if (w == "page/voice") {
+        open_ = true, page_ = Page::kVoice;
+      } else if (w == "page/setupbriefing") {
+        open_ = true;
+        OpenBriefing(true, false);
+      } else if (w == "forget/briefing") {
+        settings_.values.erase("two_ways_heard");
+        settings_.Save();
+        REXLOG_INFO("BF briefing: forgotten (test)");
       }
 #endif
       else if (w == "bfb") PressBf({kPadB}), Passing(kPadB);  // the player's B on BF's own screen
@@ -6008,8 +6139,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // console's game had no such row; a developer's test here has used the command since the comms work). The switch
   // leaves the soldier where it stands, so the game's suicide follows two seconds later and the player spawns at the
   // new team's base.
-  static constexpr const char* kPauseRows[] = {"RESUME",   "MY SQUAD",     "CHANGE TEAM",  "SCOREBOARD", "SETTINGS",
-                                               "CONTROLS", "LEADERBOARDS", "ACHIEVEMENTS", "EXIT GAME",  "REDEPLOY"};
+  static constexpr const char* kPauseRows[] = {N_("RESUME"),   N_("MY SQUAD"),     N_("CHANGE TEAM"),  N_("SCOREBOARD"), N_("SETTINGS"),
+                                               N_("CONTROLS"), N_("LEADERBOARDS"), N_("ACHIEVEMENTS"), N_("EXIT GAME"),  N_("REDEPLOY")};
   static constexpr int kPauseResume = 0, kPauseSquad = 1, kPauseTeam = 2, kPauseScoreboard = 3, kPauseSettingsRow = 4,
                        kPauseControls = 5, kPauseLeaderboards = 6, kPauseAchievements = 7, kPauseExit = 8,
                        kPauseSuicide = 9;
@@ -6019,7 +6150,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const int mine = comms::Team();
     if (mine != 1 && mine != 2) {
       REXLOG_WARN("BF pause: Change Team, but the player's team is not known yet");
-      menu_error_ = "Your team is not known yet. Try again once you have spawned.", menu_error_at_ = MenuTime();
+      menu_error_ = TR("Your team is not known yet. Try again once you have spawned."), menu_error_at_ = MenuTime();
       return;
     }
     const int other = 3 - mine;
@@ -6080,8 +6211,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // The heading: the brand, a typed caption, a stencilled PAUSED and a red rule.
     kit::Brand(d, ImVec2(cx0, 58 * u), u * 0.9f);
     const float hy = 170 * u;
-    kit::Spaced(d, f.typed, 20 * u, ImVec2(cx0, hy), kit::kKhakiDim, "IN THE FIELD", 4 * u);
-    Text(d, f.stencil, 96 * u, ImVec2(cx0 - 4 * u, hy + 26 * u), kit::kCream, "PAUSED");
+    kit::Spaced(d, f.typed, 20 * u, ImVec2(cx0, hy), kit::kKhakiDim, TR("IN THE FIELD"), 4 * u);
+    Text(d, f.stencil, 96 * u, ImVec2(cx0 - 4 * u, hy + 26 * u), kit::kCream, TR("PAUSED"));
     d->AddRectFilled(ImVec2(cx0, hy + 138 * u), ImVec2(cx0 + 64 * u, hy + 144 * u), kit::kStamp);
     // The settings panel takes input only when it already had the focus as this frame began: the A that opens it
     // from the SETTINGS row is not also its first row's press (TekRantGaming, 10 Nov: it switched the game to a window).
@@ -6108,7 +6239,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       kit::Spaced(d, f.typed, 16 * u, ImVec2(cx0, a.y + 24 * u), sel ? kit::kStamp : kit::kKhakiDim,
                   fmt::format("{:02d}", i + 1), 2 * u);
       kit::Spaced(d, f.ui_bold, 38 * u, ImVec2(cx0 + 52 * u, a.y + 12 * u), sel ? kit::kCream : kit::kKhakiText,
-                  kPauseRows[i], 3 * u);
+                  TR(kPauseRows[i]), 3 * u);
     }
     if (rows_have_input && in.accept) clicked = pause_row_;
     if (rows_have_input && in.back) {  // Start closed it already (OnDraw)
@@ -6132,18 +6263,18 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const float w = 760 * u, h = 280 * u;
       const ImVec2 ca((pa.x + pb.x - w) * 0.5f, sz.y * 0.5f - h * 0.5f), cb(ca.x + w, ca.y + h);
       kit::Paper(d, ca, cb, u, false);
-      kit::Spaced(d, f.typed, 18 * u, ImVec2(ca.x + 40 * u, ca.y + 34 * u), kit::kInkFaint, "MY SQUAD", 4 * u);
-      Text(d, f.stencil, 50 * u, ImVec2(ca.x + 38 * u, ca.y + 64 * u), kit::kInk, "SQUAD UP");
+      kit::Spaced(d, f.typed, 18 * u, ImVec2(ca.x + 40 * u, ca.y + 34 * u), kit::kInkFaint, TR("MY SQUAD"), 4 * u);
+      Text(d, f.stencil, 50 * u, ImVec2(ca.x + 38 * u, ca.y + 64 * u), kit::kInk, TR("SQUAD UP"));
       kit::Wrapped(d, f.typed, 20 * u, ImVec2(ca.x + 40 * u, ca.y + 132 * u), kit::kInkSoft,
-                   "Join an open squad to spawn on your squad mates, or leave the one you are in.", w - 80 * u);
+                   TR("Join an open squad to spawn on your squad mates, or leave the one you are in."), w - 80 * u);
       const ImVec2 ya(ca.x + 40 * u, cb.y - 80 * u), yb(ca.x + 380 * u, cb.y - 28 * u);
       const ImVec2 na(ca.x + 400 * u, cb.y - 80 * u), nb(ca.x + 720 * u, cb.y - 28 * u);
       d->AddRectFilled(ya, yb, kit::kInk);
       d->AddRectFilled(na, nb, kit::kPaperDim);
       const float gy = kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter", ImVec2(ya.x + 14 * u, (ya.y + yb.y) * 0.5f), 28 * u);
-      kit::Spaced(d, f.ui_bold, 22 * u, ImVec2(ya.x + 24 * u + gy, ya.y + 13 * u), kit::kStripText, "FIND AN OPEN SQUAD", 2 * u);
+      kit::Spaced(d, f.ui_bold, 22 * u, ImVec2(ya.x + 24 * u + gy, ya.y + 13 * u), kit::kStripText, TR("FIND AN OPEN SQUAD"), 2 * u);
       const float gn = kit::Glyph(d, PromptStyle(), kit::Button::kX, "F", ImVec2(na.x + 14 * u, (na.y + nb.y) * 0.5f), 28 * u);
-      kit::Spaced(d, f.ui_bold, 22 * u, ImVec2(na.x + 24 * u + gn, na.y + 13 * u), kit::kInk, "LEAVE SQUAD", 2 * u);
+      kit::Spaced(d, f.ui_bold, 22 * u, ImVec2(na.x + 24 * u + gn, na.y + 13 * u), kit::kInk, TR("LEAVE SQUAD"), 2 * u);
       const bool find = (in.accept && clicked < 0) ||
                         (ImGui::IsMouseHoveringRect(ya, yb) && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
       const bool leave = in.x || (ImGui::IsMouseHoveringRect(na, nb) && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
@@ -6166,13 +6297,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       const ImVec2 ca((pa.x + pb.x - w) * 0.5f, sz.y * 0.5f - h * 0.5f), cb(ca.x + w, ca.y + h);
       kit::Paper(d, ca, cb, u, false);
       kit::Spaced(d, f.typed, 18 * u, ImVec2(ca.x + 40 * u, ca.y + 34 * u), kit::kInkFaint,
-                  exit ? "EXIT GAME" : "REDEPLOY", 4 * u);
+                  exit ? TR("EXIT GAME") : TR("REDEPLOY"), 4 * u);
       Text(d, f.stencil, 54 * u, ImVec2(ca.x + 38 * u, ca.y + 64 * u), kit::kInk,
-           exit ? "LEAVE THIS MATCH?" : "REDEPLOY NOW?");
+           exit ? TR("LEAVE THIS MATCH?") : TR("REDEPLOY NOW?"));
       kit::Wrapped(d, f.typed, 20 * u, ImVec2(ca.x + 40 * u, ca.y + 140 * u), kit::kInkSoft,
-                   exit ? (pm_hosting_ ? "You go back to the main menu, and your custom match ends for everyone in it."
-                                       : "You go back to the main menu. Your score in this round stays with the server.")
-                        : "Your soldier leaves the field and you pick a new spawn point. It counts as a death.",
+                   exit ? (pm_hosting_ ? TR("You go back to the main menu, and your custom match ends for everyone in it.")
+                                       : TR("You go back to the main menu. Your score in this round stays with the server."))
+                        : TR("Your soldier leaves the field and you pick a new spawn point. It counts as a death."),
                    w - 80 * u);
       const ImVec2 ya(ca.x + 40 * u, cb.y - 84 * u), yb(ca.x + 300 * u, cb.y - 30 * u);
       const ImVec2 na(ca.x + 330 * u, cb.y - 84 * u), nb(ca.x + 590 * u, cb.y - 30 * u);
@@ -6180,10 +6311,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       d->AddRectFilled(na, nb, kit::kPaperDim);
       const float gy = kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter",
                                   ImVec2(ya.x + 14 * u, (ya.y + yb.y) * 0.5f), 30 * u);
-      kit::Spaced(d, f.ui_bold, 26 * u, ImVec2(ya.x + 26 * u + gy, ya.y + 12 * u), kit::kStripText, "YES", 3 * u);
+      kit::Spaced(d, f.ui_bold, 26 * u, ImVec2(ya.x + 26 * u + gy, ya.y + 12 * u), kit::kStripText, TR("YES"), 3 * u);
       const float gn = kit::Glyph(d, PromptStyle(), kit::Button::kB, "Esc",
                                   ImVec2(na.x + 14 * u, (na.y + nb.y) * 0.5f), 30 * u);
-      kit::Spaced(d, f.ui_bold, 26 * u, ImVec2(na.x + 26 * u + gn, na.y + 12 * u), kit::kInk, "NO", 3 * u);
+      kit::Spaced(d, f.ui_bold, 26 * u, ImVec2(na.x + 26 * u + gn, na.y + 12 * u), kit::kInk, TR("NO"), 3 * u);
       const bool yes = in.accept || (ImGui::IsMouseHoveringRect(ya, yb) && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
       const bool no = in.back || (ImGui::IsMouseHoveringRect(na, nb) && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
       if (yes && clicked < 0) {
@@ -6203,10 +6334,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     const float py = sz.y - 64 * u;
     float x = cx0;
     x += kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter", ImVec2(x, py), 34 * u) + 10 * u;
-    x += kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, "SELECT", 3 * u) + 34 * u;
+    x += kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, TR("SELECT"), 3 * u) + 34 * u;
     x += kit::Glyph(d, PromptStyle(), kit::Button::kB, "Esc", ImVec2(x, py), 34 * u) + 10 * u;
     kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText,
-                pause_confirm_ >= 0 || pause_focus_panel_ ? "BACK" : "RESUME", 3 * u);
+                pause_confirm_ >= 0 || pause_focus_panel_ ? TR("BACK") : TR("RESUME"), 3 * u);
   }
 
   void RunPauseRow(int clicked) {
@@ -6396,7 +6527,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                  error.empty() ? sub : error, hb.x - band.x - st(40));
     if (!error.empty()) {  // the callers act on B; the strip shows it (a click on it is not taken here)
       Input none;
-      std::vector<Cue> cues = {{kit::Button::kB, "BACK"}};
+      std::vector<Cue> cues = {{kit::Button::kB, TR("BACK")}};
       Prompts(d, st, st.P(48, 662), cues, none, 15);
     }
   }
@@ -6407,16 +6538,16 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     if (MenuDriverStage() == 5 && MenuTime() - leaving_at_ > 30) open_ = false, page_ = Page::kMain;
     const int map = MapIndexOf(joining_map_);
     if (lost_) {
-      TransitPage(d, io, map, "The connection to the server was lost", "Disconnected", joining_,
-                  {"Back to the main menu"}, 0, "");
+      TransitPage(d, io, map, TR("The connection to the server was lost"), TR("Disconnected"), joining_,
+                  {TR("Back to the main menu")}, 0, "");
       return;
     }
     if (tutorial_) {  // the game's tutorial: its training ground, no server
-      TransitPage(d, io, map, "Exit game", "Leaving the tutorial", "", {"Leaving the training ground", "Back to the main menu"},
+      TransitPage(d, io, map, TR("Exit game"), TR("Leaving the tutorial"), "", {TR("Leaving the training ground"), TR("Back to the main menu")},
                   MenuDriverStage() == 5 ? 0 : 1, "");
       return;
     }
-    TransitPage(d, io, map, "Exit game", "Leaving the match", joining_, {"Leaving the server", "Back to the main menu"},
+    TransitPage(d, io, map, TR("Exit game"), TR("Leaving the match"), joining_, {TR("Leaving the server"), TR("Back to the main menu")},
                 MenuDriverStage() == 5 ? 0 : 1, "");
   }
 
@@ -6427,31 +6558,32 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // Home), then connecting, the server's own join, and the map's load.
     std::vector<std::string> steps;
     if (queue_popup_) {  // in a full server's queue (QueuePopup over this page): the wait is the first step
-      TransitPage(d, io, MapIndexOf(joining_map_), "Waiting for a place", joining_map_.empty() ? "Battlefield 1943" : joining_map_,
-                  joining_, {"Waiting for a place", "Connecting", "Joining the server",
-                             joining_map_.empty() ? "Loading the map" : "Loading " + joining_map_}, 0, "");
+      TransitPage(d, io, MapIndexOf(joining_map_), TR("Waiting for a place"), joining_map_.empty() ? "Battlefield 1943" : joining_map_,
+                  joining_, {TR("Waiting for a place"), TR("Connecting"), TR("Joining the server"),
+                             joining_map_.empty() ? TR("Loading the map") : TRF("Loading {}", joining_map_)}, 0, "");
       return;
     }
     const bool starting = joined_from_start_;
-    if (starting) steps.push_back("Starting the game");
-    steps.push_back("Connecting");
-    steps.push_back("Joining the server");
-    steps.push_back(joining_map_.empty() ? "Loading the map" : "Loading " + joining_map_);
+    if (starting) steps.push_back(TR("Starting the game"));
+    steps.push_back(TR("Connecting"));
+    steps.push_back(TR("Joining the server"));
+    steps.push_back(joining_map_.empty() ? TR("Loading the map") : TRF("Loading {}", joining_map_));
     const int base = starting ? 1 : 0;
     const int at = stage < 2 ? 0 : stage == 5 ? base + 2 : stage == 4 ? base + 1 : base;
     if (tutorial_) {  // the game's tutorial: no server, its training level only
-      TransitPage(d, io, 0, failed_ ? "The tutorial did not start" : "Training", "Wake Island", "The game's tutorial",
-                  {"Loading the training ground"}, 0, failed_ ? "The training level did not load." : "");
+      TransitPage(d, io, 0, failed_ ? TR("The tutorial did not start") : TR("Training"), "Wake Island", TR("The game's tutorial"),
+                  {TR("Loading the training ground")}, 0, failed_ ? TR("The training level did not load.") : "");
       if (failed_ && in.back) page_ = Page::kHelp, help_row_ = 0, tutorial_ = false;
       return;
     }
-    TransitPage(d, io, MapIndexOf(joining_map_), failed_ ? "The join did not go through" : "Joining",
+    TransitPage(d, io, MapIndexOf(joining_map_), failed_ ? TR("The join did not go through") : TR("Joining"),
                 joining_map_.empty() ? "Battlefield 1943" : joining_map_, joining_, steps, at,
-                failed_ ? "Could not join the server. It may be full, or it stopped." : "");
+                failed_ ? TR("Could not join the server. It may be full, or it stopped.") : "");
     if (failed_ && in.back) page_ = Page::kMain, row_ = 1;
   }
 
 #include "game_menu_launcher.inc"
+#include "game_menu_language.inc"  // the first start's language page (flag cards on the paper)
 #include "game_menu_clan.inc"
 #include "game_menu_account.inc"  // the soldier name page (P2: one page and a briefing)
 #include "game_menu_home.inc"
@@ -6464,6 +6596,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
 #include "game_menu_controls.inc"  // Settings > Controls by device: the choice, each device's rows and drawings
 #include "game_menu_settings.inc"
 #include "game_menu_setup.inc"
+#include "game_menu_briefing.inc"  // "Two ways to play": Classic and Reborn Operations, narrated
+#include "game_menu_voiceover.inc"  // the first start's narrator: a line per screen, the music under it
 #include "game_menu_map.inc"
 #include "game_menu_pause.inc"
 
@@ -6511,10 +6645,11 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   }
   bool LauncherPage(Page p) const {
     switch (p) {
-      case Page::kIntro: case Page::kSetup: case Page::kName: case Page::kShaders: case Page::kSetupSettings: case Page::kPrompts:
+      case Page::kIntro: case Page::kLanguage: case Page::kSetup: case Page::kName: case Page::kShaders: case Page::kSetupSettings: case Page::kPrompts:
       case Page::kVoice: case Page::kAllSet: case Page::kHome: case Page::kProjects: case Page::kReport:
       case Page::kStarting: case Page::kUpdate: return true;
       case Page::kSettings: return from_home_;
+      case Page::kBriefing: return briefing_setup_;
       default: return false;
     }
   }
@@ -6769,7 +6904,9 @@ void LoadMenuFonts(ImFontAtlas* atlas) {
     std::error_code ec;
     const fs::path p = dir / file;
     if (!fs::exists(p, ec)) return nullptr;
-    return atlas->AddFontFromFileTTF(p.string().c_str(), size);
+    ImFont* f = atlas->AddFontFromFileTTF(p.string().c_str(), size);
+    kit::MergeJapanese(atlas, ExecutableDir(), f, size, std::strstr(file, "seguisb") || std::strstr(file, "bahn"));
+    return f;
   };
   g_fonts.title = add("bahnschrift.ttf", 92);
   g_fonts.header = add("bahnschrift.ttf", 40);
@@ -6805,8 +6942,11 @@ void LoadMenuFonts(ImFontAtlas* atlas) {
     const std::string r = regular->second.string();
     const std::string b = bold != found.end() ? bold->second.string() : r;
     g_fonts.item = atlas->AddFontFromFileTTF(r.c_str(), 32);
+    kit::MergeJapanese(atlas, ExecutableDir(), g_fonts.item, 32, false);
     g_fonts.body = atlas->AddFontFromFileTTF(r.c_str(), 22);
+    kit::MergeJapanese(atlas, ExecutableDir(), g_fonts.body, 22, false);
     g_fonts.bold = atlas->AddFontFromFileTTF(b.c_str(), 32);
+    kit::MergeJapanese(atlas, ExecutableDir(), g_fonts.bold, 32, true);
     REXLOG_INFO("BF menu fonts: plain lettering from {} and {}", r, b);
     break;
   }
@@ -6817,7 +6957,9 @@ void LoadMenuFonts(ImFontAtlas* atlas) {
     std::error_code ec;
     const fs::path p = ExecutableDir() / "fonts" / file;
     if (!fs::exists(p, ec)) return nullptr;
-    return atlas->AddFontFromFileTTF(p.string().c_str(), size);
+    ImFont* f = atlas->AddFontFromFileTTF(p.string().c_str(), size);
+    kit::MergeJapanese(atlas, ExecutableDir(), f, size, std::strstr(file, "Bold") != nullptr);
+    return f;
   };
   g_fonts.bf = add_ours("Oswald-Bold.ttf", 44);
   g_fonts.bf_med = add_ours("Oswald-Medium.ttf", 30);
@@ -7076,6 +7218,9 @@ void ApplyStartupDisplaySettings(const fs::path& user_dir) {
   // (StartupGpuPlugin).
   for (const auto& [key, value] : settings.values)
     if (key.rfind("cvar.", 0) == 0 && key != "cvar.gpu_plugin") rex::cvar::SetFlagByName(key.substr(5), value);
+  if (!REXCVAR_GET(server))
+    REXLOG_INFO("BF lang: the game's language at its start: user_language {} (saved {})",
+                rex::cvar::GetFlagByName("user_language"), settings.Get("cvar.user_language", "none"));
   // Grass and shrubs are always on (TekRantGaming, 10 Nov 2026: no longer a setting; only their distance is): a saved Off
   // from an older version is not taken. The F8 panel still switches them for the session.
   if (!REXCVAR_GET(server)) rex::cvar::SetFlagByName("native_grass", "true");

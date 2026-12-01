@@ -40,6 +40,7 @@
 #include "account_key.h"
 #include "diagnostics.h"
 #include "http.h"
+#include "lang.h"
 #include "../third_party/miniz/miniz.h"
 
 #define STB_IMAGE_WRITE_STATIC
@@ -67,7 +68,9 @@ const char* BfVersion();  // pipeline_upload.cpp
 namespace bf1943::report {
 namespace {
 
-constexpr const char* kTypeNames[] = {"Crash", "Bug", "Performance", "Server or connection", "Suggestion"};
+// English in the issue's title (Title); the form's page translates them where it draws them.
+constexpr const char* kTypeNames[] = {N_("Crash"), N_("Bug"), N_("Performance"), N_("Server or connection"),
+                                      N_("Suggestion")};
 constexpr const char* kTypeLabels[] = {"crash", "bug", "performance", "server", "suggestion"};
 constexpr const char* kTypeFiles[] = {"crash.yml", "bug.yml", "performance.yml", "server.yml", "suggestion.yml"};
 constexpr int kLogLines = 400;
@@ -472,9 +475,16 @@ std::string Tail(const fs::path& p, int lines, size_t bytes) {
   return cut;
 }
 
-std::string Age(fs::file_time_type t) {
+// `shown`: in the player's language (the review page), else English (the issue).
+std::string Age(fs::file_time_type t, bool shown = false) {
   const auto now = fs::file_time_type::clock::now();
   const auto min = std::chrono::duration_cast<std::chrono::minutes>(now - t).count();
+  if (shown) {
+    if (min < 2) return TR("just now");
+    if (min < 120) return TRF("{} min ago", min);
+    if (min < 48 * 60) return TRF("{} h ago", min / 60);
+    return TRF("{} days ago", min / (60 * 24));
+  }
   if (min < 2) return "just now";
   if (min < 120) return std::to_string(min) + " min ago";
   if (min < 48 * 60) return std::to_string(min / 60) + " h ago";
@@ -951,10 +961,17 @@ std::vector<Part> Gather(const Context& c, int type) {
 #else
       "Linux";
 #endif
+  // The review page's lines are in the player's language; each part's text (the issue) stays English.
   {
-    Part p{"game", "Game"};
-    p.summary = std::string("Battlefield 1943 Reborn ") + BfVersion() + " \xC2\xB7 " + platform + " " + build + " build" +
-                (c.tick_rate > 0 ? " \xC2\xB7 " + std::to_string(c.tick_rate) + " Hz game" : "");
+    Part p{"game", TR("Game")};
+    const std::string build_shown =
+#if defined(BF_DEV_TOOLS)
+        TRF("{} dev build", platform);
+#else
+        TRF("{} release build", platform);
+#endif
+    p.summary = std::string("Battlefield 1943 Reborn ") + BfVersion() + " \xC2\xB7 " + build_shown +
+                (c.tick_rate > 0 ? " \xC2\xB7 " + TRF("{} Hz game", c.tick_rate) : "");
     p.text = "| Version | " + std::string(BfVersion()) + " (" + platform + ", " + build + ")" +
              (c.tick_rate > 0 ? ", " + std::to_string(c.tick_rate) + " Hz" : "") + " |\n";
     // Settings > Diagnostics (diagnostics.h): what this run's log holds.
@@ -970,7 +987,7 @@ std::vector<Part> Gather(const Context& c, int type) {
     parts.push_back(p);
   }
   {
-    Part p{"pc", "PC"};
+    Part p{"pc", TR("PC")};
     char ram[32];
     std::snprintf(ram, sizeof(ram), "%.0f GB", sys.ram_gb);
     const std::string cpu = (sys.cpu.empty() ? std::string("unknown CPU") : sys.cpu) +
@@ -978,22 +995,27 @@ std::vector<Part> Gather(const Context& c, int type) {
                             (sys.threads ? ", " + std::to_string(sys.threads) + " threads" : "");
     const std::string gpu = (sys.gpu.empty() ? std::string("unknown GPU") : sys.gpu) +
                             (sys.driver.empty() ? "" : ", driver " + sys.driver);
-    p.summary = Scrub(sys.os + " \xC2\xB7 " + cpu + " \xC2\xB7 " + ram + " \xC2\xB7 " + gpu, sc);
+    const std::string cpu_shown = (sys.cpu.empty() ? std::string(TR("unknown CPU")) : sys.cpu) +
+                                  (sys.cores ? ", " + TRF("{} cores", sys.cores) : "") +
+                                  (sys.threads ? ", " + TRF("{} threads", sys.threads) : "");
+    const std::string gpu_shown = (sys.gpu.empty() ? std::string(TR("unknown GPU")) : sys.gpu) +
+                                  (sys.driver.empty() ? "" : ", " + TRF("driver {}", sys.driver));
+    p.summary = Scrub(sys.os + " \xC2\xB7 " + cpu_shown + " \xC2\xB7 " + ram + " \xC2\xB7 " + gpu_shown, sc);
     p.text = Scrub("| OS | " + sys.os + " |\n| CPU | " + cpu + " |\n| RAM | " + ram + " |\n| GPU | " + gpu + " |\n", sc);
     parts.push_back(p);
   }
   {
-    Part p{"display", "Display and graphics"};
+    Part p{"display", TR("Display and graphics")};
     std::string list;
     for (const auto& [k, v] : c.settings) list += k + " = " + v + "\n";
-    p.summary = c.display + (sys.api.empty() ? "" : " \xC2\xB7 " + sys.api) + " \xC2\xB7 " + std::to_string(c.settings.size()) +
-                " settings";
+    p.summary = c.display + (sys.api.empty() ? "" : " \xC2\xB7 " + sys.api) + " \xC2\xB7 " +
+                TRF("{} settings", c.settings.size());
     p.text = Scrub("| Display | " + c.display + (sys.api.empty() ? "" : ", " + sys.api) + " |\n", sc);
     if (!list.empty()) p.text += "\n" + Details("Graphics settings", Scrub(list, sc));
     parts.push_back(p);
   }
   {
-    Part p{"match", "Last match"};
+    Part p{"match", TR("Last match")};
     const fs::path f = c.user_dir / "reports" / "last_match.txt";
     std::map<std::string, std::string> kv;
     std::ifstream in(f);
@@ -1009,17 +1031,23 @@ std::vector<Part> Gather(const Context& c, int type) {
       const std::string m = Line(kv, "server") + " (" + (Line(kv, "official") == "1" ? "Reborn" : "community") + ") \xC2\xB7 " +
                             Line(kv, "map") + " \xC2\xB7 " + players +
                             (ping.empty() || ping[0] == '-' ? "" : " \xC2\xB7 ping " + ping + " ms") + " \xC2\xB7 joined " + Age(t);
-      p.summary = Scrub(m, sc);
-      p.text = "| Last match | " + p.summary + " |\n";
+      const std::string shown =
+          Line(kv, "server") + " (" + (Line(kv, "official") == "1" ? std::string("Reborn") : TR("community")) +
+          ") \xC2\xB7 " + Line(kv, "map") + " \xC2\xB7 " +
+          TRF("{} of {} players", Line(kv, "players"), Line(kv, "max")) +
+          (ping.empty() || ping[0] == '-' ? "" : " \xC2\xB7 " + TRF("ping {} ms", ping)) + " \xC2\xB7 " +
+          TRF("joined {}", Age(t, true));
+      p.summary = Scrub(shown, sc);
+      p.text = "| Last match | " + Scrub(m, sc) + " |\n";
     } else {
-      p.summary = "No match in the last day";
+      p.summary = TR("No match in the last day");
       p.on = false;
     }
     parts.push_back(p);
   }
   fs::path crash_file;
   {
-    Part p{"crash", "Crash report"};
+    Part p{"crash", TR("Crash report")};
     crash_file = Newest(c.user_dir / "crashes", {"crash-", "hang-"}, ".txt");
     std::error_code ec;
     const auto t = crash_file.empty() ? fs::file_time_type{} : fs::last_write_time(crash_file, ec);
@@ -1031,12 +1059,12 @@ std::vector<Part> Gather(const Context& c, int type) {
       std::string line;
       while (std::getline(in, line))
         if (line.rfind("Exception:", 0) == 0 || line.rfind("Reason:", 0) == 0) first = line;
-      p.summary = crash_file.filename().string() + " \xC2\xB7 " + Age(t) + (first.empty() ? "" : " \xC2\xB7 " + first) +
-                  " \xC2\xB7 the minidump stays on your PC";
+      p.summary = crash_file.filename().string() + " \xC2\xB7 " + Age(t, true) +
+                  (first.empty() ? "" : " \xC2\xB7 " + first) + " \xC2\xB7 " + TR("the minidump stays on your PC");
       p.text = Details("Crash report (" + crash_file.filename().string() + ")", text);
       p.on = type == kCrash || (type != kSuggestion && AgeHours(t) < 2);
     } else {
-      p.summary = "No crash or hang report in the last 7 days";
+      p.summary = TR("No crash or hang report in the last 7 days");
       p.on = false;
       crash_file.clear();
     }
@@ -1045,7 +1073,7 @@ std::vector<Part> Gather(const Context& c, int type) {
   const fs::path cur = LogPath(c.user_dir), prev = cur.parent_path() / "bf1943.previous.log";
   fs::path use = cur;
   {
-    Part p{"log", "Log"};
+    Part p{"log", TR("Log")};
     // The run that crashed: its log was kept as bf1943.previous.log at this start (KeepPreviousLog); a crash report
     // from before this run started points there.
     std::error_code ec;
@@ -1061,10 +1089,11 @@ std::vector<Part> Gather(const Context& c, int type) {
     const std::string text = Scrub(Tail(use, kLogLines, kLogBytes), sc);
     p.available = !text.empty();
     const int lines = int(std::count(text.begin(), text.end(), '\n'));
-    p.summary = "The last " + std::to_string(lines) + " lines of " + use.filename().string() +
-                (use == prev ? " (the run that crashed)"
-                 : older     ? " (this run: the run that crashed was logged by an older version, not anonymized)"
-                             : " (this run)");
+    p.summary = use == prev ? TRF("The last {} lines of {} (the run that crashed)", lines, use.filename().string())
+                : older     ? TRF("The last {} lines of {} (this run: the run that crashed was logged by an older "
+                                  "version, not anonymized)",
+                                  lines, use.filename().string())
+                            : TRF("The last {} lines of {} (this run)", lines, use.filename().string());
     p.text = Details("Log: the last " + std::to_string(lines) + " lines of " + use.filename().string(), text);
     p.on = p.available && type != kSuggestion;
     parts.push_back(p);
@@ -1073,7 +1102,7 @@ std::vector<Part> Gather(const Context& c, int type) {
     // The whole log, compressed (TekRantGaming, 26 Nov 2026: logs for reports, Settings > Diagnostics): too large for
     // the issue (GitHub's 65,536 characters), so the relay keeps it and links it from the issue. Scrubbed again here,
     // though the log was anonymized as it was written: nothing is sent unchecked.
-    Part p{"fulllog", "Whole log (public)"};
+    Part p{"fulllog", TR("Whole log (public)")};
     const std::vector<fs::path> files = WholeLogFiles(use, use == cur);
     std::string all;
     size_t raw = 0;
@@ -1102,30 +1131,31 @@ std::vector<Part> Gather(const Context& c, int type) {
     p.file = use;
     p.available = !p.data.empty();
     if (p.available) {
-      char sizes[96];
-      std::snprintf(sizes, sizeof(sizes), "%.1f MB, %.0f KB compressed", raw / 1048576.0, p.data.size() / 1024.0);
+      const std::string sizes = TRF("{:.1f} MB, {:.0f} KB compressed", raw / 1048576.0, p.data.size() / 1024.0);
       // Public first, so the row says it before it is cut (29 Nov 2026, the pull request 92 review): the relay links
       // the log from the public issue, so anyone can read it until the report service deletes it.
-      p.summary = "Public for 30 days, linked from the issue \xC2\xB7 " + use.filename().string() +
-                  (files.size() > 1 ? " with its " + std::to_string(files.size() - 1) + " older part(s)" : "") +
-                  " \xC2\xB7 " + sizes + " \xC2\xB7 anonymized";
+      p.summary = std::string(TR("Public for 30 days, linked from the issue")) + " \xC2\xB7 " +
+                  use.filename().string() +
+                  (files.size() > 1 ? " " + TRF("with its {} older part(s)", files.size() - 1) : "") +
+                  " \xC2\xB7 " + sizes + " \xC2\xB7 " + TR("anonymized");
     } else {
-      p.summary = all.empty() ? "No log" : "Too large to send";
+      p.summary = all.empty() ? TR("No log") : TR("Too large to send");
     }
     p.on = p.available && type != kSuggestion;
     parts.push_back(p);
   }
   {
-    Part p{"screenshot", "Screenshot"};
+    Part p{"screenshot", TR("Screenshot")};
     p.file = NewestScreenshot(c.user_dir, 24);
     p.available = !p.file.empty();
     if (p.available) {
       std::error_code ec;
       const auto size = fs::file_size(p.file, ec);
-      p.summary = p.file.filename().string() + " \xC2\xB7 taken " + Age(fs::last_write_time(p.file, ec)) + " \xC2\xB7 " +
+      p.summary = p.file.filename().string() + " \xC2\xB7 " +
+                  TRF("taken {}", Age(fs::last_write_time(p.file, ec), true)) + " \xC2\xB7 " +
                   std::to_string(size / 1024) + " KB";
     } else {
-      p.summary = "None: F12 in a match saves one";
+      p.summary = TR("None: F12 in a match saves one");
       p.on = false;
     }
     parts.push_back(p);
@@ -1208,10 +1238,10 @@ std::string Signature(const std::vector<Part>& parts) {
 }
 
 std::string Validate(const Draft& d) {
-  if (Trim(d.title).size() < kTitleMin) return "Give it a title of at least " + std::to_string(kTitleMin) + " characters.";
+  if (Trim(d.title).size() < kTitleMin) return TRF("Give it a title of at least {} characters.", kTitleMin);
   if (Trim(d.what).size() < kWhatMin)
-    return std::string(d.type == kSuggestion ? "Say what the idea is" : "Say what happened") + " in at least " +
-           std::to_string(kWhatMin) + " characters.";
+    return d.type == kSuggestion ? TRF("Say what the idea is in at least {} characters.", kWhatMin)
+                                 : TRF("Say what happened in at least {} characters.", kWhatMin);
   return {};
 }
 
@@ -1369,7 +1399,9 @@ bool PostOnce(const fs::path& user_dir, const std::string& json, Send* job) {
     if (job) {
       std::lock_guard lock(job->mutex);
       if (job->message.empty())
-        job->message = status == 409 ? "This report was already sent today." : status == 413 ? "The report is too large." : "The report service refused it.";
+        job->message = status == 409   ? TR("This report was already sent today.")
+                       : status == 413 ? TR("The report is too large.")
+                                       : TR("The report service refused it.");
       job->state = Send::kRefused;
     }
     return true;
@@ -1417,7 +1449,7 @@ std::shared_ptr<Send> StartSend(const fs::path& user_dir, const Draft& d, const 
     REXLOG_ERROR("BF report: sending failed ({})", e.what());
     {
       std::lock_guard lock(job->mutex);
-      job->message = "The report could not be sent or kept on this PC.";
+      job->message = TR("The report could not be sent or kept on this PC.");
     }
     job->state = Send::kRefused;
    }

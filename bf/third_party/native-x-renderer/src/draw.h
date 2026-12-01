@@ -420,6 +420,8 @@ class DrawPath {
   // Totals for the log.
   size_t shader_count() const;
   size_t pipeline_count() const;
+  // win-0486: the pipeline cache, for the first-use timers in the hitch line.
+  const PipelineCache* pipeline_cache() const { return pipelines_.get(); }
   // Guest texture loads since the start.
   uint64_t texture_loads() const;
   uint64_t texture_loaded_bytes() const;

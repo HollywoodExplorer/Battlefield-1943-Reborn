@@ -7,6 +7,8 @@
 
 #include <imgui.h>
 
+#include "lang.h"
+
 namespace bf1943::ping {
 
 int Bars(int ms) { return ms < 0 ? 0 : ms < 60 ? 4 : ms < 120 ? 3 : ms < 200 ? 2 : 1; }
@@ -39,7 +41,7 @@ float DrawCell(ImDrawList* d, ImFont* font, float right, float mid, float h, int
   const float size = h * (tag ? 0.9f : 0.78f);
   if (bot) {
     // No connection to show: the word, centred, dimmer than a number.
-    const char* word = "BOT";
+    const char* word = TR("BOT");
     const ImVec2 tw = font->CalcTextSizeA(size, 1e9f, 0, word);
     const unsigned dim = (ink & 0x00FFFFFFu) | (tag ? 0xC8000000u : 0xA0000000u);
     d->AddText(font, size, ImVec2(left + (w - tw.x) * 0.5f, mid - tw.y * 0.5f), dim, word);

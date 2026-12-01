@@ -7,6 +7,12 @@
 //                    speed, looking 60 m ahead along it and a little down
 //   props[,<m/s>]    (default 20 m/s): the same through the groups of explosive props the server listed
 //                    ($BF_BENCH_DIR/props.txt, bench_explode.cpp), 20 m above them, looking down onto the group ahead
+//   wind[,<m/s>]     (default 25 m/s; rain tests, 0.4.8.6): from 18 m over where the soldier stood, 8 s the way the
+//                    rain leans to (NativeXRenderer's wind way, x 6 : z 3), then 8 s back, and again; never turning,
+//                    looking across that way and a little up. Nothing on it goes up or down, so the rain must fall.
+//   pan[,<s a turn>] (default 40 s; the black band over the sun at the horizon, 0.4.8.6): from 18 m over where the
+//                    soldier stood (BF_BENCH_PAN_HEIGHT=<m> another height), turning on the spot all the way round, looking 2 degrees over the horizon, so the
+//                    sun low over the sea crosses the view once a turn.
 // The HUD is hidden while it flies (native_x_renderer_hide_hud).
 //
 // BF_BENCH_EXPLODE_VIEW=<metres>[,<half angle>] (with the server's BF_BENCH_EXPLODE=view, bench_explode.cpp): the
@@ -135,17 +141,39 @@ struct Spline {
 
 // The path's state, set when the camera takes the view.
 Spline g_spline;
-V3 g_middle;
+V3 g_middle, g_start;
 float g_radius = 0, g_top = 0;
 
-double Speed() { return g_cfg.value > 0 ? g_cfg.value : g_cfg.path == "props" ? 20.0 : 30.0; }
+double Speed() {
+  return g_cfg.value > 0 ? g_cfg.value : g_cfg.path == "props" ? 20.0 : g_cfg.path == "wind" ? 25.0 : 30.0;
+}
 double LapSeconds() {
+  if (g_cfg.path == "pan") return g_cfg.value >= 5 ? g_cfg.value : 40.0;
   if ((g_cfg.path == "flags" || g_cfg.path == "props") && g_spline.Length() > 0) return g_spline.Length() / Speed();
   return g_cfg.value >= 5 ? g_cfg.value : 60.0;
 }
 
 // The camera's place and the point it looks at, `t` seconds into its flight.
 void Pose(double t, V3* place, V3* look) {
+  if (g_cfg.path == "wind") {
+    const V3 way = Norm(V3{6, 0, 3}), across = Norm(V3{-3, 0, 6});
+    const double leg = std::fmod(t, 16.0);
+    const float along = float(Speed() * (leg < 8.0 ? leg : 16.0 - leg));
+    *place = g_start + way * along;
+    *look = *place + across * 50.f + V3{0, 6, 0};
+    return;
+  }
+  if (g_cfg.path == "pan") {
+    // BF_BENCH_PAN_HEIGHT=<m> (default 18): the height over where the soldier stood (1.7: a soldier's eye).
+    static const float height = [] {
+      const char* v = std::getenv("BF_BENCH_PAN_HEIGHT");
+      return v && *v ? float(std::atof(v)) : 18.f;
+    }();
+    const float angle = float(std::fmod(t / LapSeconds(), 1.0)) * 2 * kPi;
+    *place = g_start + V3{0, height - 18.f, 0};
+    *look = *place + V3{std::cos(angle) * 100.f, 3.5f, std::sin(angle) * 100.f};
+    return;
+  }
   if ((g_cfg.path == "flags" || g_cfg.path == "props") && g_spline.Length() > 0) {
     const float s = float(std::fmod(t * Speed(), double(g_spline.Length())));
     *place = g_spline.At(s);
@@ -274,7 +302,7 @@ void BenchFreeCam(PPCContext& ctx, uint8_t* base, bool hidden) {
     // capture points and props, its --freecam delay counted from its arrival.
     if (on || joined.time_since_epoch().count()) {
       on = false, joined = {}, flying = {}, points.clear();
-      g_middle = {}, g_radius = 0, g_top = 0, g_spline = Spline{};
+      g_middle = {}, g_start = {}, g_radius = 0, g_top = 0, g_spline = Spline{};
       g_view_props.clear();
       rex::cvar::SetFlagByName("native_x_renderer_hide_hud", "false");
       REXLOG_INFO("BF bench: a new level: the free camera takes off again there");
@@ -338,6 +366,9 @@ void BenchFreeCam(PPCContext& ctx, uint8_t* base, bool hidden) {
     if (soldier && Load32(base, soldier) == 0x82007518) {
       const V3 r = LoadV(base, soldier + 0x3A0), u = LoadV(base, soldier + 0x3B0), f = LoadV(base, soldier + 0x3C0);
       handed = Dot(Cross(u, f), r) >= 0 ? 1.f : -1.f;
+      g_start = LoadV(base, soldier + 0x3D0) + V3{0, 18, 0};  // the wind path's start
+    } else {
+      g_start = middle + V3{0, 25, 0};
     }
     PPCContext call = ctx;
     call.r3.u64 = ClientNow();

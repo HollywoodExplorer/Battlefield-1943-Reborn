@@ -5,6 +5,7 @@
 #include <rex/thread.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 
@@ -98,13 +99,20 @@ void Recorder::Publish() {
 
 void Recorder::Drain() {
   Publish();
+  drains_.fetch_add(1, std::memory_order_relaxed);
   const uint64_t target = recorded_;
   if (executed_.load(std::memory_order_acquire) >= target) return;
+  const auto wait_start = std::chrono::steady_clock::now();  // win-0486: only the drains that wait are timed
   const uint32_t spins = SpinWaitsAllowed() ? 4096 : 0;  // cpu_cores.h
   for (uint32_t i = 0; i < spins && executed_.load(std::memory_order_acquire) < target; ++i) Pause();
   drain_waiting_.store(true, std::memory_order_seq_cst);
   for (uint64_t e; (e = executed_.load(std::memory_order_seq_cst)) < target;) executed_.wait(e, std::memory_order_acquire);
   drain_waiting_.store(false, std::memory_order_relaxed);
+  const uint64_t ns = uint64_t(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wait_start).count());
+  drain_waits_.fetch_add(1, std::memory_order_relaxed);
+  drain_wait_ns_.fetch_add(ns, std::memory_order_relaxed);
+  if (ns > drain_wait_max_ns_.load(std::memory_order_relaxed)) drain_wait_max_ns_.store(ns, std::memory_order_relaxed);
 }
 
 // A block is reused once the one after it is done too: the data of a call may be in the block before the call's.

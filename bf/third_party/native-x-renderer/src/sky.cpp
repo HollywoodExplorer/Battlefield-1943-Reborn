@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <memory>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -28,6 +29,7 @@ namespace renderer {
 void SkySectionBegin(int part);  // renderer.cpp: the sky's parts' GPU times
 void SkySectionEnd(int part);
 }  // namespace renderer
+extern std::atomic<bool> g_frame_dump_now;  // device.cpp DumpFrame: NXR_FRAME_DUMP's "rain" start (TraceRain, tests)
 
 using namespace Diligent;
 
@@ -1284,7 +1286,7 @@ void main() {
   // from the ground under what is seen, not the sea (2 m under it: so over the island too, not only the shore).
   float tau_low = 0.0;
   float top = fog_a.w;
-  int fog_off = int(bolt.w + 0.5);  // BF_FOG_PARTS (tests): 8 the ground fog off, 16 the shafts, 32 the rain here, 64 the sea, 128 the horizon's haze (D238); 256: the planar reflection is there (D252)
+  int fog_off = int(bolt.w + 0.5);  // BF_FOG_PARTS (tests): 8 the ground fog off, 16 the shafts, 32 the rain here, 64 the sea, 128 the horizon's haze (D238); 256: the planar reflection is there (D252); 8192: Fast clouds (the shafts' march halved)
   if (fog_a.z > 0.0 && fog_b.z > 0.5 && (fog_off & 8) == 0) {
     float floor_h = nothing ? 0.0 : max(eye_h + rd.y * L - 2.0, 0.0) * gale.x;
     float eh = eye_h - floor_h;  // the eye over the layer's floor
@@ -1418,7 +1420,10 @@ void main() {
       }
     }
     if (t_end > t_from && eye_h < base) {
-      const int n = 20;
+      // (With Fast clouds, 8192, ten steps (ally-0486, 1 Dec 2026: the shafts were 1.0 ms of a 15 W ROG Ally's storm
+      // frame, ~1 of the fog and rain pass's 3.4); the steps' dither and the antialiasing's frames hide the longer
+      // step. 16384: NXR_FOG_OFF's twenty kept with Fast clouds, for comparisons.)
+      const int n = (fog_off & 8192) != 0 && (fog_off & 16384) == 0 ? 10 : 20;
       float dt = (t_end - t_from) / float(n);
       float t = t_from + dt * dither;
       float edge = mix(0.74, 0.44, shafts_now);
@@ -1468,7 +1473,10 @@ void main() {
   vec3 rain_light = vec3(0.0);
   float wet = 1.0, streaks = 0.0;
   if (rain_now > 0.0 && (fog_off & 32) == 0) {
-    float amount = rain_now, tsec = eye.w;
+    // (0.4.8.6: the rain's own clock, rain.z (Sky::Fog), not the world's: it only runs forward and never stops while
+    // frames are drawn. See the streaks' place below. rain.w: NXR_RAIN_OLD's test, the way before.)
+    bool rain_old = rain.w > 0.5;
+    float amount = rain_now, tsec = rain_old ? eye.w : rain.z;
     // (With most of the lightning's light again, now that a flash is one smooth swell: unlit, the streaks went dark
     // against the lit scene for the flash's half second and came back after it, as if the rain stopped and began
     // again: runs fl0 and fl1.)
@@ -1484,7 +1492,14 @@ void main() {
     vec3 off = rd - along_ray * axis;
     float flat_len = length(off);
     float ang = atan(dot(off, e1), dot(off, e2));
-    float eye_along = dot(eye_world.xyz, axis);
+    // 0.4.8.6: a drop's place along the rain's way is measured from the eye, not from the world's origin
+    // (TekRantGaming, 29 Nov 2026: "rain sometimes goes in the wrong direction ... it would change direction when i
+    // walk about and move in the game it also froze at one point"). The cylinders go with the eye, so with the eye's
+    // place along the way in it the streaks fell at their speed plus the eye's own speed along the rain's lean:
+    // walking with the wind slowed them, a jeep driven with it (the eye going 7 to 8 m/s along the rain's way) held
+    // them still in the air and faster sent them up, and a jump of the camera (out of a vehicle, a respawn) jerked
+    // them all (NXR_RAIN_TRACE, runs rain_b1 and rain_b2). Now they always fall at 8 to 11 m/s past the eye.
+    float eye_along = rain_old ? dot(eye_world.xyz, axis) : 0.0;
     float sum = 0.0;
     // A downpour (the user, 17 Nov 2026: "make the rain itself more visible/dense at 100% weather"): from 75% of the
     // weather up, more drops in each column, longer and brighter, and a sixth cylinder further out.
@@ -3683,6 +3698,80 @@ void Sky::ReadSea(IDeviceContext* context) {
   sea_ = sea, sea_known_ = true;
 }
 
+// NXR_RAIN_TRACE=1 (tests): how fast the rain's streaks fall past the eye in each fog pass, worked out as kFogPS does,
+// both ways: as now (the rain's own clock, rain.z, its speed of 8 to 11 m/s alone) and as before 0.4.8.6 (the world's
+// clock, eye.w, plus the eye's own speed along the way the rain falls). A line a second with each way's clock steps
+// and the slowest and the fastest drops' fall (m/s, above 0: down); the passes where the slowest went up or all but
+// stood (under 1 m/s) are counted, and the first ones logged as they come.
+static void TraceRain(const SkyConstantBlock& k) {
+  static const bool on = [] {
+    const char* v = std::getenv("NXR_RAIN_TRACE");
+    return v && *v == '1';
+  }();
+  if (!on) return;
+  struct Way {
+    int up = 0, held = 0;
+    double step_min = 1e9, step_max = -1e9, slow_min = 1e9, fast_max = -1e9;
+  };
+  static Way ways[2];  // 0 now, 1 before
+  static int passes = 0, told = 0;
+  static double eye_min = 1e9, eye_max = -1e9;
+  static bool have = false;
+  static double last_t[2] = {}, last_along = 0.0;
+  static auto said = std::chrono::steady_clock::now();
+  static auto last_at = said;
+  const auto now = std::chrono::steady_clock::now();
+  const double lean = k.rain[0];
+  const double wx = 6.0 / std::sqrt(45.0) * lean, wz = 3.0 / std::sqrt(45.0) * lean;
+  const double norm = std::sqrt(wx * wx + 1.0 + wz * wz);
+  const double along = (-wx * k.eye_world[0] + k.eye_world[1] - wz * k.eye_world[2]) / norm;
+  const double t[2] = {k.rain[2], k.eye[3]};
+  const double wall = std::chrono::duration<double>(now - last_at).count();
+  if (have && wall > 1e-4) {  // (a second pass in the same frame moves nothing)
+    ++passes;
+    const double eye_speed = (along - last_along) / wall;
+    eye_min = std::min(eye_min, eye_speed), eye_max = std::max(eye_max, eye_speed);
+    for (int w = 0; w < 2; ++w) {
+      double dt = t[w] - last_t[w];
+      if (dt < -1800.0) dt += 3600.0;  // the clocks' hourly wrap
+      const double d_along = w == 1 ? along - last_along : 0.0;
+      const double slow = (d_along + dt * 8.0) / wall, fast = (d_along + dt * 11.0) / wall;
+      Way& s = ways[w];
+      s.step_min = std::min(s.step_min, dt), s.step_max = std::max(s.step_max, dt);
+      s.slow_min = std::min(s.slow_min, slow), s.fast_max = std::max(s.fast_max, fast);
+      if (slow < 0.0) ++s.up;
+      else if (slow < 1.0) ++s.held;
+      if (w == 1) {  // NXR_FRAME_DUMP's "rain" start: the old way's streaks going up for a second and a half
+        static int up_run = 0;
+        up_run = slow < 0.0 ? up_run + 1 : 0;
+        if (up_run == 90 && !g_frame_dump_now.exchange(true))
+          REXLOG_INFO("[native_x_renderer] rain trace: the streaks as before would have gone up for 90 passes in a "
+                      "row: a frame dump starts now (if NXR_FRAME_DUMP says rain)");
+      }
+      if (slow < 1.0 && told < 60) {
+        ++told;
+        REXLOG_INFO("[native_x_renderer] rain trace: {}: the slowest streak {} this pass ({:+.2f} m/s, the fastest "
+                    "{:+.2f}): its clock {:+.4f} s in {:.4f} s, the eye {:+.2f} m/s along the rain's way (lean {:.2f})",
+                    w == 0 ? "now" : "before", slow < 0.0 ? "went UP" : "all but stood still", slow, fast, dt, wall,
+                    eye_speed, lean);
+      }
+    }
+  }
+  have = true, last_t[0] = t[0], last_t[1] = t[1], last_along = along, last_at = now;
+  if (std::chrono::duration<double>(now - said).count() >= 1.0 && passes) {
+    REXLOG_INFO("[native_x_renderer] rain trace: {} passes, the eye {:+.2f} to {:+.2f} m/s along the rain's way (lean "
+                "{:.2f}, the rain here {:.2f}, eye {:.0f} {:.0f} {:.0f}); now: clock steps {:.4f} to {:.4f} s, the "
+                "streaks fall {:+.2f} to {:+.2f} m/s, up in {}, held in {}; before: clock steps {:.4f} to {:.4f} s, "
+                "they fell {:+.2f} to {:+.2f} m/s, up in {}, held in {}",
+                passes, eye_min, eye_max, lean, k.fog_b[3], k.eye_world[0], k.eye_world[1], k.eye_world[2],
+                ways[0].step_min, ways[0].step_max, ways[0].slow_min, ways[0].fast_max, ways[0].up, ways[0].held,
+                ways[1].step_min, ways[1].step_max, ways[1].slow_min, ways[1].fast_max, ways[1].up, ways[1].held);
+    ways[0] = ways[1] = Way{};
+    passes = 0, eye_min = 1e9, eye_max = -1e9;
+    said = now;
+  }
+}
+
 bool Sky::Fog(IDeviceContext* context, const Inputs& in) {
   const bool clouds_over = clouds_over_;  // D221
   clouds_over_ = false;
@@ -3800,6 +3889,7 @@ bool Sky::Fog(IDeviceContext* context, const Inputs& in) {
   Fill(in, k);
   k.bolt[3] = (in.old_rain_order ? 4.0f : 0.0f) + float(in.fog_parts_off);  // BF_FOG_AB, BF_FOG_PARTS (tests)
   if (!HorizonHaze() && (in.fog_parts_off & 128) == 0) k.bolt[3] += 128.0f;  // D238 off
+  if (in.checker_clouds) k.bolt[3] += 8192.0f;  // Fast clouds: the rain shafts' march halved too (ally-0486)
   if (planar && planar_depth) {  // D252
     k.bolt[3] += 256.0f;
     static const bool shown = [] {
@@ -3816,6 +3906,31 @@ bool Sky::Fog(IDeviceContext* context, const Inputs& in) {
   k.room_info[1] = in.room_debug ? 1.0f : 0.0f;
   k.room_info[2] = FogWanted(in) ? 0.0f : 1.0f;  // drawn for the rooms alone
   for (int i = 0; i < 3; ++i) k.room_depth[i] = in.room_depth[i];
+  {
+    // 0.4.8.6: the rain's own clock (rain.z, the streaks', rings' and splashes'). The world's clock (in.seconds) is the
+    // server's, eased toward each of its answers and set anew when it is more than five seconds off (renderer.cpp
+    // World), which in a full storm happens every 10 to 11 seconds (the forming clock runs up to three times the
+    // host's rate there, storm::RateFactor; NXR_RAIN_TRACE, runs rain_b1 and rain_b2): each set jumped every drop
+    // back by up to a hundredth of a second. This one is only ever this game's own time going on, a
+    // thirtieth of a second a pass at the most: across a hitch the rain goes on where it was, and in a frame rate
+    // under 30 it falls a little slower instead of a step a frame long enough to be seen going the wrong way (the
+    // streaks repeat every 0.8 to 2.5 m along their columns).
+    const auto now = std::chrono::steady_clock::now();
+    if (rain_clock_at_.time_since_epoch().count()) {
+      const double step = std::chrono::duration<double>(now - rain_clock_at_).count();
+      if (step > 0.0) rain_clock_ += std::min(step, 1.0 / 30.0);
+    }
+    rain_clock_at_ = now;
+    if (!(rain_clock_ >= 0.0 && rain_clock_ < 3600.0))
+      rain_clock_ = std::isfinite(rain_clock_) && rain_clock_ > 0.0 ? std::fmod(rain_clock_, 3600.0) : 0.0;
+    k.rain[2] = float(rain_clock_);
+    static const bool old_rain = [] {  // NXR_RAIN_OLD=1 (tests): the streaks as before 0.4.8.6, for comparisons
+      const char* v = std::getenv("NXR_RAIN_OLD");
+      return v && *v == '1';
+    }();
+    k.rain[3] = old_rain ? 1.0f : 0.0f;
+  }
+  TraceRain(k);
   {
     static uint64_t said_at = 0;
     if (fog_frames_ >= said_at + 3600) {

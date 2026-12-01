@@ -100,6 +100,18 @@ sets"). They left the graphics settings.
   server since (the games' own defaults but on Daybreak). Tests: `BF_DEV_EVENT_RAMP=<seconds>` (the build by time, as
   `BF_DEV_NIGHT_RAMP`), `BF_DEV_DAYBREAK_MINUTES=<a day's minutes>` (runs its clock; it then waits while nobody is
   joined); `tools/test_daybreak.py`.
+- **Reborn Operations** (1 Dec 2026, TekRantGaming: Night Ops and Daybreak in one kind of server, "a good rotation"):
+  the game server's rotation (`server_rotation.cpp`, `rotation_deck.h`, `--bf_rotation_times=night,dawn`) deals each
+  round a map and a time from a shuffled deck (every pair once a deck; never the same map twice in a row; at most two
+  of one time in a row; a pair not again within three rounds; a round with no player for most of it back into the
+  deck) and writes the pair to `user/rotation_event.txt` the moment the next level is asked for. `gmhost.py --event
+  reborn_ops` reads it twice a second and switches the world as the players' games load the new map: the hour at once
+  (never eased), the stage table from its start, the surface fog's depth (Daybreak's 1.2 m / 0.6, else the games' own:
+  set at every switch), the server's own wind on a night round, an admin's holds of the round before gone, flag 16.
+  The last round's storm rows still in `match.txt` until the new level's ticket counters exist are passed over, and a
+  restart of the same level keeps the time (never counted from the rounds). The players' games change nothing between
+  rounds: both times use the same look settings, and the level change's snap (D221) covers the jump.
+  `tools/test_reborn_ops.py`, `tools/test_rotation_deck.cpp`, `tools/test_manager_reborn_ops.py`.
 
 | Host cvar | Default | What it sets |
 |---|---|---|

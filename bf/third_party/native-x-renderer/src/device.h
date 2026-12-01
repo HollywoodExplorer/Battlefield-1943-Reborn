@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "DeviceContext.h"
 #include "Fence.h"
@@ -31,6 +32,8 @@ uint32_t CancelQueuedCompiles();
 // The most of a storage buffer one binding may cover (Vulkan's maxStorageBufferRange): the guest memory mirror is
 // bound whole where it is 512 MB or more, else split (shaders.cpp, guest_memory.h). Mesa's lavapipe: 128 MB.
 uint32_t MaxStorageBufferRange(Diligent::IRenderDevice* device);
+// Whether the device has shaderClipDistance (enabled by DiligentCore where supported: diligent_patches/0013).
+bool ClipDistanceSupported(Diligent::IRenderDevice* device);
 
 #if !defined(_WIN32)
 // The game window on Linux (renderer.cpp fills it from the SDK's SDL window): Wayland's display and surface, or X11's
@@ -107,6 +110,8 @@ class Device {
   // Frames presented so far, and the last one the GPU finished.
   uint64_t frames_presented() const { return frame_; }
   uint64_t frames_completed() const { return frame_fence_->GetCompletedValue(); }
+  // NXR_STAGE_DUMP (a diagnosis aid, device.cpp): the texture at this moment of the frame, written with the frame's dump.
+  void DumpStage(const char* tag, Diligent::ITexture* texture);
 
  private:
   // Waits until the GPU has finished the frame kMaxFramesInFlight frames back (Present's wait).
@@ -114,6 +119,12 @@ class Device {
   // NXR_FRAME_DUMP (a diagnosis aid): the frame about to be presented, written to a file.
   void DumpFrame();
   Diligent::RefCntAutoPtr<Diligent::ITexture> dump_staging_;
+  struct StageCopy {
+    std::string tag;
+    Diligent::RefCntAutoPtr<Diligent::ITexture> staging;
+    uint64_t frame = ~0ull;
+  };
+  std::vector<StageCopy> stages_;
 
   void* window_ = nullptr;
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;

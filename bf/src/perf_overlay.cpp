@@ -19,6 +19,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -29,6 +30,8 @@
 #include <rex/cvar.h>
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/keybinds.h>
+
+#include "lang.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -42,6 +45,11 @@
 #include <pdhmsg.h>
 #include <psapi.h>
 #include "compat/sdk_module.h"
+#else
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
 #endif
 
 REXCVAR_DEFINE_STRING(bf_performance_metrics, "off", "BF1943", "Performance metrics: off, fps, full");
@@ -256,9 +264,94 @@ class SystemSampler {
   double cpus_ = std::max<DWORD>(1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
 };
 #else
-class SystemSampler {  // Linux: to follow (King Kong reads /proc and the amdgpu sysfs files)
+// Linux (ally-0486, 30 Nov 2026; King Kong's way): /proc for the processors and memory, the amdgpu driver's sysfs files
+// for the graphics (gpu_busy_percent, its hwmon clock and edge temperature, mem_info_vram_*), so a handheld player's
+// Full overlay shows what Windows' does. Other drivers (NVIDIA, Intel) leave the GPU rows out, as before.
+class SystemSampler {
  public:
-  SystemSample Sample() { return {}; }
+  SystemSampler() {
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+      const auto device = e.path() / "device";
+      if (!std::filesystem::exists(device / "gpu_busy_percent", ec)) continue;
+      gpu_ = device;
+      for (const auto& h : std::filesystem::directory_iterator(device / "hwmon", ec)) hwmon_ = h.path();
+      break;
+    }
+    cpus_ = std::max(1L, sysconf(_SC_NPROCESSORS_ONLN));
+    tick_ = std::max(1L, sysconf(_SC_CLK_TCK));
+    page_ = std::max(1L, sysconf(_SC_PAGESIZE));
+  }
+
+  SystemSample Sample() {
+    SystemSample out;
+    if (!gpu_.empty()) {
+      out.gpu_load = Number(gpu_ / "gpu_busy_percent");
+      if (const double total = Number(gpu_ / "mem_info_vram_total"); total > 0) out.vram_total = total / 1048576.0;
+      if (!hwmon_.empty()) {
+        if (const double hz = Number(hwmon_ / "freq1_input"); hz > 0) out.gpu_clock = hz / 1e6;
+        if (const double mc = Number(hwmon_ / "temp1_input"); mc > 0) out.gpu_temperature = mc / 1000.0;
+      }
+    }
+    // Every processor: /proc/stat's first line (user nice system idle iowait irq softirq steal).
+    {
+      std::ifstream stat("/proc/stat");
+      std::string cpu;
+      uint64_t v[8] = {};
+      if (stat >> cpu && cpu == "cpu") {
+        for (auto& x : v) stat >> x;
+        const uint64_t idle = v[3] + v[4], total = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7];
+        if (sys_total_ && total > sys_total_)
+          out.cpu_load = std::clamp(100.0 * (1.0 - double(idle - sys_idle_) / double(total - sys_total_)), 0.0, 100.0);
+        sys_idle_ = idle, sys_total_ = total;
+      }
+    }
+    // The game: /proc/self/stat's utime and stime (fields 14 and 15, after the name in parentheses).
+    {
+      std::ifstream stat("/proc/self/stat");
+      std::string text((std::istreambuf_iterator<char>(stat)), std::istreambuf_iterator<char>());
+      if (const size_t close = text.rfind(')'); close != std::string::npos) {
+        std::istringstream in(text.substr(close + 2));
+        std::string field;
+        uint64_t ticks = 0;
+        for (int i = 3; i <= 15 && in >> field; ++i)
+          if (i == 14 || i == 15) ticks += std::strtoull(field.c_str(), nullptr, 10);
+        const auto now = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(now - last_).count();
+        if (process_ticks_ && seconds > 0 && ticks >= process_ticks_)
+          out.cpu_game = std::min(100.0, 100.0 * double(ticks - process_ticks_) / double(tick_) / (seconds * double(cpus_)));
+        process_ticks_ = ticks, last_ = now;
+      }
+    }
+    {
+      std::ifstream statm("/proc/self/statm");
+      uint64_t size = 0, resident = 0;
+      if (statm >> size >> resident) out.ram_game = double(resident) * double(page_) / 1048576.0;
+    }
+    {
+      std::ifstream meminfo("/proc/meminfo");
+      std::string key;
+      double total = -1, available = -1, value = 0;
+      std::string unit;
+      while (meminfo >> key >> value >> unit && (total < 0 || available < 0)) {
+        if (key == "MemTotal:") total = value;
+        if (key == "MemAvailable:") available = value;
+      }
+      if (total > 0 && available >= 0) out.ram_used = (total - available) / 1024.0;
+    }
+    return out;
+  }
+
+ private:
+  static double Number(const std::filesystem::path& path) {
+    std::ifstream f(path);
+    double v = -1;
+    return f >> v ? v : -1;
+  }
+  std::filesystem::path gpu_, hwmon_;
+  long cpus_ = 1, tick_ = 100, page_ = 4096;
+  uint64_t sys_idle_ = 0, sys_total_ = 0, process_ticks_ = 0;
+  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
 };
 #endif
 
@@ -412,9 +505,9 @@ class PerfOverlay final : public rex::ui::ImGuiDialog {
     y += line;
     row(x0, y, label_w, "VRAM", kVram, {{GiB(m.vram_game), "GiB"}, {"/ " + GiB(m.vram_total), ""}, {"-", "ms"}});
     y += line;
-    note(row(x0, y, label_w, "CPU", kCpu, {{Whole(m.cpu_load), "%"}, {Whole(m.cpu_game), "%"}}), y, "game");
+    note(row(x0, y, label_w, "CPU", kCpu, {{Whole(m.cpu_load), "%"}, {Whole(m.cpu_game), "%"}}), y, TR("game"));
     y += line;
-    note(row(x0, y, label_w, "RAM", kRam, {{GiB(m.ram_used), "GiB"}, {GiB(m.ram_game), "GiB"}}), y, "game");
+    note(row(x0, y, label_w, "RAM", kRam, {{GiB(m.ram_used), "GiB"}, {GiB(m.ram_game), "GiB"}}), y, TR("game"));
     y += line;
     row(x0, y, label_w, api, kApi, {{fps_text, "FPS"}, {ms_text, "ms"}});
     y += line + 4 * s;

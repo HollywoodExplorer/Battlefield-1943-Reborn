@@ -113,6 +113,9 @@
 #endif
   }
   static constexpr const char* kDiscordUrl = "https://discord.gg/8eakYSvBZS";  // TRG Studios' invite (King Kong's)
+  // The website's guide to the game files (TekRantGaming, 1 Dec 2026: the game files page's "Where do I find them?"
+  // links to the tutorials on the website).
+  static constexpr const char* kGameFilesGuideUrl = "https://bf1943.tekrantgaming.com/guides/game-files";
 
   // ---- the setup's order
 
@@ -166,10 +169,16 @@
         break;
       case Page::kPrompts: page_ = Page::kVoice; break;
       case Page::kVoice:
-        // Ready. The shaders were prepared before the onboarding, right after the game files (AfterIntro): no shader
-        // step here since v0.4.7.
+        // "Two ways to play" (game_menu_briefing.inc, 1 Dec 2026), then Ready. Builds without Reborn Operations go
+        // straight to Ready. The shaders were prepared before the onboarding, right after the game files
+        // (AfterIntro): no shader step here since v0.4.7.
+        if (kNightOps) {
+          OpenBriefing(true, false);
+          break;
+        }
         page_ = Page::kAllSet, allset_row_ = 0;
         break;
+      case Page::kBriefing: page_ = Page::kAllSet, allset_row_ = 0; break;
       case Page::kAllSet:
         settings_.values["launcher_setup"] = "done";
         settings_.values["last_version"] = BfVersion();  // a first install has nothing new to be told (What's new)
@@ -195,7 +204,8 @@
         break;
       case Page::kPrompts: page_ = Page::kSetupSettings, setup_tab_ = 2; break;
       case Page::kVoice: page_ = Page::kPrompts; break;
-      case Page::kAllSet: page_ = Page::kVoice; break;
+      case Page::kAllSet: page_ = kNightOps ? Page::kBriefing : Page::kVoice; break;
+      case Page::kBriefing: page_ = Page::kVoice; break;
       default: break;
     }
     row_ = 0, scroll_ = 0, sub_ = kSubNone;
@@ -207,7 +217,8 @@
       case Page::kSetupSettings: return 3 + setup_tab_;
       case Page::kPrompts: return 6;
       case Page::kVoice: return 7;
-      case Page::kAllSet: return 8;
+      case Page::kBriefing: return 8;
+      case Page::kAllSet: return 9;
       default: return 0;
     }
   }
@@ -446,18 +457,18 @@
     std::vector<std::pair<std::string, fs::path>> out;
     std::error_code ec;
     const fs::path home = BrowseHome();
-    out.push_back({"Home", home});
-    for (const char* sub : {"Downloads", "Desktop"})
+    out.push_back({N_("Home"), home});
+    for (const char* sub : {N_("Downloads"), N_("Desktop")})
       if (fs::is_directory(home / sub, ec)) out.push_back({sub, home / sub});
     const char* user = std::getenv("USER");
     for (const fs::path& p : {fs::path("/run/media") / (user ? user : ""), fs::path("/run/media"),
                               fs::path("/media") / (user ? user : ""), fs::path("/media"), fs::path("/mnt")}) {
       if (fs::is_directory(p, ec) && !fs::is_empty(p, ec)) {
-        out.push_back({"Drives", p});
+        out.push_back({N_("Drives"), p});
         break;
       }
     }
-    out.push_back({"Computer", fs::path("/")});
+    out.push_back({N_("Computer"), fs::path("/")});
     return out;
   }
   static std::string LowerText(std::string t) {
@@ -468,7 +479,7 @@
     std::error_code ec;
     fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
     if (ec) {
-      browse_note_ = "That folder cannot be opened.";
+      browse_note_ = TR("That folder cannot be opened.");
       return;
     }
     std::vector<BrowseEntry> dirs, files;
@@ -521,13 +532,13 @@
     kit::Paper(d, a, b, st.u);
     const float x = a.x + st(36), w = b.x - a.x - st(72);
     float y = a.y + st(26);
-    kit::Spaced(d, f.typed, st(15), ImVec2(x, y), kit::kInkFaint, "FIRST TIME SETUP \xC2\xB7 YOUR GAME FILES", st(2));
+    kit::Spaced(d, f.typed, st(15), ImVec2(x, y), kit::kInkFaint, TR("FIRST TIME SETUP \xC2\xB7 YOUR GAME FILES"), st(2));
     y += st(22);
-    kit::Heading(d, st(40), ImVec2(x, y), kit::kInk, "CHOOSE YOUR GAME FILES", st(2), w);
+    kit::Heading(d, st(40), ImVec2(x, y), kit::kInk, TR("CHOOSE YOUR GAME FILES"), st(2), w);
     y += st(50);
     kit::Wrapped(d, f.ui, st(17), ImVec2(x, y), kit::kInkSoft,
-                 "Open folders with A. Pick your package file (the single file in 5841097E/000D0000), or press X in the "
-                 "folder that holds it, or in an unpacked game folder.",
+                 TR("Open folders with A. Pick your package file (the single file in 5841097E/000D0000), or press X in the "
+                    "folder that holds it, or in an unpacked game folder."),
                  w);
     y += st(46);
     // The places, as tabs: a click, or LB and RB.
@@ -535,7 +546,7 @@
     {
       float px = x;
       for (int i = 0; i < int(places.size()); ++i) {
-        const std::string label = Upper(places[size_t(i)].first);
+        const std::string label = Upper(TR(places[size_t(i)].first));
         const float tw = kit::TextWidth(f.ui_bold, st(16), label) + st(26);
         const ImVec2 t0(px, y), t1(px + tw, y + st(30));
         const bool here = browse_dir_ == places[size_t(i)].second;
@@ -588,14 +599,14 @@
       } else {  // a file
         d->AddRect(ImVec2(ic.x + st(3), ic.y), ImVec2(ic.x + st(15), ic.y + st(17)), ink, 0, 0, st(1.8f));
       }
-      const std::string label = e.name == ".." ? ".. (up one folder)" : e.name;
+      const std::string label = e.name == ".." ? TR(".. (up one folder)") : e.name;
       d->AddText(f.ui, st(18), ImVec2(r0.x + st(42), r0.y + st(4)), ink, label.c_str());
       if (!e.dir) {
         const std::string sz = SizeText(e.size);
         d->AddText(f.typed, st(15), ImVec2(r1.x - st(14) - kit::TextWidth(f.typed, st(15), sz), r0.y + st(7)), ink, sz.c_str());
       }
     }
-    if (!n) d->AddText(f.ui, st(18), ImVec2(x + st(16), list_top + st(8)), kit::kInkSoft, "This folder is empty.");
+    if (!n) d->AddText(f.ui, st(18), ImVec2(x + st(16), list_top + st(8)), kit::kInkSoft, TR("This folder is empty."));
     if (!browse_note_.empty())
       d->AddText(f.ui_bold, st(17), ImVec2(x, list_bottom + st(10)), kit::kRed, browse_note_.c_str());
     // What the input does.
@@ -651,15 +662,15 @@
     Chrome(d, io, st, 1);
     if (!Settled()) in = {};
     const std::vector<Cue> prompts = busy ? std::vector<Cue>{}
-                                     : browsing_ ? std::vector<Cue>{{kit::Button::kA, "Open"},
-                                                                    {kit::Button::kX, "Use this folder"},
-                                                                    {kit::Button::kRB, "Places"},
-                                                                    {kit::Button::kB, "Back"}}
-                                                 : std::vector<Cue>{{kit::Button::kA, files_card_ == 2 ? "Watch" : "Choose game files"},
-                                                                    {kit::Button::kX, "Choose a folder"},
-                                                                    {kit::Button::kY, "Where do I find them?"},
-                                                                    {kit::Button::kStart, "Video tutorial"},
-                                                                    {kit::Button::kB, "Quit"}};
+                                     : browsing_ ? std::vector<Cue>{{kit::Button::kA, TR("Open")},
+                                                                    {kit::Button::kX, TR("Use this folder")},
+                                                                    {kit::Button::kRB, TR("Places")},
+                                                                    {kit::Button::kB, TR("Back")}}
+                                                 : std::vector<Cue>{{kit::Button::kA, files_card_ == 2 ? TR("Watch") : TR("Choose game files")},
+                                                                    {kit::Button::kX, TR("Choose a folder")},
+                                                                    {kit::Button::kY, TR("Where do I find them?")},
+                                                                    {kit::Button::kStart, TR("Video tutorial")},
+                                                                    {kit::Button::kB, TR("Quit")}};
     Prompts(d, st, st.P(150, 720 - 30 - 42), prompts, in);
     // 0.4.7.4: the paper taller for the video tutorial's button (game_menu_tutorial.inc) over the two cards.
     const ImVec2 a = st.P(150, 70), b = st.P(1130, 566);
@@ -669,19 +680,19 @@
       kit::Paper(d, a, b, st.u);
       const float x = a.x + st(44), w = st(892);
       float y = a.y + st(34);
-      kit::Spaced(d, f.typed, st(15), ImVec2(x, y), kit::kInkFaint, "FIRST TIME SETUP \xC2\xB7 STEP 1 OF 8", st(2));
+      kit::Spaced(d, f.typed, st(15), ImVec2(x, y), kit::kInkFaint, TR("FIRST TIME SETUP \xC2\xB7 STEP 1 OF 9"), st(2));
       y += st(24);
-      kit::Heading(d, st(58), ImVec2(x, y), kit::kInk, "BRING YOUR OWN COPY", st(2), w);
+      kit::Heading(d, st(58), ImVec2(x, y), kit::kInk, TR("BRING YOUR OWN COPY"), st(2), w);
       y += st(68);
       y += kit::Wrapped(d, f.ui, st(19), ImVec2(x, y), kit::kInkSoft,
-                        "Battlefield 1943 Reborn runs on the game files from your own Xbox 360 copy. Point us to them "
-                        "once and we set everything up. Nothing of the game is downloaded or shared.",
+                        TR("Battlefield 1943 Reborn runs on the game files from your own Xbox 360 copy. Point us to them "
+                           "once and we set everything up. Nothing of the game is downloaded or shared."),
                         st(820)) +
            st(22);
       const float cw = (w - st(22)) * 0.5f, ch = st(104);
-      static const char* kTitles[] = {"Your game package", "An unpacked game folder"};
-      static const char* kLines[] = {"The single file in 5841097E\\000D0000, from your console's drive or a backup you made",
-                                     "A folder holding default.xex"};
+      static const char* kTitles[] = {N_("Your game package"), N_("An unpacked game folder")};
+      static const char* kLines[] = {N_("The single file in 5841097E\\000D0000, from your console's drive or a backup you made"),
+                                     N_("A folder holding default.xex")};
       // The video tutorial (TekRantGaming, 18 Nov 2026): a long button over the two cards, as wide as both; up from
       // the cards reaches it, down goes back to them.
       if (!busy && !browsing_) {
@@ -704,11 +715,11 @@
         const ImU32 ink = sel ? IM_COL32(255, 255, 255, 255) : kit::kInk;
         NewsPlayMark(d, ImVec2(t0.x + st(36), (t0.y + t1.y) * 0.5f), st(22));
         const float cap = st(20);
-        kit::GameText(d, kit::GameFont::kHeadline, cap, ImVec2(t0.x + st(68), (t0.y + t1.y - cap) * 0.5f), ink, "WATCH VIDEO TUTORIAL", st(1));
+        kit::GameText(d, kit::GameFont::kHeadline, cap, ImVec2(t0.x + st(68), (t0.y + t1.y - cap) * 0.5f), ink, TR("WATCH VIDEO TUTORIAL"), st(1));
         const kit::Style style = PromptStyle();
         const float gw = kit::Glyph(nullptr, style, kit::Button::kStart, KeyFor(kit::Button::kStart), ImVec2(0, 0), st(22), false);
         kit::Glyph(d, style, kit::Button::kStart, KeyFor(kit::Button::kStart), ImVec2(t1.x - st(16) - gw, (t0.y + t1.y) * 0.5f), st(22));
-        const std::string note = "3 MINUTES \xC2\xB7 A FAN MADE GUIDE BY LEOTSEIL GAMING";
+        const std::string note = TR("3 MINUTES \xC2\xB7 A FAN MADE GUIDE BY LEOTSEIL GAMING");
         kit::Spaced(d, f.typed, st(11), ImVec2(t1.x - st(32) - gw - kit::SpacedWidth(f.typed, st(11), note, st(1.5f)), (t0.y + t1.y) * 0.5f - st(7)),
                     sel ? IM_COL32(255, 255, 255, 220) : kit::kInkFaint, note, st(1.5f));
         if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) act = 2;
@@ -738,26 +749,26 @@
                                 ImVec2(ic.x + st(36), ic.y + st(34)), ImVec2(ic.x + st(4), ic.y + st(34))};
           d->AddPolyline(pts, 6, sel ? ink : IM_COL32(61, 74, 42, 255), ImDrawFlags_Closed, st(2.5f));
         }
-        d->AddText(f.ui_bold, st(24), ImVec2(c0.x + st(72), c0.y + st(12)), ink, kTitles[i]);
-        kit::Wrapped(d, f.typed, st(15), ImVec2(c0.x + st(72), c0.y + st(50)), ink, kLines[i], cw - st(90));
+        d->AddText(f.ui_bold, st(24), ImVec2(c0.x + st(72), c0.y + st(12)), ink, TR(kTitles[i]));
+        kit::Wrapped(d, f.typed, st(15), ImVec2(c0.x + st(72), c0.y + st(50)), ink, TR(kLines[i]), cw - st(90));
         if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) act = i;
       }
       y += ch + st(24);
       // The check's box: what happens, with its bar.
-      std::string line = "Choose your game package or folder. Nothing is copied until the files check out.";
+      std::string line = TR("Choose your game package or folder. Nothing is copied until the files check out.");
       float fraction = 0;
       ImU32 line_ink = kit::kInkSoft;
       if (busy) {
         const double done = double(setup_progress_->done), total = std::max<double>(1.0, double(setup_progress_->total));
         fraction = float(std::clamp(done / total, 0.0, 1.0));
-        line = "Package found. Title 5841097E. Installing: " + std::to_string(int(fraction * 100)) + "%, " +
-               std::to_string(uint64_t(done) >> 20) + " of " + std::to_string(uint64_t(total) >> 20) + " MB.";
+        line = TRF("Package found. Title 5841097E. Installing: {}%, {} of {} MB.", int(fraction * 100),
+                   uint64_t(done) >> 20, uint64_t(total) >> 20);
       } else if (!setup_error_.empty()) {
-        line = setup_error_, line_ink = kit::kRed;
+        line = TR(setup_error_), line_ink = kit::kRed;
       } else if (files_help_) {
-        line = "On your Xbox 360 the game is a single file in Content\\0000000000000000\\5841097E\\000D0000. Copy it "
-               "to a USB drive formatted on the console (a tool such as Velocity or Horizon reads it), or use a backup "
-               "of your own disc's content. An unpacked folder with default.xex works too.";
+        line = TR("On your Xbox 360 the game is a single file in Content\\0000000000000000\\5841097E\\000D0000. Copy it "
+                  "to a USB drive formatted on the console (a tool such as Velocity or Horizon reads it), or use a backup "
+                  "of your own disc's content. An unpacked folder with default.xex works too.");
       }
       const float lh = kit::WrappedHeight(f.typed, st(16), line, w - st(36));
       d->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + st(28) + lh + st(20)), kit::kPaperDim);
@@ -772,7 +783,10 @@
     if (browsing_) {  // our browser (Linux) over the page: it has the input; nothing else here acts
       if (!BrowseDraw(d, io, st, in, picked)) return;
     } else {
-      if (in.y) files_help_ = !files_help_;
+      if (in.y) {  // the website's guide in the browser, and the short answer on the page
+        files_help_ = true;
+        OpenUrl(kGameFilesGuideUrl);
+      }
       if (in.back) {
         if (quit_) quit_();
         return;
@@ -884,11 +898,11 @@
     // The full screen page on its own, on the first start (right after the game files, before the onboarding) and
     // after an update (TekRantGaming, 16 Nov 2026: the setup's frame and its step 8 are gone). OnDraw draws no pop-up,
     // toast or video over it.
-    static const char* const kAbout = "Your graphics card is building every shader the game uses, once, so nothing stutters or pops "
-                                      "in while you play. This happens after you install and after each update.";
+    static const char* const kAbout = N_("Your graphics card is building every shader the game uses, once, so nothing stutters or pops "
+                                         "in while you play. This happens after you install and after each update.");
     const bool full = std::atoi(Cvar("native_x_renderer_compile_threads").c_str()) > 0;
     Chrome(d, io, st, 0);
-    Prompts(d, st, st.P(40, 720 - 26 - 40), {{kit::Button::kA, full ? "FULL CPU: ON" : "FULL CPU: OFF"}}, in, 16);
+    Prompts(d, st, st.P(40, 720 - 26 - 40), {{kit::Button::kA, full ? TR("FULL CPU: ON") : TR("FULL CPU: OFF")}}, in, 16);
     const float fraction = p.loading && p.queued ? std::clamp(float(p.done) / float(p.queued), 0.0f, 1.0f) : -1.0f;
     shader_bar_ = fraction < 0 ? 0 : std::max(shader_bar_, shader_bar_ + (fraction - shader_bar_) * 0.15f);
     if (fraction >= 0 && shader_started_ < 0) shader_started_ = ImGui::GetTime(), shader_started_done_ = p.done;
@@ -902,21 +916,21 @@
       kit::Paper(d, a, b, st.u, false);
       // An update known from the menu's marker (PrepareShadersAtStart) before the game's own check has run.
       kit::Spaced(d, f.typed, st(15), ImVec2(x, y), kit::kInkFaint,
-                  shaders_update_ || ShadersAfterUpdate() ? "UPDATED TO VERSION " + std::string(BfVersion()) : "BEFORE YOU PLAY",
+                  shaders_update_ || ShadersAfterUpdate() ? TRF("UPDATED TO VERSION {}", BfVersion()) : TR("BEFORE YOU PLAY"),
                   st(2));
       y += st(24);
-      kit::Heading(d, st(56), ImVec2(x, y), kit::kInk, "PREPARING THE SHADERS", st(2), w);
+      kit::Heading(d, st(56), ImVec2(x, y), kit::kInk, TR("PREPARING THE SHADERS"), st(2), w);
       y += st(68);
-      y += kit::Wrapped(d, f.ui, st(19), ImVec2(x, y), kit::kInkSoft, kAbout, w) + st(20);
-      std::string count = "Checking", left;
+      y += kit::Wrapped(d, f.ui, st(19), ImVec2(x, y), kit::kInkSoft, TR(kAbout), w) + st(20);
+      std::string count = TR("Checking"), left;
       if (fraction >= 0) {
-        count = std::to_string(p.done) + " of " + std::to_string(p.queued) + " pipelines";
+        count = TRF("{} of {} pipelines", p.done, p.queued);
         const double took = ImGui::GetTime() - shader_started_;
         const double made = double(p.done) - double(shader_started_done_);
         if (took > 2 && made > 0) {
           const int secs = int((double(p.queued) - double(p.done)) / (made / took));
-          left = secs < 60 ? "about " + std::to_string(std::max(secs, 1)) + " seconds left"
-                           : "about " + std::to_string((secs + 30) / 60) + " minutes left";
+          left = secs < 60 ? TRF("about {} seconds left", std::max(secs, 1))
+                           : TRF("about {} minutes left", (secs + 30) / 60);
         }
       }
       d->AddText(f.ui, st(17), ImVec2(x, y), kit::kInk, count.c_str());
@@ -939,7 +953,7 @@
       }
       d->AddRect(b0, b1, kit::kInk, 0, 0, st(2));
       y += st(36);
-      d->AddText(f.typed, st(15), ImVec2(x, y), kit::kInkFaint, "Your PC may be slower until this finishes.");
+      d->AddText(f.typed, st(15), ImVec2(x, y), kit::kInkFaint, TR("Your PC may be slower until this finishes."));
       y += st(34);
       // "Damn it, I paid for the full CPU" (King Kong's box): every core compiles, from the next start (the
       // compile threads are made with the device).
@@ -952,9 +966,9 @@
         const ImVec2 t0(k0.x + st(5), k0.y + st(13)), t1(k0.x + st(11), k0.y + st(20)), t2(k0.x + st(22), k0.y + st(6));
         d->AddLine(t0, t1, kit::kGreen, st(4)), d->AddLine(t1, t2, kit::kGreen, st(4));
       }
-      d->AddText(f.ui, st(20), ImVec2(k1.x + st(14), y + st(8)), kit::kInk, "Damn it, I paid for the full CPU");
+      d->AddText(f.ui, st(20), ImVec2(k1.x + st(14), y + st(8)), kit::kInk, TR("Damn it, I paid for the full CPU"));
       d->AddText(f.typed, st(14), ImVec2(k1.x + st(14), y + st(38)), kit::kInkFaint,
-                 "Uses every CPU core. Faster, but some PCs crash. From the next start.");
+                 TR("Uses every CPU core. Faster, but some PCs crash. From the next start."));
       if (ImGui::IsMouseHoveringRect(c0, c1) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clicked = 0;
     }
     StampCorner(d, st);
@@ -982,7 +996,7 @@
     code_mode_ = false, acct_show_code_ = false;
     NpBegin();  // the page's own state (game_menu_account.inc)
     if (!acct_busy_.load()) acct_message_.clear();
-    if (settings_.Get("player_name_refused", "") == "1") name_error_ = "Your soldier name is not allowed. Choose a new one.";
+    if (settings_.Get("player_name_refused", "") == "1") name_error_ = TR("Your soldier name is not allowed. Choose a new one.");
     if (page_ != Page::kName) name_from_ = page_;
     page_ = Page::kName, open_ = true;
   }
@@ -1069,12 +1083,12 @@
   bool NameCommit() {
     const std::string name = name_text_;
     if (player_name::PlainChars(name) < 3) {
-      name_error_ = "A name needs 3 to 15 letters, numbers or underscores.";
+      name_error_ = TR("A name needs 3 to 15 letters, numbers or underscores.");
       return false;
     }
     // Our profanity filter (text_filter.h): such a name is never saved; the player chooses another.
     if (!text_filter::NameAllowed(name)) {
-      name_error_ = "That name is not allowed. Choose another one.";
+      name_error_ = TR("That name is not allowed. Choose another one.");
       REXLOG_INFO("BF name: a name with profanity was refused on the name page");
       return false;
     }
@@ -1130,7 +1144,7 @@
   void AccountMessage(std::string text, bool bad) { acct_message_ = std::move(text), acct_message_bad_ = bad; }
   void ProtectName() {
     if (acct_busy_.load()) return;
-    if (!AccountOnline()) return AccountMessage("Protecting a name needs the online service.", true);
+    if (!AccountOnline()) return AccountMessage(TR("Protecting a name needs the online service."), true);
     if (!NameCommit()) return;  // the name line says why
     std::string code = settings_.Get("account_code", "");
     if (account::NormalizeCode(code).empty()) code = account::NewCode();
@@ -1139,12 +1153,12 @@
     if (const char* v = std::getenv("BF_DEV_EXAMPLE_CODE"); v && *v == '1' && settings_.Get("account_code", "").empty())
       code = "ABCDEFGHJKMNPQRSTVWX";
 #endif
-    if (code.empty()) return AccountMessage("This PC gave no random numbers for a code. Try again.", true);
+    if (code.empty()) return AccountMessage(TR("This PC gave no random numbers for a code. Try again."), true);
     char id[9];
     std::snprintf(id, sizeof(id), "%08X", OnlinePlayerId());
     const std::string name = settings_.Get("player_name", ""), fields = name + "|" + id;
     acct_busy_ = true;
-    AccountMessage("Protecting " + name + "...", false);
+    AccountMessage(TRF("Protecting {}...", name), false);
     REXLOG_INFO("BF account: protecting the name {}", name);
     std::thread([this, code, name, fields] {
       std::string reply;
@@ -1163,12 +1177,12 @@
     if (acct_busy_.load()) return;
     const std::string code = account::NormalizeCode(name_text_);
     if (code.empty()) {
-      name_error_ = "A recovery code has 20 letters and numbers.";
+      name_error_ = TR("A recovery code has 20 letters and numbers.");
       return;
     }
-    if (!AccountOnline()) return AccountMessage("A recovery code needs the online service.", true);
+    if (!AccountOnline()) return AccountMessage(TR("A recovery code needs the online service."), true);
     acct_busy_ = true;
-    AccountMessage("Looking up your recovery code...", false);
+    AccountMessage(TR("Looking up your recovery code..."), false);
     REXLOG_INFO("BF account: a recovery code typed in");
     std::thread([this, code] {
       std::string reply;
@@ -1201,27 +1215,27 @@
       REXLOG_WARN("BF account: no answer from the backend ({}){}", r.recover ? "recovery" : "protect",
                   r.why.empty() ? std::string() : ": " + r.why);
       if (r.recover)
-        return AccountMessage(r.why == "lan" ? "A recovery code needs the Reborn servers, not a LAN server."
-                                             : "No answer from the Reborn servers. Nothing is lost: try again in a moment.",
+        return AccountMessage(r.why == "lan" ? TR("A recovery code needs the Reborn servers, not a LAN server.")
+                                             : TR("No answer from the Reborn servers. Nothing is lost: try again in a moment."),
                               true);
-      return AccountMessage(r.why == "lan" ? "Names are protected by the Reborn servers, not by a LAN server. Your name is saved: "
-                                             "Save again goes on without protection."
-                                           : "No answer from the Reborn servers. Your name is saved: Save again goes on without "
-                                             "protection (protect it later from EDIT on Home), or switch it on and try again.",
+      return AccountMessage(r.why == "lan" ? TR("Names are protected by the Reborn servers, not by a LAN server. Your name is saved: "
+                                                "Save again goes on without protection.")
+                                           : TR("No answer from the Reborn servers. Your name is saved: Save again goes on without "
+                                                "protection (protect it later from EDIT on Home), or switch it on and try again."),
                             true);
     }
     if (!r.recover) {
       if (!r.ok) {
         np_pending_save_ = false;
         REXLOG_INFO("BF account: protecting {} refused: {}", r.name, r.why);
-        return AccountMessage(r.why == "taken"    ? "That name is protected by another player. Choose another one."
-                              : r.why == "team_name" ? "That name is kept for the Battlefield 1943 Reborn team. Choose "
-                                                       "another one."
-                              : r.why == "in_use" ?"Another player is using that name online right now. Choose another "
-                                                    "one, or try again later."
-                              : r.why == "too_many" ? "Too many names were protected from your connection this hour. "
-                                                      "Try again later."
-                                                    : "The online service did not take that name.",
+        return AccountMessage(r.why == "taken"    ? TR("That name is protected by another player. Choose another one.")
+                              : r.why == "team_name" ? TR("That name is kept for the Battlefield 1943 Reborn team. Choose "
+                                                          "another one.")
+                              : r.why == "in_use" ?TR("Another player is using that name online right now. Choose another "
+                                                       "one, or try again later.")
+                              : r.why == "too_many" ? TR("Too many names were protected from your connection this hour. "
+                                                         "Try again later.")
+                                                    : TR("The online service did not take that name."),
                               true);
       }
       const bool first = settings_.Get("account_code", "") != r.code;
@@ -1245,14 +1259,14 @@
         NpFinish();
         return AccountMessage("", false);
       }
-      return AccountMessage(first ? "Your name is protected. Keep the recovery code above: it is also saved in your "
-                                    "game's user folder as \"BF1943 Reborn recovery code.txt\"."
-                                  : "Your protected name is now " + r.name + ". Your recovery code stays the same.",
+      return AccountMessage(first ? std::string(TR("Your name is protected. Keep the recovery code above: it is also saved in your "
+                                                   "game's user folder as \"BF1943 Reborn recovery code.txt\"."))
+                                  : TRF("Your protected name is now {}. Your recovery code stays the same.", r.name),
                             false);
     }
     if (!r.ok) {
       REXLOG_INFO("BF account: the recovery code matches no account");
-      return AccountMessage("No account has that recovery code. Check it and try again.", true);
+      return AccountMessage(TR("No account has that recovery code. Check it and try again."), true);
     }
     settings_.values["account_code"] = r.code;
     settings_.values["account_name"] = r.name;
@@ -1263,8 +1277,8 @@
       SetAccount(r.code, "");
       name_text_ = settings_.Get("player_name", "");
       REXLOG_INFO("BF account: recovered an account whose name was freed (unused too long)");
-      return AccountMessage("Your account is back, but its name went unused too long and was freed. Choose a name and "
-                            "protect it again.",
+      return AccountMessage(TR("Your account is back, but its name went unused too long and was freed. Choose a name and "
+                               "protect it again."),
                             true);
     }
     name_text_ = r.name;
@@ -1279,8 +1293,10 @@
     acct_online_ = 1;
     SaveRecoveryFile(r.name, r.code);
     REXLOG_INFO("BF account: recovered {} with its progress", r.name);
-    AccountMessage("Welcome back, " + r.name + ". Your name and your progress are back on this PC" +
-                       (signed_in_once_ ? std::string(" (the name from your next start).") : std::string(".")),
+    AccountMessage(signed_in_once_ ? TRF("Welcome back, {}. Your name and your progress are back on this PC (the name from "
+                                         "your next start).",
+                                         r.name)
+                                   : TRF("Welcome back, {}. Your name and your progress are back on this PC.", r.name),
                    false);
   }
   // The account's progress (score|seconds|captures|Label=events,points;...|1,7,...) into this PC's: the larger of each
@@ -1375,17 +1391,17 @@
         }
       if (with_tm) {  // the soldier name's keys: TM after M, Delete one column narrower (player_name.h)
         v.push_back({"\xE2\x84\xA2", 0, 4, 3, 7, 1});
-        v.push_back({"DEL", 0, 1, 3, 8, 2});
+        v.push_back({N_("DEL"), 0, 1, 3, 8, 2});
       } else {
-        v.push_back({"DEL", 0, 1, 3, 7, 3});
+        v.push_back({N_("DEL"), 0, 1, 3, 7, 3});
       }
       if (with_space) {
-        v.push_back({"CAPS", 0, 2, 4, 0, 3});
-        v.push_back({"SPACE", ' ', 0, 4, 3, 4});
-        v.push_back({"DONE", 0, 3, 4, 7, 3});
+        v.push_back({N_("CAPS"), 0, 2, 4, 0, 3});
+        v.push_back({N_("SPACE"), ' ', 0, 4, 3, 4});
+        v.push_back({N_("DONE"), 0, 3, 4, 7, 3});
       } else {
-        v.push_back({"CAPS", 0, 2, 4, 0, 5});
-        v.push_back({"DONE", 0, 3, 4, 5, 5});
+        v.push_back({N_("CAPS"), 0, 2, 4, 0, 5});
+        v.push_back({N_("DONE"), 0, 3, 4, 5, 5});
       }
       return v;
     };
@@ -1400,14 +1416,14 @@
     const std::vector<OnKey>& keys = OnKeys(space, tm);
     const int all = int(keys.size());
     if (key < 0 || key >= all) key = 10;
-    kit::Spaced(d, f.typed, st(14), k0, kit::kKhakiText, "ON SCREEN KEYBOARD", st(2));
+    kit::Spaced(d, f.typed, st(14), k0, kit::kKhakiText, TR("ON SCREEN KEYBOARD"), st(2));
     const float cell = st(36), gap = st(4.5f), kh = st(40);
     int clicked = -1;
     for (int k = 0; k < all; ++k) {
       const OnKey& on = keys[size_t(k)];
       const ImVec2 c0(k0.x + float(on.col) * (cell + gap), k0.y + st(26) + float(on.row) * (kh + gap));
       const ImVec2 c1(c0.x + float(on.span) * cell + float(on.span - 1) * gap, c0.y + kh);
-      std::string label = on.label;
+      std::string label = on.kind == 0 && on.ch != ' ' ? std::string(on.label) : std::string(TR(on.label));
       if (std::isalpha(static_cast<unsigned char>(on.ch)) && !caps)
         label[0] = char(std::tolower(static_cast<unsigned char>(label[0])));
       const bool hover = ImGui::IsMouseHoveringRect(c0, c1);
@@ -1448,11 +1464,12 @@
   // The rank: a first version from the player's own time in matches (Settings file, "match_seconds"), until a stats
   // service keeps the game's own score. The ranks of the US Marines the game's soldiers wear.
   static constexpr const char* kRanks[] = {
-      "Private",          "Private First Class", "Lance Corporal",       "Corporal",           "Sergeant",
-      "Staff Sergeant",   "Gunnery Sergeant",    "Master Sergeant",      "First Sergeant",     "Master Gunnery Sergeant",
-      "Sergeant Major",   "Warrant Officer",     "Chief Warrant Officer", "Second Lieutenant", "First Lieutenant",
-      "Captain",          "Major",               "Lieutenant Colonel",   "Colonel",            "Brigadier General",
-      "Major General",    "Lieutenant General",  "General"};
+      N_("Private"),        N_("Private First Class"), N_("Lance Corporal"),     N_("Corporal"),
+      N_("Sergeant"),       N_("Staff Sergeant"),      N_("Gunnery Sergeant"),   N_("Master Sergeant"),
+      N_("First Sergeant"), N_("Master Gunnery Sergeant"), N_("Sergeant Major"), N_("Warrant Officer"),
+      N_("Chief Warrant Officer"), N_("Second Lieutenant"), N_("First Lieutenant"), N_("Captain"),
+      N_("Major"),          N_("Lieutenant Colonel"),  N_("Colonel"),            N_("Brigadier General"),
+      N_("Major General"),  N_("Lieutenant General"),  N_("General")};
   int Rank(const Settings& record, double seconds) {
     const std::string value = record.Get("rank", "");
     const char* end = value.data() + value.size();
@@ -1471,7 +1488,7 @@
   int Rank() { return Rank(settings_, std::atof(settings_.Get("match_seconds", "0").c_str())); }
   std::string RankLine() {
     const int r = Rank();
-    return "Rank " + std::to_string(r) + ", " + kRanks[r - 1];
+    return TRF("Rank {}, {}", r, TR(kRanks[r - 1]));
   }
 
   // ---- 4 to 6: the settings pages, and Settings from Home: the rows on paper, the selected row's help beside them.
@@ -1519,7 +1536,7 @@
       const float y = list_top + ys[size_t(i)] - scroll_;
       if (it.section != section) {
         section = it.section;
-        kit::Spaced(d, f.typed, st(13), ImVec2(x0 + st(16), y - sh + st(10)), kit::kInkSection, Upper(section), st(2));
+        kit::Spaced(d, f.typed, st(13), ImVec2(x0 + st(16), y - sh + st(10)), kit::kInkSection, Upper(TR(section)), st(2));
         d->AddLine(ImVec2(x0 + st(16), y - st(2)), ImVec2(x1 - st(16), y - st(2)), kit::kRule, st(1));
       }
       if (y + rh < list_top || y > list_bottom) continue;
@@ -1529,19 +1546,20 @@
       const bool sel = i == row_;
       if (sel) d->AddRectFilled(r0, r1, kit::kGreen);
       const ImU32 ink = sel ? IM_COL32(255, 255, 255, 255) : it.disabled ? kit::kInkFaint : kit::kInk;
-      d->AddText(f.ui, st(19), ImVec2(x0 + st(16), y + st(3)), ink, it.name.c_str());
+      d->AddText(f.ui, st(19), ImVec2(x0 + st(16), y + st(3)), ink, TR(it.name.c_str()));
       std::string shown = it.slider ? (it.format ? it.format(it.val) : std::to_string(it.val))
                           : it.options.empty() ? it.value
-                                               : it.options[size_t(std::clamp(it.index, 0, int(it.options.size()) - 1))];
+                                               : std::string(TR(it.options[size_t(std::clamp(it.index, 0, int(it.options.size()) - 1))]));
       const bool changeable = !it.disabled && (it.choose || it.slider);
       if (sel && changeable) shown = "<  " + shown + "  >";
       const float vw = kit::TextWidth(f.ui, st(19), shown), vx = x1 - st(16) - vw;
       d->AddText(f.ui, st(19), ImVec2(vx, y + st(3)), sel ? IM_COL32(255, 255, 255, 255) : changeable ? kit::kInk : kit::kInkFaint,
                  shown.c_str());
       if (Pending(it)) {  // changed, taken at the next start
-        const float tw = kit::SpacedWidth(f.typed, st(12), "NEXT START", st(1));
+        const std::string next_start = TR("NEXT START");
+        const float tw = kit::SpacedWidth(f.typed, st(12), next_start, st(1));
         kit::Spaced(d, f.typed, st(12), ImVec2(vx - st(14) - tw, y + st(8)), sel ? IM_COL32(255, 255, 255, 255) : kit::kRed,
-                    "NEXT START", st(1));
+                    next_start, st(1));
       }
       if (it.slider) {
         const float t0 = x0 + (x1 - x0) * 0.42f, t1 = vx - st(18), ty = y + rh * 0.5f;
@@ -1580,7 +1598,7 @@
     {
       kit::Turn turn(d, ImVec2(h0.x + hw * 0.5f, h0.y + hh * 0.5f), 0.6f);
       kit::Paper(d, h0, ImVec2(h0.x + hw, h0.y + hh), st.u, false);
-      kit::Spaced(d, f.typed, st(13), ImVec2(h0.x + st(24), h0.y + st(22)), kit::kInkSection, Upper(it.name), st(2));
+      kit::Spaced(d, f.typed, st(13), ImVec2(h0.x + st(24), h0.y + st(22)), kit::kInkSection, Upper(TR(it.name)), st(2));
       float y = h0.y + st(48);
       y += kit::Wrapped(d, f.ui, st(20), ImVec2(h0.x + st(24), y), kit::kInk, it.help, wrap);
       if (!it.note.empty()) kit::Wrapped(d, f.typed, st(14), ImVec2(h0.x + st(24), y + st(14)), kit::kRed, it.note, wrap);
@@ -1596,18 +1614,18 @@
 
   // The setup's Display, Graphics and Controls (King Kong's SettingsPageItems: the same rows as Settings).
   void SetupSettingsPage(ImDrawList* d, ImGuiIO& io, Input in) {
-    static const char* kNames[] = {"DISPLAY", "GRAPHICS", "CONTROLS"};
-    static const char* kNext[] = {"Next: Graphics, Controls, Button prompts", "Next: Controls, Button prompts",
-                                  "Next: Button prompts"};
+    static const char* kNames[] = {N_("DISPLAY"), N_("GRAPHICS"), N_("CONTROLS")};
+    static const char* kNext[] = {N_("Next: Graphics, Controls, Button prompts"), N_("Next: Controls, Button prompts"),
+                                  N_("Next: Button prompts")};
     NotePage(setup_tab_ == 0 ? "setup display" : setup_tab_ == 1 ? "setup graphics" : "setup controls");
     const Stage st = StageOf(io);
     const kit::Fonts& f = kit::GetFonts();
     Chrome(d, io, st, 4 + setup_tab_, SceneBehind() ? 0.82f : 0);
     SetupHelpers(d, st, in);
     Prompts(d, st, st.P(40, 720 - 26 - 40),
-            {{kit::Button::kA, "CHANGE"}, {kit::Button::kB, "BACK"}, {kit::Button::kRB, "NEXT PAGE"}}, in, 16);
-    const float w = kit::Heading(d, st(54), st.P(40, 92), kit::kCream, kNames[setup_tab_], st(2));
-    d->AddText(f.typed, st(15), ImVec2(st.P(40, 0).x + w + st(18), st.P(0, 120).y), kit::kKhakiText, kNext[setup_tab_]);
+            {{kit::Button::kA, TR("CHANGE")}, {kit::Button::kB, TR("BACK")}, {kit::Button::kRB, TR("NEXT PAGE")}}, in, 16);
+    const float w = kit::Heading(d, st(54), st.P(40, 92), kit::kCream, TR(kNames[setup_tab_]), st(2));
+    d->AddText(f.typed, st(15), ImVec2(st.P(40, 0).x + w + st(18), st.P(0, 120).y), kit::kKhakiText, TR(kNext[setup_tab_]));
     if (skip_popup_) {
       Input none;
       FrSettings(d, io, st, 160, none, false);
@@ -1623,15 +1641,16 @@
   }
   // Top right on the settings pages: Start Auto detect, Y Skip all, RB Next page.
   void SetupHelpers(ImDrawList* d, const Stage& st, Input& in) {
-    const std::vector<Cue> helpers = {{kit::Button::kStart, "Auto detect"}, {kit::Button::kY, "Skip all"},
-                                         {kit::Button::kRB, "Next page"}};
+    const std::vector<Cue> helpers = {{kit::Button::kStart, TR("Auto detect")}, {kit::Button::kY, TR("Skip all")},
+                                         {kit::Button::kRB, TR("Next page")}};
     const float w = PromptsWidth(st, helpers, 14);
     Prompts(d, st, ImVec2(st.P(1240, 0).x - w + st(10), st.P(0, 58).y), helpers, in, 14);
   }
   void SkipQuestion(ImDrawList* d, ImGuiIO& io, const Stage& st, Input& in) {
     bool yes = false;
-    if (!Question(d, io, st, "SKIP THE SETTINGS?", "A badly set up game may play worse. You can change every setting later in Settings.",
-                  "Cancel", "Skip all", in, yes))
+    if (!Question(d, io, st, TR("SKIP THE SETTINGS?"),
+                  TR("A badly set up game may play worse. You can change every setting later in Settings."), TR("Cancel"),
+                  TR("Skip all"), in, yes))
       return;
     skip_popup_ = false;
     if (yes) {
@@ -1668,11 +1687,11 @@
     Chrome(d, io, st, 7, SceneBehind() ? 0.82f : 0);
     SetupHelpers(d, st, in);
     Prompts(d, st, st.P(40, 720 - 26 - 40),
-            {{kit::Button::kA, "CHOOSE"}, {kit::Button::kB, "BACK"}, {kit::Button::kRB, "NEXT PAGE"}}, in, 16);
-    kit::Heading(d, st(54), st.P(40, 92), kit::kCream, "BUTTON PROMPTS", st(2));
+            {{kit::Button::kA, TR("CHOOSE")}, {kit::Button::kB, TR("BACK")}, {kit::Button::kRB, TR("NEXT PAGE")}}, in, 16);
+    kit::Heading(d, st(54), st.P(40, 92), kit::kCream, TR("BUTTON PROMPTS"), st(2));
     static const std::pair<const char*, const char*> kOptions[] = {
-        {"auto", "Automatic"},    {"xbox360", "Xbox 360"}, {"xbox_series", "Xbox Series"},       {"ps3", "PlayStation 3"},
-        {"ps5", "PlayStation 5"}, {"steam_deck", "Steam Deck"}, {"keyboard", "Keyboard and mouse"}};
+        {"auto", N_("Automatic")},    {"xbox360", "Xbox 360"}, {"xbox_series", "Xbox Series"},       {"ps3", "PlayStation 3"},
+        {"ps5", "PlayStation 5"}, {"steam_deck", "Steam Deck"}, {"keyboard", N_("Keyboard and mouse")}};
     std::string cur = Cvar("bf_button_prompts");
     if (cur == "ps2") cur = "ps3";
     const int n = int(std::size(kOptions));
@@ -1682,7 +1701,7 @@
     }
     const ImVec2 a = st.P(40, 160), b = st.P(560, 640);
     kit::Paper(d, a, b, st.u, false);
-    kit::Spaced(d, f.typed, st(13), ImVec2(a.x + st(16), a.y + st(12)), kit::kInkSection, "CHOOSE YOUR BUTTON PROMPTS", st(2));
+    kit::Spaced(d, f.typed, st(13), ImVec2(a.x + st(16), a.y + st(12)), kit::kInkSection, TR("CHOOSE YOUR BUTTON PROMPTS"), st(2));
     int clicked = -1;
     for (int i = 0; i < n; ++i) {
       const ImVec2 r0(a.x, a.y + st(40) + float(i) * st(56)), r1(b.x, r0.y + st(52));
@@ -1691,9 +1710,9 @@
       const bool sel = prompts_row_ == i, chosen = cur == kOptions[i].first;
       if (sel) d->AddRectFilled(r0, r1, kit::kGreen);
       const ImU32 ink = sel ? IM_COL32(255, 255, 255, 255) : kit::kInk;
-      d->AddText(f.ui, st(22), ImVec2(r0.x + st(48), r0.y + st(6)), ink, kOptions[i].second);
+      d->AddText(f.ui, st(22), ImVec2(r0.x + st(48), r0.y + st(6)), ink, TR(kOptions[i].second));
       if (i == 0) {
-        const std::string now = std::string("Now: ") + kit::StyleName(kit::StyleFor("auto", device_ == Device::kKeyboard));
+        const std::string now = TRF("Now: {}", kit::StyleName(kit::StyleFor("auto", device_ == Device::kKeyboard)));
         d->AddText(f.typed, st(13), ImVec2(r0.x + st(48), r0.y + st(34)), sel ? IM_COL32(230, 240, 220, 255) : kit::kInkFaint,
                    now.c_str());
       }
@@ -1709,7 +1728,7 @@
       kit::Turn turn(d, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), 0.6f);
       kit::Paper(d, p0, p1, st.u, false);
       kit::Tape(d, ImVec2((p0.x + p1.x) * 0.5f, p0.y), st(110), st(26), 2);
-      kit::Spaced(d, f.typed, st(13), ImVec2(p0.x + st(24), p0.y + st(22)), kit::kInkSection, "PREVIEW", st(2));
+      kit::Spaced(d, f.typed, st(13), ImVec2(p0.x + st(24), p0.y + st(22)), kit::kInkSection, TR("PREVIEW"), st(2));
       const kit::Style style = kit::StyleFor(kOptions[prompts_row_].first, device_ == Device::kKeyboard);
       const std::pair<kit::Button, const char*> kShown[] = {
           {kit::Button::kA, "Enter"}, {kit::Button::kB, "Esc"},  {kit::Button::kX, "F"},   {kit::Button::kY, "R"},
@@ -1722,7 +1741,7 @@
         x += std::max(gw, st(48)) + st(28);
       }
       d->AddText(f.typed, st(14), ImVec2(p0.x + st(24), p1.y - st(40)), kit::kInkFaint,
-                 "You can change these any time in Settings, Controls.");
+                 TR("You can change these any time in Settings, Controls."));
     }
     StampCorner(d, st);
     if (skip_popup_) {
@@ -1747,8 +1766,9 @@
     Chrome(d, io, st, 9, SceneBehind() ? 0.82f : 0);
     const bool restart = RestartPending();
     Prompts(d, st, st.P(150, 720 - 30 - 42),
-            {{kit::Button::kA, restart ? "Finish and restart" : "Finish setup", "", true}, {kit::Button::kX, "Join our Discord"},
-             {kit::Button::kY, steam_added_ ? "Added to Steam" : "Add to Steam"}, {kit::Button::kB, "Back"}},
+            {{kit::Button::kA, restart ? TR("Finish and restart") : TR("Finish setup"), "", true},
+             {kit::Button::kX, TR("Join our Discord")},
+             {kit::Button::kY, steam_added_ ? TR("Added to Steam") : TR("Add to Steam")}, {kit::Button::kB, TR("Back")}},
             in);
     const ImVec2 a = st.P(150, 96), b = st.P(1130, 520);
     int clicked = -1;
@@ -1759,21 +1779,21 @@
       kit::Tape(d, ImVec2(b.x - st(110), a.y + st(4)), st(110), st(26), 3);
       const float x = a.x + st(44), w = st(892);
       float y = a.y + st(40);
-      kit::Spaced(d, f.typed, st(15), ImVec2(x, y), kit::kInkFaint, "FIRST TIME SETUP \xC2\xB7 STEP 8 OF 8", st(2));
+      kit::Spaced(d, f.typed, st(15), ImVec2(x, y), kit::kInkFaint, TR("FIRST TIME SETUP \xC2\xB7 STEP 8 OF 8"), st(2));
       y += st(24);
-      kit::Heading(d, st(62), ImVec2(x, y), kit::kInk, "YOU'RE ALL SET, " + Upper(settings_.Get("player_name", "SOLDIER")),
+      kit::Heading(d, st(62), ImVec2(x, y), kit::kInk, TRF("YOU'RE ALL SET, {}", Upper(settings_.Get("player_name", "SOLDIER"))),
                    st(2), w);
       y += st(76);
       y += kit::Wrapped(d, f.ui, st(20), ImVec2(x, y), kit::kInkSoft,
-                        "Thanks for installing Battlefield 1943 Reborn. This is an early playtest: things will change, "
-                        "and some will break. Tell us what you find with Report an issue on Home. Every setting you "
-                        "chose is in Settings, any time.",
+                        TR("Thanks for installing Battlefield 1943 Reborn. This is an early playtest: things will change, "
+                           "and some will break. Tell us what you find with Report an issue on Home. Every setting you "
+                           "chose is in Settings, any time."),
                         w) +
            st(restart ? 10 : 30);
       if (restart)
         y += kit::Wrapped(d, f.typed, st(15), ImVec2(x, y), kit::kRed,
-                          "Some of your graphics settings take effect when the game starts, so it starts again when "
-                          "you finish (a few seconds).",
+                          TR("Some of your graphics settings take effect when the game starts, so it starts again when "
+                             "you finish (a few seconds)."),
                           w) +
              st(18);
       // Discord and Add to Steam, as King Kong's finish page.
@@ -1785,11 +1805,11 @@
         d->AddRect(c0, c1, kit::kBorder, 0, 0, st(2));
         DrawCardIcon(d, st, i, ImVec2(c0.x + st(20), c0.y + st(24)));
         d->AddText(f.ui_bold, st(24), ImVec2(c0.x + st(84), c0.y + st(18)), kit::kInk,
-                   i == 0 ? "Join our Discord" : steam_added_ ? "Added to Steam" : "Add to Steam");
+                   i == 0 ? TR("Join our Discord") : steam_added_ ? TR("Added to Steam") : TR("Add to Steam"));
         kit::Wrapped(d, f.typed, st(14), ImVec2(c0.x + st(84), c0.y + st(54)), kit::kInkFaint,
-                     i == 0 ? "News, help and the playtest's bug reports."
-                            : steam_added_ ? "Battlefield 1943 Reborn is in your Steam library."
-                                           : "Play it from your Steam library, with its artwork.",
+                     i == 0 ? TR("News, help and the playtest's bug reports.")
+                            : steam_added_ ? TR("Battlefield 1943 Reborn is in your Steam library.")
+                                           : TR("Play it from your Steam library, with its artwork."),
                      cw - st(100));
         if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clicked = i;
       }
@@ -1817,8 +1837,8 @@
 
   // Server browser (TekRantGaming, 10 Nov 2026: a server picked here joins straight after the game's hidden sign in, as King
   // Kong's chapter select starts its chapter): Join reserves it and starts the game (Join, pending_join_).
-  static constexpr const char* kHomeRows[] = {"PLAY", "SERVER BROWSER", "UNLOCKABLES", "SETTINGS", "UPDATE",
-                                              "REPORT AN ISSUE", "MORE FROM TRG STUDIOS", "QUIT"};
+  static constexpr const char* kHomeRows[] = {N_("PLAY"), N_("SERVER BROWSER"), N_("UNLOCKABLES"), N_("SETTINGS"), N_("UPDATE"),
+                                              N_("REPORT AN ISSUE"), N_("MORE FROM TRG STUDIOS"), N_("QUIT")};
   void HomePage(ImDrawList* d, ImGuiIO& io, Input in) {
     NotePage("home");
     UpdateTick();
@@ -1837,11 +1857,12 @@
       const auto servers = list_.servers();
       const ServerNotice notice = list_.notice();
       const bool up = list_.reachable() && !notice.active();
-      const std::string t = notice.active() ? "SERVERS CLOSED \xC2\xB7 " + Upper(notice.title)
-                            : up ? fmt::format("{} PLAYERS  /  {} {}", list_.players_online(), servers.size(),
-                                             servers.size() == 1 ? "SERVER ONLINE" : "SERVERS ONLINE")
-                        : !list_.asked() ? "CONNECTING"
-                               : "SERVERS NOT REACHABLE";
+      const std::string t = notice.active() ? TRF("SERVERS CLOSED \xC2\xB7 {}", Upper(notice.title))
+                            : up ? (servers.size() == 1
+                                        ? TRF("{} PLAYERS  /  {} SERVER ONLINE", list_.players_online(), servers.size())
+                                        : TRF("{} PLAYERS  /  {} SERVERS ONLINE", list_.players_online(), servers.size()))
+                        : !list_.asked() ? TR("CONNECTING")
+                               : TR("SERVERS NOT REACHABLE");
       const float tw = kit::SpacedWidth(f.typed, st(13), t, st(2));
       const float tx = st.P(1240, 0).x - tw, ty = st.P(0, 96).y;  // under the soldier's card
       d->AddCircleFilled(ImVec2(tx - st(14), ty + st(8)), st(4), up ? kit::kGreenBright : kit::kStamp);
@@ -1853,10 +1874,10 @@
     bool edit = false;
     {
       const std::string name = settings_.Get("player_name", "Soldier");
-      const std::string rank = "RANK " + std::to_string(Rank()) + " \xC2\xB7 " + Upper(kRanks[Rank() - 1]);
+      const std::string rank = TRF("RANK {} \xC2\xB7 {}", Rank(), Upper(TR(kRanks[Rank() - 1])));
       const std::string tag = clan::OwnTag();  // [TAG]Name (clan_tags.h)
       const float nw = std::max(clan::TaggedWidth(f.ui_bold, st(22), name, tag), kit::SpacedWidth(f.typed, st(13), rank, 0));
-      const std::vector<Cue> e = {{kit::Button::kBack, "Edit"}};
+      const std::vector<Cue> e = {{kit::Button::kBack, TR("Edit")}};
       const float ew = PromptsWidth(st, e, 14);
       const float w = st(12) + st(44) + st(14) + nw + st(18) + ew + st(10);
       const ImVec2 a(st.P(1240, 0).x - w, st.P(0, 24).y), b(st.P(1240, 0).x, st.P(0, 84).y);
@@ -1870,7 +1891,7 @@
       edit = edit_in.view;
     }
     // The column: the brand, BATTLEFIELD 1943 stencilled, REBORN in gold, a red rule.
-    kit::Spaced(d, f.typed, st(12), st.P(40, 46), kit::kKhakiDim, "PACIFIC THEATRE, 1943", st(3));
+    kit::Spaced(d, f.typed, st(12), st.P(40, 46), kit::kKhakiDim, TR("PACIFIC THEATRE, 1943"), st(3));
     Text(d, f.stencil, st(40), ImVec2(cx0 - st(2), st.P(0, 66).y), kit::kCream, "BATTLEFIELD 1943");
     kit::Spaced(d, f.stencil, st(26), st.P(40, 120), kit::kGold, "REBORN", st(12));
     d->AddRectFilled(st.P(40, 160), st.P(80, 164), kit::kStamp);
@@ -1898,13 +1919,13 @@
                   fmt::format("{:02d}", i + 1), st(1.5f));
       if (i == 0) {
         const float gw = kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter", ImVec2(cx0 + st(32), a.y + h * 0.5f), st(26));
-        kit::Spaced(d, f.ui_bold, st(32), ImVec2(cx0 + st(32) + gw + st(12), a.y + st(9)), kit::kCream, "PLAY", st(3));
+        kit::Spaced(d, f.ui_bold, st(32), ImVec2(cx0 + st(32) + gw + st(12), a.y + st(9)), kit::kCream, TR("PLAY"), st(3));
       } else {
         kit::Spaced(d, f.ui_bold, st(21), ImVec2(cx0 + st(32), a.y + st(10)),
-                    locked ? kit::kKhakiDim : sel ? kit::kCream : kit::kKhakiText, kHomeRows[i], st(2));
+                    locked ? kit::kKhakiDim : sel ? kit::kCream : kit::kKhakiText, TR(kHomeRows[i]), st(2));
       }
       std::string note;
-      if (locked) note = "COMING SOON";
+      if (locked) note = TR("COMING SOON");
       if (i == 4) note = UpdateNote();
       if (!note.empty())
         d->AddText(f.typed, st(11), ImVec2(cx1 - st(26) - kit::TextWidth(f.typed, st(11), note), a.y + h * 0.5f - st(6)),
@@ -1921,21 +1942,21 @@
       d->AddRectFilled(a, ImVec2(a.x + st(3), b.y), hover ? kit::kStamp : IM_COL32(201, 183, 122, 120));
       DrawCardIcon(d, st, i, ImVec2(a.x + st(12), a.y + st(7)));
       d->AddText(f.ui, st(19), ImVec2(a.x + st(66), a.y + st(5)), kit::kCream,
-                 i == 0 ? "Join our Discord" : steam_added_ ? "Added to Steam" : "Add to Steam");
+                 i == 0 ? TR("Join our Discord") : steam_added_ ? TR("Added to Steam") : TR("Add to Steam"));
       const kit::Button gb = i == 0 ? kit::Button::kX : kit::Button::kY;
       const float gw = kit::Glyph(d, PromptStyle(), gb, KeyFor(gb), ImVec2(a.x + st(66), a.y + st(41)), st(17));
       d->AddText(f.typed, st(12), ImVec2(a.x + st(72) + gw, a.y + st(34)), kit::kKhakiText,
-                 i == 0 ? "discord.gg/8eakYSvBZS" : steam_added_ ? "In your library" : "Shortcut, art, controller");
+                 i == 0 ? "discord.gg/8eakYSvBZS" : steam_added_ ? TR("In your library") : TR("Shortcut, art, controller"));
       if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !quit_popup_) card = i;
     }
-    Prompts(d, st, st.P(40, 720 - 24 - 34), {{kit::Button::kA, "SELECT"}, {kit::Button::kB, "QUIT"}}, in, 15);
+    Prompts(d, st, st.P(40, 720 - 24 - 34), {{kit::Button::kA, TR("SELECT")}, {kit::Button::kB, TR("QUIT")}}, in, 15);
     if (kit::WatermarkOn()) kit::Stamp(d, st.P(1240 - 130, 720 - 26 - 34), st.u, -6, 1.05f);
     CheckSteamOnce();
     if (SteamDialog(d, io, st, in)) return;
     if (quit_popup_) {
       bool yes = false;
-      if (Question(d, io, st, "QUIT THE GAME?", "Battlefield 1943 Reborn closes. Your settings are saved.", "Cancel", "Quit",
-                   in, yes)) {
+      if (Question(d, io, st, TR("QUIT THE GAME?"), TR("Battlefield 1943 Reborn closes. Your settings are saved."), TR("Cancel"),
+                   TR("Quit"), in, yes)) {
         quit_popup_ = false;
         REXLOG_INFO("BF launcher: quit {}", yes ? "chosen" : "cancelled");
         if (yes && quit_) quit_();
@@ -2120,8 +2141,8 @@
     }
     MenuBackdrop(d, sz, StageOf(io));  // the new look's backdrop
     d->AddRectFilled(ImVec2(0, 0), sz, IM_COL32(12, 14, 11, 186));
-    kit::Spaced(d, f.typed, st(12), st.P(40, 46), kit::kKhakiDim, "JOIN MATCH WITH FRIENDS", st(3));
-    Text(d, f.stencil, st(40), ImVec2(st.P(40, 0).x - st(2), st.P(0, 66).y), kit::kCream, "PLAYERS ONLINE");
+    kit::Spaced(d, f.typed, st(12), st.P(40, 46), kit::kKhakiDim, TR("JOIN MATCH WITH FRIENDS"), st(3));
+    Text(d, f.stencil, st(40), ImVec2(st.P(40, 0).x - st(2), st.P(0, 66).y), kit::kCream, TR("PLAYERS ONLINE"));
     d->AddRectFilled(st.P(40, 120), st.P(80, 124), kit::kStamp);
     std::vector<FriendRow> rows;
     bool ok = false, answered = false;
@@ -2138,8 +2159,9 @@
     }
     fr_row_ = std::clamp(fr_row_, 0, std::max(0, n - 1));
     kit::Spaced(d, f.typed, st(14), st.P(40, 140), kit::kKhakiText,
-                !answered ? "ASKING THE SERVERS..." : !ok ? "THE SERVERS ARE NOT REACHABLE"
-                : n == 0 ? "NOBODY ELSE IS SIGNED IN RIGHT NOW" : fmt::format("{} {} SIGNED IN", n, n == 1 ? "PLAYER" : "PLAYERS"),
+                !answered ? TR("ASKING THE SERVERS...") : !ok ? TR("THE SERVERS ARE NOT REACHABLE")
+                : n == 0 ? TR("NOBODY ELSE IS SIGNED IN RIGHT NOW")
+                : n == 1 ? TRF("{} PLAYER SIGNED IN", n) : TRF("{} PLAYERS SIGNED IN", n),
                 st(2));
     const float x0 = st.P(40, 0).x, x1 = st.P(1240, 0).x;
     float y = st.P(0, 176).y;
@@ -2155,14 +2177,14 @@
       if (sel) d->AddRectFilled(a, ImVec2(a.x + st(4), b.y), kit::kStamp);
       clan::DrawTagged(d, f.ui_bold, st(21), ImVec2(a.x + st(24), a.y + st(10)), sel ? kit::kCream : kit::kKhakiText, r.name,
                        clan::TagOf(r.name), kit::kGold);
-      const std::string where = r.gid.empty() ? (r.server.empty() ? "IN THE MENUS" : Upper(r.server))  // a private match
+      const std::string where = r.gid.empty() ? (r.server.empty() ? std::string(TR("IN THE MENUS")) : Upper(r.server))  // a private match
                                               : Upper(r.server) + (r.map.empty() ? "" : "  /  " + Upper(r.map));
       d->AddText(f.typed, st(15), ImVec2(b.x - st(24) - kit::TextWidth(f.typed, st(15), where), a.y + st(15)),
                  r.gid.empty() ? kit::kKhakiDim : kit::kKhakiText, where.c_str());
       y += st(54);
     }
     Input cue = in;
-    Prompts(d, st, st.P(40, 720 - 24 - 34), {{kit::Button::kA, "JOIN"}, {kit::Button::kB, "BACK"}}, cue, 15);
+    Prompts(d, st, st.P(40, 720 - 24 - 34), {{kit::Button::kA, TR("JOIN")}, {kit::Button::kB, TR("BACK")}}, cue, 15);
     if ((in.accept || cue.accept) && n) clicked = fr_row_;  // the strips' clicks too (issue 19)
     if (clicked >= 0 && clicked < n && !rows[size_t(clicked)].gid.empty()) {
       for (const auto& sv : list_.servers())
@@ -2215,8 +2237,8 @@
     }
     // Over the match, darkened (as the pause).
     d->AddRectFilled(ImVec2(0, 0), sz, IM_COL32(8, 9, 7, 214));
-    kit::Spaced(d, f.typed, st(12), st.P(40, 46), kit::kKhakiDim, Upper(joining_.empty() ? "THIS SERVER" : joining_), st(3));
-    Text(d, f.stencil, st(40), ImVec2(st.P(40, 0).x - st(2), st.P(0, 66).y), kit::kCream, "SCOREBOARD");
+    kit::Spaced(d, f.typed, st(12), st.P(40, 46), kit::kKhakiDim, Upper(joining_.empty() ? std::string(TR("THIS SERVER")) : joining_), st(3));
+    Text(d, f.stencil, st(40), ImVec2(st.P(40, 0).x - st(2), st.P(0, 66).y), kit::kCream, TR("SCOREBOARD"));
     d->AddRectFilled(st.P(40, 120), st.P(80, 124), kit::kStamp);
     std::vector<LbRow> rows;
     bool ok = false, answered = false;
@@ -2225,8 +2247,8 @@
       rows = sb_rows_, ok = sb_ok_, answered = sb_answered_;
     }
     kit::Spaced(d, f.typed, st(14), st.P(40, 140), kit::kKhakiText,
-                !answered ? "ASKING THE SERVER..." : !ok ? "THE SERVERS ARE NOT REACHABLE"
-                : fmt::format("{} {}", rows.size(), rows.size() == 1 ? "PLAYER" : "PLAYERS"), st(2));
+                !answered ? TR("ASKING THE SERVER...") : !ok ? TR("THE SERVERS ARE NOT REACHABLE")
+                : rows.size() == 1 ? TRF("{} PLAYER", rows.size()) : TRF("{} PLAYERS", rows.size()), st(2));
     const std::string mine = settings_.Get("player_name", "");
     // A row cursor and each player's voice (voice_mute.h): a speaker lit while that player is heard, struck through
     // once muted; X (the keyboard's F), the prompt's strip or a click on the speaker mutes or unmutes the player under
@@ -2254,15 +2276,16 @@
     const float score_right = show_ping ? x1 - st(24) - ping::CellWidth(st(20)) - st(40) : x1 - st(24);
     if (n) {
       const float pc = x1 - st(24) - ping::CellWidth(st(20)) * 0.5f;
+      const std::string ping_word = TR("PING"), score_word = TR("SCORE");
       if (show_ping)
-        kit::Spaced(d, f.typed, st(11), ImVec2(pc - kit::SpacedWidth(f.typed, st(11), "PING", st(2)) * 0.5f, st.P(0, 156).y),
-                    kit::kKhakiDim, "PING", st(2));
-      kit::Spaced(d, f.typed, st(11), ImVec2(score_right - kit::SpacedWidth(f.typed, st(11), "SCORE", st(2)), st.P(0, 156).y),
-                  kit::kKhakiDim, "SCORE", st(2));
+        kit::Spaced(d, f.typed, st(11), ImVec2(pc - kit::SpacedWidth(f.typed, st(11), ping_word, st(2)) * 0.5f, st.P(0, 156).y),
+                    kit::kKhakiDim, ping_word, st(2));
+      kit::Spaced(d, f.typed, st(11), ImVec2(score_right - kit::SpacedWidth(f.typed, st(11), score_word, st(2)), st.P(0, 156).y),
+                  kit::kKhakiDim, score_word, st(2));
     }
     const double now = ImGui::GetTime();
     if (n > shown) {  // which rows these are, by the column words
-      const std::string range = fmt::format("{}-{} OF {}", sb_scroll_ + 1, std::min(n, sb_scroll_ + shown), n);
+      const std::string range = TRF("{}-{} OF {}", sb_scroll_ + 1, std::min(n, sb_scroll_ + shown), n);
       kit::Spaced(d, f.typed, st(11), ImVec2(x0 + st(24), st.P(0, 156).y), kit::kKhakiDim, range, st(2));
     }
     for (int i = sb_scroll_; i < n && i < sb_scroll_ + shown; ++i) {
@@ -2288,7 +2311,7 @@
       clan::DrawTagged(d, f.ui_bold, st(19), ImVec2(x0 + st(98), y + st(8)), ink, r.name, r.tag, kit::kGold);
       if (!me && voice == mute::Voice::kMuted) {
         const float nx = x0 + st(98) + clan::TaggedWidth(f.ui_bold, st(19), r.name, r.tag) + st(14);
-        kit::Spaced(d, f.typed, st(12), ImVec2(nx, y + st(14)), kit::kStamp, "MUTED", st(2));
+        kit::Spaced(d, f.typed, st(12), ImVec2(nx, y + st(14)), kit::kStamp, TR("MUTED"), st(2));
       }
       const std::string sc = std::to_string(r.score);
       d->AddText(f.typed, st(16), ImVec2(score_right - kit::TextWidth(f.typed, st(16), sc), y + st(10)), ink, sc.c_str());
@@ -2303,8 +2326,8 @@
     const bool muted_now = can_mute && comms::Muted(rows[size_t(sb_row_)].name);
     Input cue = in;
     std::vector<Cue> cues;
-    if (can_mute) cues.push_back({kit::Button::kX, muted_now ? "UNMUTE" : "MUTE"});
-    cues.push_back({kit::Button::kB, "BACK"});
+    if (can_mute) cues.push_back({kit::Button::kX, muted_now ? TR("UNMUTE") : TR("MUTE")});
+    cues.push_back({kit::Button::kB, TR("BACK")});
     Prompts(d, st, st.P(40, 720 - 24 - 34), cues, cue, 15);
     if (can_mute && (in.x || cue.x)) toggled = sb_row_;
     if (toggled >= 0 && toggled < n && !(rows[size_t(toggled)].name == mine && !mine.empty())) {
@@ -2319,7 +2342,7 @@
   // join it with Direct connect and the address the pause copies. It ends when the player leaves the match (back on
   // our main menu) or quits the game.
   static constexpr const char* kPmMapKeys[] = {"wake", "guadalcanal", "iwo", "coral"};
-  static constexpr const char* kPmMapNames[] = {"WAKE ISLAND", "GUADALCANAL", "IWO JIMA", "CORAL SEA", "ALL FOUR IN TURN"};
+  static constexpr const char* kPmMapNames[] = {"WAKE ISLAND", "GUADALCANAL", "IWO JIMA", "CORAL SEA", N_("ALL FOUR IN TURN")};
   static constexpr const char* kPmMapTitles[] = {"Wake Island", "Guadalcanal", "Iwo Jima", "Coral Sea"};
   // 13 Nov 2026: Network type (Online, or LAN: the match's own backend, this network's players, no internet).
   // Later that day: the match's name, whether the server browser shows it, and the router port as a box to tick
@@ -2350,7 +2373,7 @@
   static constexpr const char* kPmTypeNames[] = {"CLASSIC", "NIGHT OPS", "DAYBREAK"};
   // The game modes. Each map has one in the game's data (its level holds that mode's objects and no other's: Wake
   // Island, Guadalcanal and Iwo Jima Conquest, Coral Sea Air Superiority), so the mode chooses the maps that play it.
-  static constexpr const char* kPmModeNames[] = {"CONQUEST", "AIR SUPERIORITY", "ALL MODES"};
+  static constexpr const char* kPmModeNames[] = {N_("CONQUEST"), N_("AIR SUPERIORITY"), N_("ALL MODES")};
   static bool PmMapInMode(int mode, int map) { return mode == 2 || (mode == 0 ? map < 3 : map == 3); }
   // 27 Nov 2026, as the server manager's "Tickets, each team": Auto first (0: the map's own scaled to the match's size,
   // match_rules.cpp AutoTickets: 130 at 24, 175 at 32, 345 at 64), then the map's own (-1: 130, Coral Sea 100, whatever
@@ -2378,7 +2401,7 @@
   int pm_time_limit_ = 0;      // minutes; 0: none, the round ends on tickets only
   bool pm_storm_ = false;      // the dynamic storm
   int pm_storm_type_ = 0;      // D224: kPmStormTypeNames
-  static constexpr const char* kPmStormTypeNames[] = {"STORM", "HURRICANE"};
+  static constexpr const char* kPmStormTypeNames[] = {N_("STORM"), N_("HURRICANE")};
   bool pm_maps_view_ = false;  // the rail shows the rotation's rows
   // The rail scrolls when its rows are more than it holds: the selection kept in view, the wheel over it.
   float pm_scroll_ = 0;
@@ -2435,7 +2458,7 @@
   std::string PmHeadline() const {
     const std::vector<int> maps = PmMatchMaps();
     if (maps.size() == 1) return kPmMapNames[maps[0]];
-    return fmt::format("{} MAPS IN TURN", maps.size());
+    return TRF("{} MAPS IN TURN", maps.size());
   }
   // The first map of the chosen mode at or after `from`, going `step` (1 or -1).
   int PmMapOfMode(int from, int step) const {
@@ -2568,7 +2591,7 @@
   std::string PmSlideText(int row) const {
     switch (row) {
       case kPmTime: return fmt::format("{:02d}:{:02d}", int(pm_time_), int(std::lround(pm_time_ * 60.0f)) % 60);
-      case kPmDayLen: return pm_daylen_ == 0 ? std::string("STILL") : fmt::format("{} MIN", pm_daylen_);
+      case kPmDayLen: return pm_daylen_ == 0 ? std::string(TR("STILL")) : TRF("{} MIN", pm_daylen_);
       case kPmCloudHeight: return fmt::format("{} M", pm_cloud_height_);
     }
     return fmt::format("{}%", int(PmSlideGet(row)));
@@ -2706,7 +2729,7 @@
         SavePrivateMatchChoices();
         SetEnv("BF_HOST_LAN_AT_START", "1"), SetEnv("BF_RESTARTED", "1");
         if (update::RestartSelf() && quit_) quit_();
-        else pm_error_ = "The game could not start again. Close it, start it again and host the LAN match first.";
+        else pm_error_ = TR("The game could not start again. Close it, start it again and host the LAN match first.");
         return;
       }
       UseOwnBackend("127.0.0.1");
@@ -2734,7 +2757,7 @@
     // another, this run cannot change: the server would start, and the host's join would have to start the game again,
     // which ends the server with it (the review of pull request 16). Said instead.
     if (!SetTickRate(pm_tick_)) {
-      pm_error_ = fmt::format("This run plays at {} Hz. To host at {} Hz, start the game again first.", TickRate(), pm_tick_);
+      pm_error_ = TRF("This run plays at {} Hz. To host at {} Hz, start the game again first.", TickRate(), pm_tick_);
       return;
     }
     // In everybody's browser only when Show in browser is on (as before 0.4.1: a custom match is joined by its address
@@ -2744,7 +2767,7 @@
     if (PmPortTyped()) {
       const int port = std::atoi(pm_port_text_.c_str());
       if (port < 1024 || port > 65535) {
-        pm_error_ = "The port is a number from 1024 to 65535 (18300 is the usual one).";
+        pm_error_ = TR("The port is a number from 1024 to 65535 (18300 is the usual one).");
         return;
       }
       o.port = uint16_t(port);
@@ -2753,7 +2776,7 @@
     pm_error_.clear();
     std::string why;
     if (!bf1943::StartPrivateMatch(o, &why)) {
-      pm_error_ = why;
+      pm_error_ = TR(why);
       return;
     }
     pm_hosting_ = true, pm_joining_ = false, pm_started_at_ = ImGui::GetTime(), pm_read_at_ = -100;
@@ -2827,101 +2850,101 @@
   // (Q and E) from tab to tab, Start (P) hosts online. Sizes are the Stage's (720 lines).
   static const char* PmTitle(int row) {
     switch (row) {
-      case kPmName: return "SERVER NAME";
-      case kPmPassText: return "PASSWORD";
-      case kPmType: return "SERVER TYPE";
-      case kPmSize: return "SERVER SIZE";
-      case kPmTickets: return "TICKETS";
-      case kPmTimeLimit: return "MATCH TIME";
-      case kPmBots: return "BOTS";
-      case kPmTick: return "TICK RATE";
-      case kPmListed: return "SHOW IN BROWSER";
+      case kPmName: return TR("SERVER NAME");
+      case kPmPassText: return TR("PASSWORD");
+      case kPmType: return TR("SERVER TYPE");
+      case kPmSize: return TR("SERVER SIZE");
+      case kPmTickets: return TR("TICKETS");
+      case kPmTimeLimit: return TR("MATCH TIME");
+      case kPmBots: return TR("BOTS");
+      case kPmTick: return TR("TICK RATE");
+      case kPmListed: return TR("SHOW IN BROWSER");
       case kPmUpnp: return "UPNP";
-      case kPmPort: return "PORT";
-      case kPmWeatherOn: return "WEATHER AND TIME";
-      case kPmTime: return "TIME OF DAY";
-      case kPmDayNight: return "TIME PASSES";
-      case kPmDayLen: return "A DAY LASTS";
-      case kPmCloud: return "CLOUD COVER";
-      case kPmRate: return "CLOUD CHANGE RATE";
-      case kPmCloudHeight: return "CLOUD HEIGHT";
-      case kPmWeather: return "WEATHER";
-      case kPmStorm: return "DYNAMIC STORM";
-      case kPmStormType: return "STORM TYPE";
-      case kPmWind: return "WIND";
-      case kPmFog: return "DISTANCE FOG";
-      case kPmGroundFog: return "GROUND FOG";
+      case kPmPort: return TR("PORT");
+      case kPmWeatherOn: return TR("WEATHER AND TIME");
+      case kPmTime: return TR("TIME OF DAY");
+      case kPmDayNight: return TR("TIME PASSES");
+      case kPmDayLen: return TR("A DAY LASTS");
+      case kPmCloud: return TR("CLOUD COVER");
+      case kPmRate: return TR("CLOUD CHANGE RATE");
+      case kPmCloudHeight: return TR("CLOUD HEIGHT");
+      case kPmWeather: return TR("WEATHER");
+      case kPmStorm: return TR("DYNAMIC STORM");
+      case kPmStormType: return TR("STORM TYPE");
+      case kPmWind: return TR("WIND");
+      case kPmFog: return TR("DISTANCE FOG");
+      case kPmGroundFog: return TR("GROUND FOG");
     }
     return "";
   }
   static const char* PmAbout(int row) {
     switch (row) {
       case kPmName:
-        return "The match's name in the server browser. Type it with the keyboard, or A for the on screen keys; left empty it is "
-               "your name's match. On a controller, right moves over to the Levels.";
+        return TR("The match's name in the server browser. Type it with the keyboard, or A for the on screen keys; left empty it is "
+                  "your name's match. On a controller, right moves over to the Levels.");
       case kPmPassText:
-        return "The password players type to join: up to 24 letters, digits or signs, no spaces. Empty, anybody who sees the "
-               "match can join; the browser shows a padlock by a match with one. Y (F2) shows it.";
+        return TR("The password players type to join: up to 24 letters, digits or signs, no spaces. Empty, anybody who sees the "
+                  "match can join; the browser shows a padlock by a match with one. Y (F2) shows it.");
       case kPmType:
-        return "The match's type, as on our servers. Classic: the time and weather you set. Night Ops: 18:30 under the stars, "
-               "the clouds gather as the tickets fall and a storm rolls in for the end. Daybreak: sunrise at 06:10 and the same "
-               "building storm. Every round starts clear again; F9 still changes the weather for the round.";
+        return TR("The match's type, as on our servers. Classic: the time and weather you set. Night Ops: 18:30 under the stars, "
+                  "the clouds gather as the tickets fall and a storm rolls in for the end. Daybreak: sunrise at 06:10 and the same "
+                  "building storm. Every round starts clear again; F9 still changes the weather for the round.");
       case kPmSize:
-        return "How many players the match holds: 24 as in the original game, 32 as our servers by default, or 64. The bots fill "
-               "up to it and Auto tickets grow with it. Each player's game needs this version or later for 32 or 64.";
+        return TR("How many players the match holds: 24 as in the original game, 32 as our servers by default, or 64. The bots fill "
+                  "up to it and Auto tickets grow with it. Each player's game needs this version or later for 32 or 64.");
       case kPmTickets:
-        return "Each team's tickets at a round's start: a team loses one for each of its soldiers who dies, and more while the "
-               "other team holds most flags. Auto, as on our servers: the map's own (130, Coral Sea 100) grown with the "
-               "match's size, 175 at 32 and 345 at 64. The map's own keeps 130 whatever the size.";
+        return TR("Each team's tickets at a round's start: a team loses one for each of its soldiers who dies, and more while the "
+                  "other team holds most flags. Auto, as on our servers: the map's own (130, Coral Sea 100) grown with the "
+                  "match's size, 175 at 32 and 345 at 64. The map's own keeps 130 whatever the size.");
       case kPmTimeLimit:
-        return "How long a round lasts: when it is up, the team with fewer tickets loses. Every player sees the time left over the "
-               "ticket bars. Off, a round ends only when a team has no tickets left.";
+        return TR("How long a round lasts: when it is up, the team with fewer tickets loses. Every player sees the time left over the "
+                  "ticket bars. Off, a round ends only when a team has no tickets left.");
       case kPmBots:
-        return "Computer players who fill the match, half on each side, up to its size: they take flags, drive, fly and fight "
-               "like players and keep out of everybody's stats. A player who joins takes a bot's place (two places are always "
-               "kept free). They sit out Coral Sea.";
+        return TR("Computer players who fill the match, half on each side, up to its size: they take flags, drive, fly and fight "
+                  "like players and keep out of everybody's stats. A player who joins takes a bot's place (two places are always "
+                  "kept free). They sit out Coral Sea.");
       case kPmTick:
-        return "How many times a second the match is simulated. 60 is the default; 30 is the original game's and asks less of your "
-               "PC and of every player's connection. A player's game takes the match's rate when it joins.";
+        return TR("How many times a second the match is simulated. 60 is the default; 30 is the original game's and asks less of your "
+                  "PC and of every player's connection. A player's game takes the match's rate when it joins.");
       case kPmListed:
-        return "Online matches. Yes: everybody sees your match on the server browser's Community tab and can join. No: only friends "
-               "you give the address to (Direct connect). A LAN match is always found by the PCs of your network.";
+        return TR("Online matches. Yes: everybody sees your match on the server browser's Community tab and can join. No: only friends "
+                  "you give the address to (Direct connect). A LAN match is always found by the PCs of your network.");
       case kPmUpnp:
-        return "Online matches. On, your router is asked to open the match's port and the port is chosen for you. Off, you open the "
-               "port below on your router yourself.";
+        return TR("Online matches. On, your router is asked to open the match's port and the port is chosen for you. Off, you open the "
+                  "port below on your router yourself.");
       case kPmPort:
-        return "The UDP port players reach your match on, when UPnP is off or the match is a LAN one: 18300 unless you want another. "
-               "For an Online match, open it on your router for friends outside your home. Type it, or A for the on screen keys.";
+        return TR("The UDP port players reach your match on, when UPnP is off or the match is a LAN one: 18300 unless you want another. "
+                  "For an Online match, open it on your router for friends outside your home. Type it, or A for the on screen keys.");
       case kPmWeatherOn:
-        return "Off: the map's usual afternoon, 16:00 and fair, and no Weather tab. On: a Weather tab appears beside Match with the "
-               "time of day, clouds, weather, wind and fog. F9 changes them while the match runs. Night Ops and Daybreak set "
-               "them by their own schedule.";
+        return TR("Off: the map's usual afternoon, 16:00 and fair, and no Weather tab. On: a Weather tab appears beside Match with the "
+                  "time of day, clouds, weather, wind and fog. F9 changes them while the match runs. Night Ops and Daybreak set "
+                  "them by their own schedule.");
       case kPmTime:
-        return "The hour the match starts at: left and right move the sun, or the moon at night, a quarter hour; drag it with the "
-               "mouse, or type it (18:30).";
+        return TR("The hour the match starts at: left and right move the sun, or the moon at night, a quarter hour; drag it with the "
+                  "mouse, or type it (18:30).");
       case kPmDayNight:
-        return "On, the match's clock runs: the sun goes over, then the moon, through dusk and night. Off, the time stands still at "
-               "the time of day above.";
+        return TR("On, the match's clock runs: the sun goes over, then the moon, through dusk and night. Off, the time stands still at "
+                  "the time of day above.");
       case kPmDayLen:
-        return "How many minutes a whole day and night take in the match while the time passes. Left and right, or type up to 1440.";
-      case kPmCloud: return "How much of the sky the clouds take, for players who chose the volumetric sky.";
-      case kPmRate: return "How fast the clouds form and dissolve. Lower is calmer and closer to real weather.";
+        return TR("How many minutes a whole day and night take in the match while the time passes. Left and right, or type up to 1440.");
+      case kPmCloud: return TR("How much of the sky the clouds take, for players who chose the volumetric sky.");
+      case kPmRate: return TR("How fast the clouds form and dissolve. Lower is calmer and closer to real weather.");
       case kPmCloudHeight:
-        return "How high over the sea the clouds begin, for players who chose the volumetric sky. Low, the planes fly through them "
-               "and can hide in them.";
+        return TR("How high over the sea the clouds begin, for players who chose the volumetric sky. Low, the planes fly through them "
+                  "and can hide in them.");
       case kPmWeather:
-        return "From fair to a storm: more and denser cloud, a greyer sky and less sun; from about half, mist and far rain shafts; a "
-               "little higher, rain; from about two thirds, lightning in the clouds.";
+        return TR("From fair to a storm: more and denser cloud, a greyer sky and less sun; from about half, mist and far rain shafts; a "
+                  "little higher, rain; from about two thirds, lightning in the clouds.");
       case kPmStorm:
-        return "On, the weather builds from the Weather setting to a full storm over each round and eases again (over the match time, "
-               "else over half an hour). The wind goes with it unless set apart.";
+        return TR("On, the weather builds from the Weather setting to a full storm over each round and eases again (over the match time, "
+                  "else over half an hour). The wind goes with it unless set apart.");
       case kPmStormType:
-        return "What the weather builds where it is strong: a thunderstorm (towering clouds, heavy rain and lightning over one "
-               "stretch of the map), or a hurricane (a calm eye, its wall and spiral rain bands). Both come in from the sea as the "
-               "weather rises and cover the map at 100%.";
-      case kPmWind: return "From calm to a gale: the stronger the wind, the further the rain leans. Follows the weather until set apart.";
-      case kPmFog: return "A haze that hides what is far: at 100% the sight is about a kilometre.";
-      case kPmGroundFog: return "A low layer of fog over the sea and the shore, in patches that drift.";
+        return TR("What the weather builds where it is strong: a thunderstorm (towering clouds, heavy rain and lightning over one "
+                  "stretch of the map), or a hurricane (a calm eye, its wall and spiral rain bands). Both come in from the sea as the "
+                  "weather rises and cover the map at 100%.");
+      case kPmWind: return TR("From calm to a gale: the stronger the wind, the further the rain leans. Follows the weather until set apart.");
+      case kPmFog: return TR("A haze that hides what is far: at 100% the sight is about a kilometre.");
+      case kPmGroundFog: return TR("A low layer of fog over the sea and the shore, in patches that drift.");
     }
     return "";
   }
@@ -2938,7 +2961,7 @@
   }
   const char* PmDayPart() const {
     const float s = PmSunHeight();
-    return s >= 0.25f ? "DAY" : s >= -0.05f ? (pm_time_ < 12 ? "DAWN" : "DUSK") : "NIGHT";
+    return s >= 0.25f ? TR("DAY") : s >= -0.05f ? (pm_time_ < 12 ? TR("DAWN") : TR("DUSK")) : TR("NIGHT");
   }
 
   void PrivateMatchPage(ImDrawList* d, ImGuiIO& io, Input in) {
@@ -2982,8 +3005,8 @@
       d->PopClipRect();
       d->AddRect(pa, pb, edge, 0, 0, 1.0f);
       const std::string chip = pm_tab_ == 1 ? fmt::format("{} \xC2\xB7 {} \xC2\xB7 {}", PmSlideText(kPmTime), PmDayPart(), kPmMapNames[pic])
-                                            : fmt::format("{} \xC2\xB7 {} \xC2\xB7 YOUR OWN SERVER", kPmMapNames[pic],
-                                                          pic == 3 ? "AIR SUPERIORITY" : "CONQUEST");
+                                            : TRF("{} \xC2\xB7 {} \xC2\xB7 YOUR OWN SERVER", kPmMapNames[pic],
+                                                  pic == 3 ? TR("AIR SUPERIORITY") : TR("CONQUEST"));
       const float cw = kit::SpacedWidth(f.ui_bold, st(9), chip, st(1));
       const ImVec2 c0(pa.x + st(14), pa.y + st(14)), c1(c0.x + cw + st(22), c0.y + st(22));
       d->AddRectFilled(c0, c1, kit::kStrip);
@@ -2995,8 +3018,8 @@
     if (pm_hosting_) {
       d->AddRectFilled(la, lb, rail);
       d->AddRect(la, lb, edge, 0, 0, 1.0f);
-      kit::Spaced(d, f.typed, st(8), ImVec2(la.x + st(18), la.y + st(14)), kit::kKhakiDim, "HOSTED ON THIS PC", st(2));
-      kit::GameText(d, kit::GameFont::kHeadline, st(24), ImVec2(la.x + st(18), la.y + st(28)), kit::kCream, "CUSTOM MATCH");
+      kit::Spaced(d, f.typed, st(8), ImVec2(la.x + st(18), la.y + st(14)), kit::kKhakiDim, TR("HOSTED ON THIS PC"), st(2));
+      kit::GameText(d, kit::GameFont::kHeadline, st(24), ImVec2(la.x + st(18), la.y + st(28)), kit::kCream, TR("CUSTOM MATCH"));
       kit::PaperArt(d, va, vb);
       PrivateMatchStarting(d, st, in, ImVec2(la.x, la.y + st(68)), lb, va, vb);
       return;
@@ -3005,33 +3028,33 @@
     // ---- the prompts first: a click on one is that button's press for the rest of the frame
     std::vector<Cue> cues;
     if (editing) {
-      cues = {{kit::Button::kA, "TYPE"}, {kit::Button::kX, "DELETE", "Backspace"}};
-      if (pm_edit_ == kPmPassText) cues.push_back({kit::Button::kY, pm_pass_shown_ ? "HIDE" : "SHOW", "F2"});
-      cues.push_back({kit::Button::kStart, "DONE", "", true});
-      cues.push_back({kit::Button::kB, "CANCEL"});
+      cues = {{kit::Button::kA, TR("TYPE")}, {kit::Button::kX, TR("DELETE"), "Backspace"}};
+      if (pm_edit_ == kPmPassText) cues.push_back({kit::Button::kY, pm_pass_shown_ ? TR("HIDE") : TR("SHOW"), "F2"});
+      cues.push_back({kit::Button::kStart, TR("DONE"), "", true});
+      cues.push_back({kit::Button::kB, TR("CANCEL")});
     } else {
       if (pm_col_ == 0) {
         const bool text_row = pm_row_ == kPmName || pm_row_ == kPmPassText || pm_row_ == kPmPort;
         // A slider's box is typed into, so a controller's A steps it as on the other rows (it opened a box only a
         // keyboard could fill).
         if (!text_row)
-          cues.push_back({kit::Button::kA, pm_tab_ == 1 && PmSlideRow(pm_row_) && device_ == Device::kKeyboard ? "TYPE IT" : "CHANGE"});
-        else if (device_ != Device::kKeyboard) cues.push_back({kit::Button::kA, "EDIT"});
-        if (pm_row_ == kPmPassText) cues.push_back({kit::Button::kY, pm_pass_shown_ ? "HIDE" : "SHOW", "F2"});
-        if (PmWeatherTab()) cues.push_back({kit::Button::kLB, "MATCH / WEATHER"});
+          cues.push_back({kit::Button::kA, pm_tab_ == 1 && PmSlideRow(pm_row_) && device_ == Device::kKeyboard ? TR("TYPE IT") : TR("CHANGE")});
+        else if (device_ != Device::kKeyboard) cues.push_back({kit::Button::kA, TR("EDIT")});
+        if (pm_row_ == kPmPassText) cues.push_back({kit::Button::kY, pm_pass_shown_ ? TR("HIDE") : TR("SHOW"), "F2"});
+        if (PmWeatherTab()) cues.push_back({kit::Button::kLB, TR("MATCH / WEATHER")});
       } else if (pm_col_ == 1) {
         if (pm_lv_row_ >= 0 && PmMapInMode(pm_mode_, pm_lv_row_))
-          cues.push_back({kit::Button::kA, PmInOrder(pm_lv_row_) ? (n > 1 ? "TAKE OUT" : "THE ONLY MAP") : "ADD TO ROTATION"});
-        else if (pm_lv_row_ < 0) cues.push_back({kit::Button::kA, "CHANGE"});
+          cues.push_back({kit::Button::kA, PmInOrder(pm_lv_row_) ? (n > 1 ? TR("TAKE OUT") : TR("THE ONLY MAP")) : TR("ADD TO ROTATION")});
+        else if (pm_lv_row_ < 0) cues.push_back({kit::Button::kA, TR("CHANGE")});
       } else if (pm_rot_row_ < n) {
-        cues.push_back({kit::Button::kA, pm_grab_ ? "PUT DOWN" : "MOVE"});
-        if (n > 1 && !pm_grab_) cues.push_back({kit::Button::kX, "TAKE OUT"});
+        cues.push_back({kit::Button::kA, pm_grab_ ? TR("PUT DOWN") : TR("MOVE")});
+        if (n > 1 && !pm_grab_) cues.push_back({kit::Button::kX, TR("TAKE OUT")});
       } else {
-        cues.push_back({kit::Button::kA, pm_rot_row_ == n ? "HOST ONLINE" : "HOST ON LAN"});
+        cues.push_back({kit::Button::kA, pm_rot_row_ == n ? TR("HOST ONLINE") : TR("HOST ON LAN")});
       }
-      cues.push_back({kit::Button::kBack, "COLUMNS"});
-      cues.push_back({kit::Button::kStart, "HOST ONLINE", "", true});
-      cues.push_back({kit::Button::kB, pm_grab_ ? "PUT DOWN" : pm_col_ != 0 ? "SETTINGS" : pm_tab_ == 1 ? "MATCH" : "BACK"});
+      cues.push_back({kit::Button::kBack, TR("COLUMNS")});
+      cues.push_back({kit::Button::kStart, TR("HOST ONLINE"), "", true});
+      cues.push_back({kit::Button::kB, pm_grab_ ? TR("PUT DOWN") : pm_col_ != 0 ? TR("SETTINGS") : pm_tab_ == 1 ? TR("MATCH") : TR("BACK")});
     }
     Prompts(d, st, st.P(48, 662), cues, in, 15);
     // F2 (the keyboard's Y here: R types a letter) shows or hides the password.
@@ -3294,7 +3317,7 @@
         kit::Spaced(d, f.typed, st(7.5f), ImVec2(t0.x + st(14), t0.y + st(20)), on ? kit::kInkSection : kit::kKhakiDim,
                     t ? "02" : "01", st(1.5f));
         kit::GameText(d, kit::GameFont::kHeadlineMedium, st(19), ImVec2(t0.x + st(36), t0.y + st(14)), on ? kit::kInk : kit::kCream,
-                      t ? "WEATHER" : "MATCH");
+                      t ? TR("WEATHER") : TR("MATCH"));
         if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !editing && !on) set_tab(t);
       }
     }
@@ -3307,7 +3330,7 @@
       const ImVec2 s0(at_right - sw, mid - sh2 * 0.5f), s1(at_right, mid + sh2 * 0.5f);
       d->AddRectFilled(s0, s1, on ? kit::kGreen : IM_COL32(120, 116, 100, 140), sh2 * 0.5f);
       d->AddCircleFilled(ImVec2(on ? s1.x - sh2 * 0.5f : s0.x + sh2 * 0.5f, mid), sh2 * 0.5f - st(2), kit::kCream, 20);
-      const std::string said = on ? "ON" : "OFF";
+      const std::string said = on ? TR("ON") : TR("OFF");
       const float tw = kit::SpacedWidth(f.typed, st(7.5f), said, st(1.5f));
       kit::Spaced(d, f.typed, st(7.5f), ImVec2(s0.x - st(8) - tw, mid - st(5)), sel ? kit::kInkSection : kit::kKhakiDim, said, st(1.5f));
       return s0.x - st(8) - tw;
@@ -3377,7 +3400,7 @@
         const bool sel = row_frame(i, h);
         const float mid = y + (i == kPmName || i == kPmPassText ? st(15) : i == kPmWeatherOn ? st(16) : h * 0.5f);
         if (i == kPmPort) {
-          kit::Spaced(d, f.typed, st(8), ImVec2(la.x + st(38), mid - st(5)), sel ? kit::kInk : kit::kKhaki, "PORT", st(2));
+          kit::Spaced(d, f.typed, st(8), ImVec2(la.x + st(38), mid - st(5)), sel ? kit::kInk : kit::kKhaki, TR("PORT"), st(2));
           value_box(pm_port_text_ + (sel ? caret : ""), right, mid, sel, false, false);
           y += h;
           continue;
@@ -3395,7 +3418,7 @@
             shown = !pm_name_.empty() ? pm_name_ + (sel ? caret : "") : sel ? caret : me.empty() ? "Custom match" : me + "'s match";
           } else {
             hint = pm_pass_.empty() && !sel;
-            shown = hint ? std::string("None: anybody can join") : PmPassShown(pm_pass_) + (sel ? caret : "");
+            shown = hint ? std::string(TR("None: anybody can join")) : PmPassShown(pm_pass_) + (sel ? caret : "");
           }
           d->PushClipRect(f0, f1, true);
           d->AddText(f.ui_bold, st(11), ImVec2(f0.x + st(8), f0.y + (f1.y - f0.y - st(11) * 1.45f) * 0.5f),
@@ -3403,17 +3426,19 @@
           d->PopClipRect();
         } else if (i == kPmType || i == kPmSize) {
           std::string v = i == kPmType ? std::string(pm_event_ == 1 ? "NIGHT OPS \xC2\xB7 18:30" : pm_event_ == 2 ? "DAYBREAK \xC2\xB7 06:10" : "CLASSIC")
-                                       : std::to_string(pm_size_) + (pm_size_ == 24 ? " \xC2\xB7 ORIGINAL" : pm_size_ == 32 ? " \xC2\xB7 DEFAULT" : "");
+                                       : pm_size_ == 24 ? TRF("{} \xC2\xB7 ORIGINAL", pm_size_)
+                                       : pm_size_ == 32 ? TRF("{} \xC2\xB7 DEFAULT", pm_size_)
+                                                        : std::to_string(pm_size_);
           if (sel) v = "<  " + v + "  >";
           const float vw = kit::SpacedWidth(f.typed, st(7.5f), v, st(1.5f));
           kit::Spaced(d, f.typed, st(7.5f), ImVec2(right - vw, mid - st(5)), sel ? kit::kInk : kit::kKhaki, v, st(1.5f));
-          if (i == kPmSize) unit_text("PLAYERS", right - vw - st(12), mid, sel);
+          if (i == kPmSize) unit_text(TR("PLAYERS"), right - vw - st(12), mid, sel);
         } else if (i == kPmTickets) {
           const int own = pm_mode_ == 1 ? 100 : 130;
-          const float u0 = unit_text(pm_tickets_ > 0 ? "A TEAM" : pm_tickets_ == 0 ? (pm_mode_ == 2 ? "AUTO \xC2\xB7 EACH MAP" : "AUTO \xC2\xB7 A TEAM")
-                                                     : pm_mode_ == 2 ? "EACH MAP'S" : "MAP'S OWN", right, mid, sel);
+          const float u0 = unit_text(pm_tickets_ > 0 ? TR("A TEAM") : pm_tickets_ == 0 ? (pm_mode_ == 2 ? TR("AUTO \xC2\xB7 EACH MAP") : TR("AUTO \xC2\xB7 A TEAM"))
+                                                     : pm_mode_ == 2 ? TR("EACH MAP'S") : TR("MAP'S OWN"), right, mid, sel);
           const float b0 = value_box(pm_tickets_ > 0 ? std::to_string(pm_tickets_)
-                                     : pm_mode_ == 2 ? std::string(pm_tickets_ == 0 ? "AUTO" : "OWN")
+                                     : pm_mode_ == 2 ? std::string(pm_tickets_ == 0 ? TR("AUTO") : TR("OWN"))
                                      : std::to_string(pm_tickets_ == 0 ? PmAutoTickets(own) : own),
                                      u0 - st(8), mid, sel, false, false);
           const int at = PmTicketAt(pm_tickets_);
@@ -3423,28 +3448,28 @@
             if (pick != pm_tickets_) pm_tickets_ = pick, SavePrivateMatchChoices();
           }
         } else if (i == kPmTimeLimit) {
-          value_box(pm_time_limit_ ? fmt::format("{} MIN", pm_time_limit_) : std::string("OFF"), right, mid, sel, false, false);
-          if (!pm_time_limit_) unit_text("TICKETS ONLY", right - st(60), mid, sel);
+          value_box(pm_time_limit_ ? TRF("{} MIN", pm_time_limit_) : std::string(TR("OFF")), right, mid, sel, false, false);
+          if (!pm_time_limit_) unit_text(TR("TICKETS ONLY"), right - st(60), mid, sel);
         } else if (i == kPmBots) {
-          const float u0 = unit_text(pm_bots_ ? fmt::format("{} A SIDE", (pm_bots_ + 1) / 2) : std::string("NONE"), right, mid, sel);
+          const float u0 = unit_text(pm_bots_ ? TRF("{} A SIDE", (pm_bots_ + 1) / 2) : std::string(TR("NONE")), right, mid, sel);
           const float b0 = value_box(std::to_string(pm_bots_), u0 - st(8), mid, sel, false, false);
           const float s = track(i, float(pm_bots_) / float(pm_size_), b0 - st(118), b0 - st(12), mid, sel, false);
           if (s >= 0 && int(std::lround(s * pm_size_)) != pm_bots_) pm_bots_ = int(std::lround(s * pm_size_)), SavePrivateMatchChoices();
         } else if (i == kPmTick) {
-          std::string v = std::to_string(pm_tick_) + (pm_tick_ == 60 ? " HZ \xC2\xB7 DEFAULT" : " HZ \xC2\xB7 ORIGINAL");
+          std::string v = pm_tick_ == 60 ? TRF("{} HZ \xC2\xB7 DEFAULT", pm_tick_) : TRF("{} HZ \xC2\xB7 ORIGINAL", pm_tick_);
           if (sel) v = "<  " + v + "  >";
           const float vw = kit::SpacedWidth(f.typed, st(7.5f), v, st(1.5f));
           kit::Spaced(d, f.typed, st(7.5f), ImVec2(right - vw, mid - st(5)), sel ? kit::kInk : kit::kKhaki, v, st(1.5f));
         } else if (i == kPmListed) {
           const float x = draw_switch(pm_listed_, mid, sel, right);
-          unit_text("ONLINE ONLY", x - st(12), mid, sel);
+          unit_text(TR("ONLINE ONLY"), x - st(12), mid, sel);
         } else if (i == kPmUpnp) {
-          const float b0 = value_box(pm_upnp_ ? "PORT AUTO" : "PORT BELOW", right, mid, sel, true, false);
+          const float b0 = value_box(pm_upnp_ ? TR("PORT AUTO") : TR("PORT BELOW"), right, mid, sel, true, false);
           draw_switch(pm_upnp_, mid, sel, b0 - st(10));
         } else if (i == kPmWeatherOn) {
           kit::Spaced(d, f.typed, st(6.5f), ImVec2(la.x + st(38), mid + st(12)), sel ? kit::kInkSection : kit::kKhakiDim,
-                      pm_event_ ? (pm_event_ == 1 ? "SET BY NIGHT OPS' SCHEDULE" : "SET BY DAYBREAK'S SCHEDULE")
-                      : pm_weather_on_ ? "THE WEATHER TAB IS OPEN" : "ON ADDS A WEATHER TAB", st(1.5f));
+                      pm_event_ ? (pm_event_ == 1 ? TR("SET BY NIGHT OPS' SCHEDULE") : TR("SET BY DAYBREAK'S SCHEDULE"))
+                      : pm_weather_on_ ? TR("THE WEATHER TAB IS OPEN") : TR("ON ADDS A WEATHER TAB"), st(1.5f));
           draw_switch(PmWeatherTab(), y + h * 0.5f, sel, right);
         }
         y += h;
@@ -3467,7 +3492,7 @@
       d->AddText(f.ui_bold, st(30), t0, typing_time ? kit::kStamp : IM_COL32(244, 241, 230, 255), hour.c_str());
       const float hour_w = kit::TextWidth(f.ui_bold, st(30), hour);
       if (time_sel)
-        kit::Spaced(d, f.typed, st(6.5f), ImVec2(t0.x + hour_w + st(12), t0.y + st(16)), kit::kKhakiDim, "<  >  OR TYPE IT", st(1.5f));
+        kit::Spaced(d, f.typed, st(6.5f), ImVec2(t0.x + hour_w + st(12), t0.y + st(16)), kit::kKhakiDim, TR("<  >  OR TYPE IT"), st(1.5f));
       // Time passes, under the hour
       {
         const bool sel = pm_col_ == 0 && pm_row_ == kPmDayNight;
@@ -3478,7 +3503,7 @@
         d->AddRectFilled(w0, w1, pm_dn_ ? kit::kGreen : IM_COL32(120, 116, 100, 140), sh * 0.5f);
         d->AddCircleFilled(ImVec2(pm_dn_ ? w1.x - sh * 0.5f : w0.x + sh * 0.5f, mid), sh * 0.5f - st(2), kit::kCream, 20);
         kit::Spaced(d, f.typed, st(7.5f), ImVec2(w1.x + st(8), mid - st(5)), sel ? kit::kCream : kit::kKhaki,
-                    pm_dn_ ? "TIME PASSES" : "TIME PASSES \xC2\xB7 OFF", st(1.5f));
+                    pm_dn_ ? TR("TIME PASSES") : TR("TIME PASSES \xC2\xB7 OFF"), st(1.5f));
         if (!editing && ImGui::IsMouseHoveringRect(s0, s1)) {
           if (io.MouseDelta.x + io.MouseDelta.y != 0) pm_row_ = kPmDayNight, pm_col_ = 0;
           if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clicked = kPmDayNight, pm_col_ = 0;
@@ -3487,11 +3512,11 @@
       // A day lasts, at the right
       {
         const bool sel = pm_col_ == 0 && pm_row_ == kPmDayLen;
-        const std::string cap = "A DAY LASTS";
+        const std::string cap = TR("A DAY LASTS");
         const float cw = kit::SpacedWidth(f.typed, st(6.5f), cap, st(1.5f));
         kit::Spaced(d, f.typed, st(6.5f), ImVec2(p1.x - st(14) - cw, p0.y + st(12)), kit::kKhakiDim, cap, st(1.5f));
         const bool typing = pm_slide_edit_ == kPmDayLen;
-        const std::string v = typing ? pm_slide_text_ + caret : pm_dn_ ? PmSlideText(kPmDayLen) : std::string("STILL");
+        const std::string v = typing ? pm_slide_text_ + caret : pm_dn_ ? PmSlideText(kPmDayLen) : std::string(TR("STILL"));
         const float vw = std::max(st(62), kit::SpacedWidth(f.typed, st(7.5f), v, st(1.5f)) + st(14));
         const ImVec2 b0(p1.x - st(14) - vw, p0.y + st(24)), b1(p1.x - st(14), p0.y + st(42));
         d->AddRect(b0, b1, typing ? kit::kStamp : sel ? kit::kGreen : IM_COL32(241, 234, 211, pm_dn_ ? 90 : 40), 0, 0, sel ? st(1.5f) : 1.0f);
@@ -3563,7 +3588,7 @@
         if (i == kPmStorm) {
           draw_switch(pm_storm_, mid, sel, right);
         } else if (i == kPmStormType) {
-          std::string v = kPmStormTypeNames[pm_storm_type_];
+          std::string v = TR(kPmStormTypeNames[pm_storm_type_]);
           if (sel) v = "<  " + v + "  >";
           const float vw = kit::SpacedWidth(f.typed, st(7.5f), v, st(1.5f));
           kit::Spaced(d, f.typed, st(7.5f), ImVec2(right - vw, mid - st(5)), sel ? kit::kInk : kit::kKhaki, v, st(1.5f));
@@ -3572,7 +3597,7 @@
           const bool typing = pm_slide_edit_ == i;
           const float b0 = value_box(typing ? pm_slide_text_ + caret : PmSlideText(i), right, mid, sel, false, typing);
           const float tx1 = b0 - st(12), tx0 = b0 - st(118);
-          if (i == kPmWind && !pm_wind_manual_) unit_text("FOLLOWS WEATHER", tx0 - st(10), mid, sel);
+          if (i == kPmWind && !pm_wind_manual_) unit_text(TR("FOLLOWS WEATHER"), tx0 - st(10), mid, sel);
           const float share = (PmSlideGet(i) - s.lo) / (s.hi - s.lo);
           const float v = track(i, share, tx0, tx1, mid, sel, false);
           if (v >= 0) {
@@ -3602,7 +3627,7 @@
           d->AddRectFilled(ImVec2(s0.x, s1.y - st(3)), s1, kit::kGreenShadow);
         }
         d->AddRect(s0, s1, IM_COL32(241, 234, 211, on ? 0 : 50), 0, 0, 1.0f);
-        const std::string name = kPmModeNames[k];
+        const std::string name = TR(kPmModeNames[k]);
         const float nw = kit::GameTextWidth(kit::GameFont::kText, st(10.5f), name, st(0.5f));
         kit::GameText(d, kit::GameFont::kText, st(10.5f), ImVec2((s0.x + s1.x - nw) * 0.5f, s0.y + st(9)), on ? kit::kCream : kit::kKhaki, name,
                       st(0.5f));
@@ -3631,11 +3656,11 @@
       const ImU32 ink = !fits ? dim_ink : sel ? kit::kInk : kit::kCream;
       kit::GameText(d, kit::GameFont::kHeadlineMedium, st(16), ImVec2(t1.x + st(12), r0.y + st(10)), ink, kPmMapNames[m]);
       kit::Spaced(d, f.typed, st(6.5f), ImVec2(t1.x + st(12), r0.y + st(33)), !fits ? dim_ink : sel ? kit::kInkSection : kit::kKhakiDim,
-                  m == 3 ? "AIR SUPERIORITY" : "CONQUEST", st(1.5f));
+                  m == 3 ? TR("AIR SUPERIORITY") : TR("CONQUEST"), st(1.5f));
       std::string end;
-      if (!fits) end = m == 3 ? "AIR SUP. ONLY" : "CONQUEST ONLY";
-      else if (in_rot) end = fmt::format("IN THE ROTATION \xC2\xB7 {}", int(std::find(pm_order_.begin(), pm_order_.end(), m) - pm_order_.begin()) + 1);
-      else if (sel) end = "ADD";
+      if (!fits) end = m == 3 ? TR("AIR SUP. ONLY") : TR("CONQUEST ONLY");
+      else if (in_rot) end = TRF("IN THE ROTATION \xC2\xB7 {}", int(std::find(pm_order_.begin(), pm_order_.end(), m) - pm_order_.begin()) + 1);
+      else if (sel) end = TR("ADD");
       const float ew = kit::SpacedWidth(f.typed, st(7), end, st(1.5f));
       const float mid = (r0.y + r1.y) * 0.5f;
       kit::Spaced(d, f.typed, st(7), ImVec2(r1.x - st(14) - ew, mid - st(4.5f)), !fits ? dim_ink : sel ? kit::kInkSection : kit::kKhaki, end,
@@ -3646,9 +3671,9 @@
     // ---- the right: the rotation in its order, Host online and Host on LAN
     d->AddRectFilled(ra, rb, rail);
     d->AddRect(ra, rb, edge, 0, 0, 1.0f);
-    kit::GameText(d, kit::GameFont::kHeadline, st(23), ImVec2(ra.x + st(16), ra.y + st(14)), kit::kCream, "ROTATION");
+    kit::GameText(d, kit::GameFont::kHeadline, st(23), ImVec2(ra.x + st(16), ra.y + st(14)), kit::kCream, TR("ROTATION"));
     {
-      const std::string cap = "IN TURN, THEN AGAIN";
+      const std::string cap = TR("IN TURN, THEN AGAIN");
       const float cw = kit::SpacedWidth(f.typed, st(7.5f), cap, st(2));
       kit::Spaced(d, f.typed, st(7.5f), ImVec2(rb.x - st(16) - cw, ra.y + st(22)), kit::kKhakiDim, cap, st(2));
     }
@@ -3683,7 +3708,7 @@
                  IM_COL32(255, 255, 255, 255), num.c_str());
       kit::GameText(d, kit::GameFont::kHeadlineMedium, st(15), ImVec2(t1.x + st(12), r0.y + st(9)), sel ? kit::kInk : kit::kCream, kPmMapNames[m]);
       kit::Spaced(d, f.typed, st(6.5f), ImVec2(t1.x + st(12), r0.y + st(30)), sel ? kit::kInkSection : kit::kKhakiDim,
-                  m == 3 ? "AIR SUPERIORITY" : "CONQUEST", st(1.5f));
+                  m == 3 ? TR("AIR SUPERIORITY") : TR("CONQUEST"), st(1.5f));
       if (sel) {  // ▲ ▼ for the mouse, and what A does
         for (int a = 0; a < 2; ++a) {
           const ImVec2 b0 = a ? dn0 : up0, b1 = a ? dn1 : up1;
@@ -3695,7 +3720,7 @@
           if (a) d->AddTriangleFilled(ImVec2(c.x - s, c.y - s * 0.6f), ImVec2(c.x + s, c.y - s * 0.6f), ImVec2(c.x, c.y + s * 0.8f), IM_COL32(34, 36, 27, can ? 220 : 50));
           else d->AddTriangleFilled(ImVec2(c.x - s, c.y + s * 0.6f), ImVec2(c.x + s, c.y + s * 0.6f), ImVec2(c.x, c.y - s * 0.8f), IM_COL32(34, 36, 27, can ? 220 : 50));
         }
-        const std::string said = pm_grab_ ? "MOVING" : "";
+        const std::string said = pm_grab_ ? TR("MOVING") : "";
         if (!said.empty()) {
           const float w = kit::SpacedWidth(f.typed, st(7), said, st(1.5f));
           kit::Spaced(d, f.typed, st(7), ImVec2(up0.x - st(10) - w, (r0.y + r1.y) * 0.5f - st(4.5f)), kit::kGreen, said, st(1.5f));
@@ -3703,12 +3728,12 @@
       }
     }
     kit::Wrapped(d, f.ui, st(10.5f), ImVec2(ra.x + st(16), rb.y - st(36)), kit::kKhakiDim,
-                 n == 1 ? "One map: it plays round after round. Add more from the Levels to play them in turn."
-                        : "The match plays these top to bottom, the next after each round, then again from the top.",
+                 n == 1 ? TR("One map: it plays round after round. Add more from the Levels to play them in turn.")
+                        : TR("The match plays these top to bottom, the next after each round, then again from the top."),
                  rb.x - ra.x - st(32));
     {  // Host online, Host on LAN
       const bool sel_o = pm_col_ == 2 && pm_rot_row_ == n, sel_l = pm_col_ == 2 && pm_rot_row_ == n + 1;
-      if (GreenButton(d, st, o0, o1, kit::Button::kStart, "HOST ONLINE") && !editing) {
+      if (GreenButton(d, st, o0, o1, kit::Button::kStart, TR("HOST ONLINE")) && !editing) {
         host(false);
         return;
       }
@@ -3716,7 +3741,7 @@
       const bool over = ImGui::IsMouseHoveringRect(h0, h1);
       d->AddRectFilled(h0, h1, over ? IM_COL32(34, 36, 30, 240) : IM_COL32(20, 20, 18, 235));
       d->AddRect(h0, h1, sel_l ? kit::kCream : IM_COL32(241, 234, 211, 40), 0, 0, sel_l ? st(1.5f) : 1.0f);
-      const std::string lan = "HOST ON LAN - NO INTERNET";  // (the game's lettering has no middle dot)
+      const std::string lan = TR("HOST ON LAN - NO INTERNET");  // (the game's lettering has no middle dot)
       const float cap = st(13), lw = kit::GameTextWidth(kit::GameFont::kText, cap, lan, st(1));
       kit::GameText(d, kit::GameFont::kText, cap, ImVec2((h0.x + h1.x - lw) * 0.5f, h0.y + (h1.y - h0.y - cap) * 0.5f), kit::kStripText, lan, st(1));
       if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !editing) {
@@ -3733,33 +3758,33 @@
         title = PmTitle(pm_row_), text = PmAbout(pm_row_);
       } else if (pm_col_ == 1) {
         if (pm_lv_row_ < 0) {
-          title = "GAME MODE";
-          text = "The kind of match. Each map has its own in the game: Conquest on Wake Island, Guadalcanal and Iwo Jima (take and hold the "
-                 "flags), Air Superiority on Coral Sea (fighters only). All modes: any of the four in one rotation.";
+          title = TR("GAME MODE");
+          text = TR("The kind of match. Each map has its own in the game: Conquest on Wake Island, Guadalcanal and Iwo Jima (take and hold the "
+                    "flags), Air Superiority on Coral Sea (fighters only). All modes: any of the four in one rotation.");
         } else {
           const int m = pm_lv_row_;
           title = kPmMapNames[m];
-          text = !PmMapInMode(pm_mode_, m) ? fmt::format("{}'s level holds {} only: choose that game mode, or All modes, to play it.",
-                                                         kPmMapTitles[m], m == 3 ? "Air Superiority" : "Conquest")
-                 : PmInOrder(m) ? fmt::format("{} plays {} in the rotation. A takes it out (the rotation keeps one map at least).",
-                                              kPmMapTitles[m], int(std::find(pm_order_.begin(), pm_order_.end(), m) - pm_order_.begin()) + 1)
-                                : fmt::format("{}: {}. A puts it at the end of the rotation; the match plays its maps in turn, the next "
-                                              "one after each round.", kPmMapTitles[m], m == 3 ? "Air Superiority" : "Conquest");
+          text = !PmMapInMode(pm_mode_, m) ? TRF("{}'s level holds {} only: choose that game mode, or All modes, to play it.",
+                                                 kPmMapTitles[m], m == 3 ? TR("Air Superiority") : TR("Conquest"))
+                 : PmInOrder(m) ? TRF("{} plays {} in the rotation. A takes it out (the rotation keeps one map at least).",
+                                      kPmMapTitles[m], int(std::find(pm_order_.begin(), pm_order_.end(), m) - pm_order_.begin()) + 1)
+                                : TRF("{}: {}. A puts it at the end of the rotation; the match plays its maps in turn, the next "
+                                      "one after each round.", kPmMapTitles[m], m == 3 ? TR("Air Superiority") : TR("Conquest"));
         }
       } else if (pm_rot_row_ < n) {
         title = kPmMapNames[pm_order_[size_t(pm_rot_row_)]];
-        text = pm_grab_ ? "Up and down move it in the order; A or B puts it down."
-                        : "A picks it up to move it in the order (or the arrows with the mouse); X (F) takes it out.";
+        text = pm_grab_ ? TR("Up and down move it in the order; A or B puts it down.")
+                        : TR("A picks it up to move it in the order (or the arrows with the mouse); X (F) takes it out.");
       } else if (pm_rot_row_ == n) {
-        title = "HOST ONLINE";
-        text = "Your PC runs the match's server while you play, and you join it. Friends join from the server browser, or with Direct "
-               "connect: the pause copies the address. The match ends when you leave it.";
+        title = TR("HOST ONLINE");
+        text = TR("Your PC runs the match's server while you play, and you join it. Friends join from the server browser, or with Direct "
+                  "connect: the pause copies the address. The match ends when you leave it.");
       } else {
-        title = "HOST ON LAN";
-        text = "For the PCs of your own network, with no internet needed: your PC answers the sign-in and the match list itself, and "
-               "the match is on their browser's LAN tab.";
+        title = TR("HOST ON LAN");
+        text = TR("For the PCs of your own network, with no internet needed: your PC answers the sign-in and the match list itself, and "
+                  "the match is on their browser's LAN tab.");
       }
-      kit::Spaced(d, f.typed, st(7.5f), ImVec2(ba.x + st(16), ba.y + st(9)), kit::kInkSection, "THE CHOSEN ROW", st(2));
+      kit::Spaced(d, f.typed, st(7.5f), ImVec2(ba.x + st(16), ba.y + st(9)), kit::kInkSection, TR("THE CHOSEN ROW"), st(2));
       kit::GameText(d, kit::GameFont::kHeadlineMedium, st(17), ImVec2(ba.x + st(16), ba.y + st(24)), kit::kInk, title);
       const bool error = !pm_error_.empty();
       const float tx = ba.x + st(250);
@@ -3804,7 +3829,7 @@
     d->AddRect(a, b, IM_COL32(241, 234, 211, 30), 0, 0, 1.0f);
     const float x = a.x + st(30), w = b.x - a.x - st(60);
     kit::GameText(d, kit::GameFont::kHeadlineMedium, st(19), ImVec2(x, a.y + st(18)), kit::kCream,
-                  name ? "SERVER NAME" : port ? "PORT" : "PASSWORD");
+                  name ? TR("SERVER NAME") : port ? TR("PORT") : TR("PASSWORD"));
     const ImVec2 n0(x, a.y + st(48)), n1(x + w, a.y + st(92));
     d->AddRectFilled(n0, n1, kit::kPaperLight);
     d->AddRect(n0, n1, kit::kGreen, 0, 0, st(3));
@@ -3820,17 +3845,17 @@
     d->PopClipRect();
     d->AddText(f.typed, st(12), ImVec2(n1.x - st(12) - count_w, n0.y + st(15)), kit::kInkFaint, count.c_str());
     kit::Spaced(d, f.typed, st(8), ImVec2(x, n1.y + st(9)), kit::kKhakiDim,
-                name   ? "UP TO 32 LETTERS, DIGITS, SPACES OR SIGNS. LEFT EMPTY, IT IS YOUR NAME'S MATCH."
-                : port ? "1024 TO 65535, THE DIGITS ONLY. 18300 UNLESS YOU WANT ANOTHER."
-                : pm_pass_shown_ ? "UP TO 24 LETTERS, DIGITS OR SIGNS, NO SPACES. Y HIDES IT."
-                                      : "UP TO 24 LETTERS, DIGITS OR SIGNS, NO SPACES. Y SHOWS IT.",
+                name   ? TR("UP TO 32 LETTERS, DIGITS, SPACES OR SIGNS. LEFT EMPTY, IT IS YOUR NAME'S MATCH.")
+                : port ? TR("1024 TO 65535, THE DIGITS ONLY. 18300 UNLESS YOU WANT ANOTHER.")
+                : pm_pass_shown_ ? TR("UP TO 24 LETTERS, DIGITS OR SIGNS, NO SPACES. Y HIDES IT.")
+                                      : TR("UP TO 24 LETTERS, DIGITS OR SIGNS, NO SPACES. Y SHOWS IT."),
                 st(1.5f));
     // The keys, as the soldier name's: their width is ten keys (36 each, 4.5 apart).
     const ImVec2 k0((a.x + b.x) * 0.5f - st(200), a.y + st(126));
     Input keys = k;
     if (k.start) keys.accept = false;  // Start is A too on this page: here it is Done only
     const int clicked = OnScreenKeys(d, st, k0, keys, pm_edit_key_, true, pm_edit_caps_, name,
-                                     "With a keyboard, just type: the keys close and the row takes it.");
+                                     TR("With a keyboard, just type: the keys close and the row takes it."));
     std::string& text = pm_edit_text_;
     if (clicked >= 0) {
       const OnKey& key = OnKeys(name)[size_t(clicked)];
@@ -3864,19 +3889,19 @@
     const bf1943::PrivateMatchStatus& status = pm_status_;
     const double t = ImGui::GetTime() - pm_started_at_;
     std::string error;
-    if (!status.running && t > 3) error = "Your server stopped. Its log: user\\private_match\\server.log.";
+    if (!status.running && t > 3) error = TR("Your server stopped. Its log: user\\private_match\\server.log.");
     else if (status.state == "no backend" && pm_lan_)
-      error = "The LAN match could not start its own services: another program on this PC already uses TCP 18241, 18246 "
-              "or 18250 (another match, or a test backend: the test launcher runs one). Close it and host again.";
-    else if (status.state == "no backend") error = "The main backend does not answer. Check your internet connection.";
+      error = TR("The LAN match could not start its own services: another program on this PC already uses TCP 18241, 18246 "
+                 "or 18250 (another match, or a test backend: the test launcher runs one). Close it and host again.");
+    else if (status.state == "no backend") error = TR("The main backend does not answer. Check your internet connection.");
     else if (status.state == "port in use")
-      error = fmt::format("UDP {} is in use on this PC: another server runs here.", status.port);
-    else if (status.state == "refused") error = "The main backend refused the match: " + status.why;
-    else if (t > 150) error = "Your server did not come up in time. Its log: user\\private_match\\server.log.";
-    std::vector<Cue> cues = {{kit::Button::kB, error.empty() ? "CANCEL" : "BACK"}};
+      error = TRF("UDP {} is in use on this PC: another server runs here.", status.port);
+    else if (status.state == "refused") error = TRF("The main backend refused the match: {}", status.why);
+    else if (t > 150) error = TR("Your server did not come up in time. Its log: user\\private_match\\server.log.");
+    std::vector<Cue> cues = {{kit::Button::kB, error.empty() ? TR("CANCEL") : TR("BACK")}};
     Prompts(d, st, st.P(48, 662), cues, in, 15);
     const bool registered = status.state == "registered";
-    static constexpr const char* kSteps[] = {"STARTING YOUR SERVER", "LOADING THE MAP", "JOINING YOUR MATCH"};
+    static constexpr const char* kSteps[] = {N_("STARTING YOUR SERVER"), N_("LOADING THE MAP"), N_("JOINING YOUR MATCH")};
     const int at = !status.running ? 0 : registered ? 2 : 1;
     const float h = st(41);
     for (int i = 0; i < 3; ++i) {
@@ -3897,14 +3922,14 @@
       }
       const float cap = st(16);
       kit::GameText(d, kit::GameFont::kHeadlineMedium, cap, ImVec2(r0.x + st(52), r0.y + (h - cap) * 0.5f),
-                    now ? kit::kInk : done ? kit::kKhaki : kit::kKhakiDim, kSteps[i]);
+                    now ? kit::kInk : done ? kit::kKhaki : kit::kKhakiDim, TR(kSteps[i]));
     }
     kit::Spaced(d, f.typed, st(9), ImVec2(band.x + st(20), band.y + st(14)), kit::kInkSection,
-                fmt::format("STARTING \xC2\xB7 {} S", int(t)), st(2));
+                TRF("STARTING \xC2\xB7 {} S", int(t)), st(2));
     kit::GameText(d, kit::GameFont::kHeadline, st(26), ImVec2(band.x + st(20), band.y + st(29)), kit::kInk,
                   PmHeadline());
     kit::Wrapped(d, f.ui, st(11), ImVec2(band.x + st(20), band.y + st(64)), error.empty() ? kit::kInkFaint : kit::kRed,
-                 error.empty() ? std::string("Your PC is starting the match's server. You join it as soon as it is up.") : error,
+                 error.empty() ? std::string(TR("Your PC is starting the match's server. You join it as soon as it is up.")) : error,
                  hb.x - band.x - st(40));
     if (in.back) {
       REXLOG_INFO("BF private match: {} on the starting page", error.empty() ? "cancelled" : "back after: " + error);
@@ -3926,20 +3951,22 @@
     d->AddRectFilled(ca, cb, IM_COL32(15, 17, 13, 222));
     d->AddRectFilled(ca, ImVec2(ca.x + 6 * u, cb.y), kit::kStamp);
     kit::Spaced(d, f.typed, 16 * u, ImVec2(ca.x + 30 * u, ca.y + 22 * u), kit::kKhakiDim,
-                fmt::format("HOSTED ON THIS PC  /  {} {}", st.players, st.players == 1 ? "PLAYER" : "PLAYERS"), 3 * u);
-    kit::Spaced(d, f.ui_bold, 30 * u, ImVec2(ca.x + 30 * u, ca.y + 48 * u), kit::kCream, "YOUR CUSTOM MATCH", 3 * u);
-    const std::string reach = st.reachable == "true"  ? "Friends outside your home can reach it."
-                              : st.reachable == "false" ? fmt::format("Friends outside your home cannot reach it yet: "
-                                                                      "open UDP {} on your router.", st.port)
-                                                        : "Friends on the internet need UDP " + std::to_string(st.port) +
-                                                              " open on your router (asked for you if you chose so).";
-    kit::Wrapped(d, f.typed, 19 * u, ImVec2(ca.x + 30 * u, ca.y + 96 * u), kit::kKhakiText,
-                 reach + " They join with Direct connect in the server browser.", w - 60 * u);
+                st.players == 1 ? TRF("HOSTED ON THIS PC  /  {} PLAYER", st.players)
+                                : TRF("HOSTED ON THIS PC  /  {} PLAYERS", st.players), 3 * u);
+    kit::Spaced(d, f.ui_bold, 30 * u, ImVec2(ca.x + 30 * u, ca.y + 48 * u), kit::kCream, TR("YOUR CUSTOM MATCH"), 3 * u);
+    const std::string reach =
+        st.reachable == "true"    ? std::string(TR("Friends outside your home can reach it. They join with Direct connect in "
+                                                    "the server browser."))
+        : st.reachable == "false" ? TRF("Friends outside your home cannot reach it yet: open UDP {} on your router. They join "
+                                        "with Direct connect in the server browser.", st.port)
+                                  : TRF("Friends on the internet need UDP {} open on your router (asked for you if you chose so). "
+                                        "They join with Direct connect in the server browser.", st.port);
+    kit::Wrapped(d, f.typed, 19 * u, ImVec2(ca.x + 30 * u, ca.y + 96 * u), kit::kKhakiText, reach, w - 60 * u);
     const float py = cb.y - 40 * u;
     const float gw = kit::Glyph(d, PromptStyle(), kit::Button::kY, "R", ImVec2(ca.x + 30 * u, py), 30 * u);
     const bool copied = ImGui::GetTime() - pm_copied_at_ < 3;
     kit::Spaced(d, f.ui_bold, 22 * u, ImVec2(ca.x + 42 * u + gw, py - 12 * u), copied ? kit::kGreenBright : kit::kKhakiText,
-                copied ? "ADDRESS COPIED: SEND IT TO YOUR FRIENDS" : "COPY THE ADDRESS FOR FRIENDS", 2 * u);
+                copied ? TR("ADDRESS COPIED: SEND IT TO YOUR FRIENDS") : TR("COPY THE ADDRESS FOR FRIENDS"), 2 * u);
   }
 
 #if defined(BF_DEV_TOOLS)
@@ -3999,19 +4026,19 @@
     bool online_ok = false;
     const std::string status = OnlineStatus(online_ok);
     const bool edit = MenuChrome(d, io, st, status, online_ok);
-    kit::Spaced(d, f.typed, st(10.5f), st.P(48, 91), kit::kKhakiDim, "FIELD MANUAL \xC2\xB7 THE TUTORIAL, THE CONTROLS, THE CREDITS", st(2));
-    kit::GameText(d, kit::GameFont::kHeadline, st(40), st.P(48, 105), kit::kCream, "HELP");
-    Prompts(d, st, st.P(48, 662), {{kit::Button::kA, "SELECT"}, {kit::Button::kB, "BACK"}}, in, 15);
+    kit::Spaced(d, f.typed, st(10.5f), st.P(48, 91), kit::kKhakiDim, TR("FIELD MANUAL \xC2\xB7 THE TUTORIAL, THE CONTROLS, THE CREDITS"), st(2));
+    kit::GameText(d, kit::GameFont::kHeadline, st(40), st.P(48, 105), kit::kCream, TR("HELP"));
+    Prompts(d, st, st.P(48, 662), {{kit::Button::kA, TR("SELECT")}, {kit::Button::kB, TR("BACK")}}, in, 15);
     MenuFoot(d, st);
-    static constexpr const char* kRows[] = {"TUTORIAL", "CONTROLS", "CREDITS"};
-    static constexpr const char* kNotes[] = {"THE GAME'S TRAINING GROUND", "EVERY BUTTON, EVERY SEAT", "WHO MADE IT"};
-    static constexpr const char* kButtons[] = {"START THE TUTORIAL", "SHOW THE CONTROLS", "ROLL THE CREDITS"};
+    static constexpr const char* kRows[] = {N_("TUTORIAL"), N_("CONTROLS"), N_("CREDITS")};
+    static constexpr const char* kNotes[] = {N_("THE GAME'S TRAINING GROUND"), N_("EVERY BUTTON, EVERY SEAT"), N_("WHO MADE IT")};
+    static constexpr const char* kButtons[] = {N_("START THE TUTORIAL"), N_("SHOW THE CONTROLS"), N_("ROLL THE CREDITS")};
     static constexpr const char* kAbout[] = {
-        "The game's own tutorial: its training ground on Wake Island, played offline at your own pace. Before the game "
-        "runs it starts the game first, then the tutorial.",
-        "What every button does, as the game sets it out: on foot, in vehicles and boats, and in planes, in your own "
-        "button style.",
-        "Who made Battlefield 1943 Reborn, the original game's makers, and the parts it is built with."};
+        N_("The game's own tutorial: its training ground on Wake Island, played offline at your own pace. Before the game "
+           "runs it starts the game first, then the tutorial."),
+        N_("What every button does, as the game sets it out: on foot, in vehicles and boats, and in planes, in your own "
+           "button style."),
+        N_("Who made Battlefield 1943 Reborn, the original game's makers, and the parts it is built with.")};
     const int count = 3;
     if (in.up) help_row_ = (help_row_ + count - 1) % count;
     if (in.down) help_row_ = (help_row_ + 1) % count;
@@ -4035,23 +4062,24 @@
       kit::Spaced(d, f.typed, st(10), ImVec2(a.x + st(24), a.y + h * 0.5f - st(5)), sel ? kit::kInkSection : kit::kKhakiDim,
                   fmt::format("{:02d}", i + 1), st(1.5f));
       kit::GameText(d, kit::GameFont::kHeadlineMedium, st(19), ImVec2(a.x + st(52), a.y + (h - st(19)) * 0.5f),
-                    sel ? kit::kInk : kit::kKhaki, kRows[i]);
+                    sel ? kit::kInk : kit::kKhaki, TR(kRows[i]));
       if (sel) {
         kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter", ImVec2(b.x - st(18) - st(20), a.y + h * 0.5f), st(20));
       } else {
-        const float nw = kit::SpacedWidth(f.typed, st(9.5f), kNotes[i], st(1.5f));
-        kit::Spaced(d, f.typed, st(9.5f), ImVec2(b.x - st(18) - nw, a.y + h * 0.5f - st(5)), kit::kKhakiDim, kNotes[i], st(1.5f));
+        const std::string note = TR(kNotes[i]);
+        const float nw = kit::SpacedWidth(f.typed, st(9.5f), note, st(1.5f));
+        kit::Spaced(d, f.typed, st(9.5f), ImVec2(b.x - st(18) - nw, a.y + h * 0.5f - st(5)), kit::kKhakiDim, note, st(1.5f));
       }
     }
     {  // the chosen row's card
       const ImVec2 a = st.P(427, 167), b = st.P(1232, 400);
       kit::PaperArt(d, a, b);
       kit::Spaced(d, f.typed, st(10), ImVec2(a.x + st(24), a.y + st(22)), kit::kInkSection,
-                  std::string("FIELD MANUAL \xC2\xB7 ") + kRows[help_row_], st(2));
-      kit::GameText(d, kit::GameFont::kHeadline, st(28), ImVec2(a.x + st(24), a.y + st(40)), kit::kInk, kRows[help_row_]);
-      kit::Wrapped(d, f.ui, st(14.25f), ImVec2(a.x + st(24), a.y + st(86)), kit::kInk, kAbout[help_row_], b.x - a.x - st(48) - st(170));
+                  TRF("FIELD MANUAL \xC2\xB7 {}", TR(kRows[help_row_])), st(2));
+      kit::GameText(d, kit::GameFont::kHeadline, st(28), ImVec2(a.x + st(24), a.y + st(40)), kit::kInk, TR(kRows[help_row_]));
+      kit::Wrapped(d, f.ui, st(14.25f), ImVec2(a.x + st(24), a.y + st(86)), kit::kInk, TR(kAbout[help_row_]), b.x - a.x - st(48) - st(170));
       if (GreenButton(d, st, ImVec2(a.x + st(24), b.y - st(64)), ImVec2(a.x + st(24) + st(230), b.y - st(24)), kit::Button::kA,
-                      kButtons[help_row_]))
+                      TR(kButtons[help_row_])))
         clicked = help_row_;
       d->PushClipRect(a, b, true);
       kit::ArtAt(d, "corsair", ImVec2(b.x - st(160), b.y - st(70)), st(64));
@@ -4077,7 +4105,7 @@
     if (pre_game_ && start_game_) {
       REXLOG_INFO("BF help: the tutorial picked before the game ran: the game starts, the tutorial follows its sign in");
       tutorial_pending_ = true, tutorial_ = true;
-      joining_ = "The game's tutorial", joining_map_ = "Wake Island";
+      joining_ = TR("The game's tutorial"), joining_map_ = "Wake Island";
       joined_gid_.clear();
       comms::NoteJoined("");
       world::NoteJoined("");
@@ -4093,7 +4121,7 @@
   void StartTutorialMatch() {
     REXLOG_INFO("BF help: the tutorial (the game's startTutorial)");
     tutorial_ = true;
-    joining_ = "The game's tutorial";
+    joining_ = TR("The game's tutorial");
     joining_map_ = "Wake Island";
     joined_gid_.clear();
     comms::NoteJoined("");  // no server: no voice or text chat in the tutorial
@@ -4117,19 +4145,19 @@
     const float u = sz.y / 1080.0f;
     using B = kit::Button;
     static const std::vector<CtlRow> kSoldier = {
-        {B::kLS, "Left stick: move; press to sprint"}, {B::kRS, "Right stick: look; press to crouch"}, {B::kRT, "Fire"}, {B::kLT, "Zoom"},
-        {B::kRB, "Toggle weapon"}, {B::kLB, "Throw grenade, explosives"}, {B::kA, "Jump"},
-        {B::kB, "Enter, use, pick up"}, {B::kX, "Reload"}, {B::kY, "Draw knife"},
-        {B::kBack, "Command (press), score (hold)"}, {B::kStart, "In game menu"}};
+        {B::kLS, N_("Left stick: move; press to sprint")}, {B::kRS, N_("Right stick: look; press to crouch")}, {B::kRT, N_("Fire")},
+        {B::kLT, N_("Zoom")}, {B::kRB, N_("Toggle weapon")}, {B::kLB, N_("Throw grenade, explosives")}, {B::kA, N_("Jump")},
+        {B::kB, N_("Enter, use, pick up")}, {B::kX, N_("Reload")}, {B::kY, N_("Draw knife")},
+        {B::kBack, N_("Command (press), score (hold)")}, {B::kStart, N_("In game menu")}};
     static const std::vector<CtlRow> kVehicles = {
-        {B::kLS, "Left stick: turn"}, {B::kRS, "Right stick: look, move the turret"}, {B::kLT, "Throttle"}, {B::kLB, "Brake"},
-        {B::kRT, "Fire"}, {B::kRB, "Secondary fire"}, {B::kA, "Change seat"}, {B::kB, "Exit"},
-        {B::kDpad, "Toggle camera"}, {B::kBack, "Command (press), score (hold)"}, {B::kStart, "In game menu"}};
+        {B::kLS, N_("Left stick: turn")}, {B::kRS, N_("Right stick: look, move the turret")}, {B::kLT, N_("Throttle")},
+        {B::kLB, N_("Brake")}, {B::kRT, N_("Fire")}, {B::kRB, N_("Secondary fire")}, {B::kA, N_("Change seat")}, {B::kB, N_("Exit")},
+        {B::kDpad, N_("Toggle camera")}, {B::kBack, N_("Command (press), score (hold)")}, {B::kStart, N_("In game menu")}};
     static const std::vector<CtlRow> kPlanes = {
-        {B::kLS, "Left stick: yaw"}, {B::kRS, "Right stick: pitch and roll"}, {B::kLT, "Throttle"}, {B::kLB, "Hold for free look"},
-        {B::kRT, "Fire"}, {B::kRB, "Drop bombs"}, {B::kB, "Exit"}, {B::kDpad, "Toggle camera"},
-        {B::kBack, "Command (press), score (hold)"}, {B::kStart, "In game menu"}};
-    static constexpr const char* kTabs[] = {"ON FOOT", "VEHICLES AND BOATS", "AIRPLANES"};
+        {B::kLS, N_("Left stick: yaw")}, {B::kRS, N_("Right stick: pitch and roll")}, {B::kLT, N_("Throttle")},
+        {B::kLB, N_("Hold for free look")}, {B::kRT, N_("Fire")}, {B::kRB, N_("Drop bombs")}, {B::kB, N_("Exit")},
+        {B::kDpad, N_("Toggle camera")}, {B::kBack, N_("Command (press), score (hold)")}, {B::kStart, N_("In game menu")}};
+    static constexpr const char* kTabs[] = {N_("ON FOOT"), N_("VEHICLES AND BOATS"), N_("AIRPLANES")};
     if (in.prev_tab || in.left) ctl_tab_ = (ctl_tab_ + 2) % 3;
     if (in.next_tab || in.right) ctl_tab_ = (ctl_tab_ + 1) % 3;
     if (ctl_from_pause_) {
@@ -4140,17 +4168,18 @@
     }
     const float x0 = sz.x * 0.05f, x1 = sz.x * 0.95f;
     kit::Brand(d, ImVec2(x0, 58 * u), u * 0.9f);
-    kit::Spaced(d, f.typed, 20 * u, ImVec2(x0, 150 * u), kit::kKhakiDim, "THE GAME'S OWN LAYOUT", 4 * u);
-    Text(d, f.stencil, 78 * u, ImVec2(x0 - 4 * u, 174 * u), kit::kCream, "CONTROLS");
+    kit::Spaced(d, f.typed, 20 * u, ImVec2(x0, 150 * u), kit::kKhakiDim, TR("THE GAME'S OWN LAYOUT"), 4 * u);
+    Text(d, f.stencil, 78 * u, ImVec2(x0 - 4 * u, 174 * u), kit::kCream, TR("CONTROLS"));
     d->AddRectFilled(ImVec2(x0, 270 * u), ImVec2(x0 + 64 * u, 276 * u), kit::kStamp);
     // The tabs.
     float tx = x0;
     for (int i = 0; i < 3; ++i) {
-      const float w = kit::SpacedWidth(f.ui_bold, 24 * u, kTabs[i], 3 * u);
+      const std::string tab = TR(kTabs[i]);
+      const float w = kit::SpacedWidth(f.ui_bold, 24 * u, tab, 3 * u);
       const ImVec2 a(tx - 14 * u, 300 * u), b(tx + w + 14 * u, 346 * u);
       if (ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) ctl_tab_ = i;
       if (i == ctl_tab_) d->AddRectFilled(ImVec2(a.x, b.y - 4 * u), ImVec2(b.x, b.y), kit::kStamp);
-      kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(tx, 310 * u), i == ctl_tab_ ? kit::kCream : kit::kKhakiDim, kTabs[i], 3 * u);
+      kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(tx, 310 * u), i == ctl_tab_ ? kit::kCream : kit::kKhakiDim, tab, 3 * u);
       tx += w + 56 * u;
     }
     // The rows, in two columns: the button in the player's style (a keyboard player sees the pad's; its keys are in
@@ -4164,19 +4193,19 @@
       d->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + colw - 30 * u, cy + rh - 10 * u), IM_COL32(15, 17, 13, 200));
       const float gw = kit::Glyph(d, style, rows[i].button, "", ImVec2(cx + 20 * u, cy + (rh - 10 * u) * 0.5f), 38 * u);
       kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(cx + 40 * u + std::max(gw, 60 * u), cy + 14 * u), kit::kKhakiText,
-                  Upper(rows[i].action), 2 * u);
+                  Upper(TR(rows[i].action)), 2 * u);
     }
     kit::Wrapped(d, f.typed, 18 * u, ImVec2(x0, top + rh * float(half) + 16 * u), kit::kKhakiDim,
-                 "Keyboard and mouse: every key is in Settings, Controls, Keyboard bindings. Buttons can be swapped in "
-                 "Settings, Controls, Button remapping.",
+                 TR("Keyboard and mouse: every key is in Settings, Controls, Keyboard bindings. Buttons can be swapped in "
+                    "Settings, Controls, Button remapping."),
                  x1 - x0);
     const float py = sz.y - 64 * u;
     float x = x0;
     x += kit::Glyph(d, PromptStyle(), kit::Button::kLB, "Q", ImVec2(x, py), 34 * u) + 6 * u;
     x += kit::Glyph(d, PromptStyle(), kit::Button::kRB, "E", ImVec2(x, py), 34 * u) + 10 * u;
-    x += kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, "SECTION", 3 * u) + 34 * u;
+    x += kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, TR("SECTION"), 3 * u) + 34 * u;
     x += kit::Glyph(d, PromptStyle(), kit::Button::kB, "Esc", ImVec2(x, py), 34 * u) + 10 * u;
-    kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, "BACK", 3 * u);
+    kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(x, py - 14 * u), kit::kKhakiText, TR("BACK"), 3 * u);
     if (in.back) {
       if (ctl_from_pause_) page_ = Page::kPause, pause_row_ = kPauseControls, ctl_from_pause_ = false;
       else page_ = Page::kHelp, help_row_ = 1;
@@ -4199,35 +4228,35 @@
     static constexpr Line kLines[] = {
         {0, "BATTLEFIELD 1943 REBORN"},
         {1, "TRG Studios (TekRantGaming)"},
-        {2, "A fan project: your own copy of the Xbox 360 game on PC, with its servers, menus and renderer made new."},
+        {2, N_("A fan project: your own copy of the Xbox 360 game on PC, with its servers, menus and renderer made new.")},
         {3, ""},
-        {0, "THE ORIGINAL GAME"},
-        {1, "Battlefield 1943, by DICE, published by Electronic Arts (2009)"},
-        {2, "This project is not made, endorsed or supported by Electronic Arts or DICE. No game files are included:"},
-        {2, "the game's pictures, sounds and text come from your own copy, on your PC only."},
+        {0, N_("THE ORIGINAL GAME")},
+        {1, N_("Battlefield 1943, by DICE, published by Electronic Arts (2009)")},
+        {2, N_("This project is not made, endorsed or supported by Electronic Arts or DICE. No game files are included:")},
+        {2, N_("the game's pictures, sounds and text come from your own copy, on your PC only.")},
         {3, ""},
-        {0, "BUILT WITH"},
-        {2, "ReXGlue SDK (the recompiler and its runtime) and the parts it is built on"},
-        {2, "NativeXRenderer and King Kong Recompiled's renderer work"},
+        {0, N_("BUILT WITH")},
+        {2, N_("ReXGlue SDK (the recompiler and its runtime) and the parts it is built on")},
+        {2, N_("NativeXRenderer and King Kong Recompiled's renderer work")},
         {2, "DiligentCore, SPIRV-Cross, volk"},
         {2, "AMD FidelityFX Super Resolution 1 and CAS, AMD FidelityFX SDK, NVIDIA DLSS, NVIDIA Image Scaling, SMAA, XeGTAO"},
-        {2, "Oswald font (SIL Open Font License), button prompts (CC0), vgmstream's EA block layout"},
+        {2, N_("Oswald font (SIL Open Font License), button prompts (CC0), vgmstream's EA block layout")},
         {3, ""},
-        {2, "Every licence is in the folder 'licences' next to bf1943.exe."}};
+        {2, N_("Every licence is in the folder 'licences' next to bf1943.exe.")}};
     const float x0 = sz.x * 0.08f;
     kit::Brand(d, ImVec2(sz.x * 0.05f, 58 * u), u * 0.9f);
-    Text(d, f.stencil, 78 * u, ImVec2(sz.x * 0.05f - 4 * u, 150 * u), kit::kCream, "CREDITS");
+    Text(d, f.stencil, 78 * u, ImVec2(sz.x * 0.05f - 4 * u, 150 * u), kit::kCream, TR("CREDITS"));
     d->AddRectFilled(ImVec2(sz.x * 0.05f, 246 * u), ImVec2(sz.x * 0.05f + 64 * u, 252 * u), kit::kStamp);
     float y = 300 * u;
     for (const Line& l : kLines) {
       if (l.kind == 0) {
-        kit::Spaced(d, f.typed, 20 * u, ImVec2(x0, y), kit::kKhakiDim, l.text, 4 * u);
+        kit::Spaced(d, f.typed, 20 * u, ImVec2(x0, y), kit::kKhakiDim, TR(l.text), 4 * u);
         y += 40 * u;
       } else if (l.kind == 1) {
-        kit::Spaced(d, f.ui_bold, 30 * u, ImVec2(x0, y), kit::kCream, Upper(l.text), 3 * u);
+        kit::Spaced(d, f.ui_bold, 30 * u, ImVec2(x0, y), kit::kCream, Upper(TR(l.text)), 3 * u);
         y += 48 * u;
       } else if (l.kind == 2) {
-        d->AddText(f.typed, 19 * u, ImVec2(x0, y), kit::kKhakiText, l.text);
+        d->AddText(f.typed, 19 * u, ImVec2(x0, y), kit::kKhakiText, TR(l.text));
         y += 30 * u;
       } else {
         y += 22 * u;
@@ -4235,7 +4264,7 @@
     }
     const float py = sz.y - 64 * u;
     const float gw = kit::Glyph(d, PromptStyle(), kit::Button::kB, "Esc", ImVec2(sz.x * 0.05f, py), 34 * u);
-    kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(sz.x * 0.05f + gw + 10 * u, py - 14 * u), kit::kKhakiText, "BACK", 3 * u);
+    kit::Spaced(d, f.ui_bold, 24 * u, ImVec2(sz.x * 0.05f + gw + 10 * u, py - 14 * u), kit::kKhakiText, TR("BACK"), 3 * u);
     if (in.back) page_ = Page::kHelp, help_row_ = 2;
   }
 
@@ -4289,15 +4318,15 @@
     }
     Chrome(d, io, st, 0);
     const bool late = ImGui::GetTime() - starting_at_ > 60 || stage == 6;
-    Prompts(d, st, st.P(390, 720 - 30 - 42), {{kit::Button::kB, "Back"}}, in);
+    Prompts(d, st, st.P(390, 720 - 30 - 42), {{kit::Button::kB, TR("Back")}}, in);
     const ImVec2 a = st.P(390, 250), b = st.P(890, 450);
     {
       kit::Turn turn(d, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), -0.4f);
       kit::Paper(d, a, b, st.u);
       kit::Tape(d, ImVec2((a.x + b.x) * 0.5f, a.y), st(110), st(26), -3);
-      kit::Heading(d, st(44), ImVec2(a.x + st(32), a.y + st(34)), kit::kInk, "GETTING READY", st(2));
-      const std::string line = late ? "The servers did not answer. Check your connection, then try again from Home."
-                               : stage < 1 ? "The game is starting." : "Signing in to the servers.";
+      kit::Heading(d, st(44), ImVec2(a.x + st(32), a.y + st(34)), kit::kInk, TR("GETTING READY"), st(2));
+      const std::string line = late ? TR("The servers did not answer. Check your connection, then try again from Home.")
+                               : stage < 1 ? TR("The game is starting.") : TR("Signing in to the servers.");
       kit::Wrapped(d, f.ui, st(20), ImVec2(a.x + st(32), a.y + st(96)), late ? kit::kRed : kit::kInkSoft, line, st(360));
       if (!late) {  // a turning arrow, as BF's own notices
         const ImVec2 c(b.x - st(56), b.y - st(56));
@@ -4355,7 +4384,7 @@
     const Stage st = StageOf(io);
     const kit::Fonts& f = kit::GetFonts();
     MenuBackdrop(d, io.DisplaySize, st);
-    kit::Heading(d, st(44), st.P(40, 22), kit::kCream, "MORE FROM TRG STUDIOS", st(2));
+    kit::Heading(d, st(44), st.P(40, 22), kit::kCream, TR("MORE FROM TRG STUDIOS"), st(2));
     const int n = int(std::size(kProjects));
     // project_: -1 the featured one, 0..n-1 the grid, n the TRG Launcher banner.
     if (in.up) project_ = project_ == n ? n - kGridCols + 0 : project_ < kGridCols ? -1 : project_ - kGridCols;
@@ -4381,12 +4410,12 @@
         d->AddConcavePolyFilled(hill, 8, IM_COL32(20, 28, 21, 255));
         d->AddCircleFilled(ImVec2(c0.x + st(78), c0.y + st(24)), st(12), IM_COL32(215, 185, 106, 255));
       }
-      kit::Spaced(d, f.typed, st(13), ImVec2(c1.x + st(20), a.y + st(24)), kit::kInkFaint, "FEATURED", st(2));
+      kit::Spaced(d, f.typed, st(13), ImVec2(c1.x + st(20), a.y + st(24)), kit::kInkFaint, TR("FEATURED"), st(2));
       d->AddText(f.ui, st(34), ImVec2(c1.x + st(20), a.y + st(40)), kit::kInk, kFeatured.name);
       d->AddText(f.ui, st(17), ImVec2(c1.x + st(20), a.y + st(88)), IM_COL32(61, 59, 49, 255),
-                 "Peter Jackson's King Kong, version 2.0.0, out now");
+                 TR("Peter Jackson's King Kong, version 2.0.0, out now"));
       Input view_in;
-      Prompts(d, st, ImVec2(b.x - st(200), a.y + st(44)), {{kit::Button::kA, "VIEW ON GITHUB"}}, view_in, 16);
+      Prompts(d, st, ImVec2(b.x - st(200), a.y + st(44)), {{kit::Button::kA, TR("VIEW ON GITHUB")}}, view_in, 16);
       if ((hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) || view_in.accept) clicked = -1;
     }
     const float tile_w = st(1200) / float(kGridCols);
@@ -4424,12 +4453,12 @@
       d->AddText(f.ui_bold, st(17), ImVec2(a.x + st(22), a.y + st(20)), kit::kStrip, "TRG");
       d->AddText(f.ui, st(20), ImVec2(a.x + st(78), a.y + st(6)), kit::kStripText, "TRG Launcher");
       d->AddText(f.ui, st(14), ImVec2(a.x + st(78), a.y + st(36)), IM_COL32(207, 198, 168, 255),
-                 "Free for anyone to use in their own projects");
+                 TR("Free for anyone to use in their own projects"));
       const char* link = "github.com/TekRantGaming/trg-launcher";
       d->AddText(f.ui, st(17), ImVec2(b.x - st(16) - kit::TextWidth(f.ui, st(17), link), a.y + st(20)), IM_COL32(232, 196, 106, 255), link);
       if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clicked = n;
     }
-    Prompts(d, st, st.P(40, 720 - 18 - 36), {{kit::Button::kA, "VIEW ON GITHUB"}, {kit::Button::kB, "BACK"}}, in, 15);
+    Prompts(d, st, st.P(40, 720 - 18 - 36), {{kit::Button::kA, TR("VIEW ON GITHUB")}, {kit::Button::kB, TR("BACK")}}, in, 15);
     if (kit::WatermarkOn()) kit::Stamp(d, st.P(1240 - 118, 18 + 30), st.u, -5, 0.8f);
     if (in.accept) clicked = project_;
     if (clicked != -2) {
@@ -4451,7 +4480,7 @@
     const Stage st = StageOf(io);
     const kit::Fonts& f = kit::GetFonts();
     MenuBackdrop(d, io.DisplaySize, st);
-    kit::Heading(d, st(44), st.P(40, 22), kit::kCream, "UNLOCKABLES", st(2));
+    kit::Heading(d, st(44), st.P(40, 22), kit::kCream, TR("UNLOCKABLES"), st(2));
     const bool unlocked = Truthy(Cvar("bf_skin_electric"));
     const bool equipped = unlocked && Cvar("bf_skin_equipped") == "electric";
     const ImVec2 a = st.P(40, 96), b = st.P(1240, 268);
@@ -4467,19 +4496,19 @@
                            ImVec2(c0.x + st(46), c0.y + st(104))};
     d->AddPolyline(bolt, 4, unlocked ? IM_COL32(170, 214, 255, 255) : IM_COL32(110, 118, 132, 255), 0, st(4));
     const float tx = c1.x + st(22);
-    kit::Spaced(d, f.typed, st(13), ImVec2(tx, a.y + st(22)), kit::kInkFaint, "WEAPON SKIN", st(2));
+    kit::Spaced(d, f.typed, st(13), ImVec2(tx, a.y + st(22)), kit::kInkFaint, TR("WEAPON SKIN"), st(2));
     d->AddText(f.ui, st(34), ImVec2(tx, a.y + st(38)), kit::kInk, "Electric");
     d->AddText(f.ui, st(17), ImVec2(tx, a.y + st(84)), IM_COL32(61, 59, 49, 255),
-               "For your Thompson and Type 100: dark metal, gold wood, and a storm of smoke and lightning round the gun.");
+               TR("For your Thompson and Type 100: dark metal, gold wood, and a storm of smoke and lightning round the gun."));
     d->AddText(f.ui, st(15), ImVec2(tx, a.y + st(112)), IM_COL32(61, 59, 49, 255),
-               unlocked ? "Unlocked. Only your own game draws it: other players do not see it yet."
-                        : "Locked. To unlock it: play one full Night Ops match, from its start to its end.");
-    const char* state = equipped ? "EQUIPPED" : unlocked ? "NOT EQUIPPED" : "LOCKED";
+               unlocked ? TR("Unlocked. Only your own game draws it: other players do not see it yet.")
+                        : TR("Locked. To unlock it: play one full Night Ops match, from its start to its end."));
+    const char* state = equipped ? TR("EQUIPPED") : unlocked ? TR("NOT EQUIPPED") : TR("LOCKED");
     const float sw = kit::SpacedWidth(f.stencil, st(26), state, st(2));
     kit::Spaced(d, f.stencil, st(26), ImVec2(b.x - st(24) - sw, a.y + st(24)), equipped ? kit::kGreenDark : kit::kStamp, state, st(2));
     std::vector<Cue> cues;
-    if (unlocked) cues.push_back({kit::Button::kA, equipped ? "TAKE OFF" : "EQUIP"});
-    cues.push_back({kit::Button::kB, "BACK"});
+    if (unlocked) cues.push_back({kit::Button::kA, equipped ? TR("TAKE OFF") : TR("EQUIP")});
+    cues.push_back({kit::Button::kB, TR("BACK")});
     Prompts(d, st, st.P(40, 720 - 18 - 36), cues, in, 15);
     if (kit::WatermarkOn()) kit::Stamp(d, st.P(1240 - 118, 18 + 30), st.u, -5, 0.8f);
     if (unlocked && (in.accept || (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
@@ -4502,14 +4531,14 @@
     Chrome(d, io, st, 0, SceneBehind() ? 0.84f : 0);
     // Changed settings taken at the start: Start restarts the game now (they show NEXT START on their rows).
     const bool restart = RestartPending();
-    std::vector<Cue> cues = {{kit::Button::kA, "CHANGE"}, {kit::Button::kLB, "SECTION"}, {kit::Button::kRB, "SECTION"},
-                             {kit::Button::kB, "BACK"}};
-    if (restart) cues.push_back({kit::Button::kStart, "RESTART TO APPLY", "P", true});
+    std::vector<Cue> cues = {{kit::Button::kA, TR("CHANGE")}, {kit::Button::kLB, TR("SECTION")}, {kit::Button::kRB, TR("SECTION")},
+                             {kit::Button::kB, TR("BACK")}};
+    if (restart) cues.push_back({kit::Button::kStart, TR("RESTART TO APPLY"), "P", true});
     Prompts(d, st, st.P(40, 720 - 26 - 40), cues, in, 16);
-    kit::Heading(d, st(54), st.P(40, 70), kit::kCream, "SETTINGS", st(2));
+    kit::Heading(d, st(54), st.P(40, 70), kit::kCream, TR("SETTINGS"), st(2));
     if (restart && sub_ == kSubNone)
       d->AddText(f.typed, st(15), st.P(40, 134), kit::kKhakiText,
-                 "Settings marked NEXT START take effect when the game starts again.");
+                 TR("Settings marked NEXT START take effect when the game starts again."));
     if (restart && in.start) {
       RestartForSettings("Settings from Home");
       return;
@@ -4520,12 +4549,12 @@
     float strip_size = st(17);
     {
       float total = 0;
-      for (int t = 0; t < kTabCount; ++t) total += kit::SpacedWidth(f.ui, strip_size, kTabNames[t], st(1));
+      for (int t = 0; t < kTabCount; ++t) total += kit::SpacedWidth(f.ui, strip_size, TR(kTabNames[t]), st(1));
       const float room = st.P(1240, 0).x - x - float(kTabCount) * st(36);
       if (room > 0 && total > room) strip_size *= room / total;
     }
     for (int t = 0; t < kTabCount; ++t) {
-      const std::string name = kTabNames[t];
+      const std::string name = TR(kTabNames[t]);
       const float tw = kit::SpacedWidth(f.ui, strip_size, name, st(1));
       const ImVec2 a(x, st.P(0, 92).y), b(x + tw + st(28), st.P(0, 126).y);
       const bool cur = t == tab_ && sub_ == kSubNone;
@@ -4537,7 +4566,7 @@
     }
     if (sub_ != kSubNone)
       d->AddText(f.typed, st(15), st.P(330, 134), kit::kKhakiText,
-                 sub_ == kSubRemap ? "Controls, Button remapping" : "Controls, Keyboard bindings");
+                 sub_ == kSubRemap ? TR("Controls, Button remapping") : TR("Controls, Keyboard bindings"));
     if (FrSettings(d, io, st, 160, in, true)) page_ = Page::kHome;
     StampCorner(d, st);
   }
@@ -4587,11 +4616,11 @@
       // A Flatpak sees Steam's folder read only (and not Steam's own process): its shortcut cannot be written from
       // inside. Steam's own way does the same, and the package's desktop entry is in its list.
       if (const char* id = std::getenv("FLATPAK_ID"); id && *id)
-        return fail("The Flatpak cannot change Steam's files. In Steam's desktop mode choose Games, Add a Non-Steam "
-                    "Game to My Library, and tick Battlefield 1943 Reborn in the list.");
+        return fail(N_("The Flatpak cannot change Steam's files. In Steam's desktop mode choose Games, Add a Non-Steam "
+                       "Game to My Library, and tick Battlefield 1943 Reborn in the list."));
 #endif
       const auto where = steam::Locate();
-      if (!where) return fail("Steam wasn't found on this computer, or nobody has signed in to it yet.");
+      if (!where) return fail(N_("Steam wasn't found on this computer, or nobody has signed in to it yet."));
       // The artwork first (TekRantGaming, 11 Nov 2026: Battlefield 1943's from SteamGridDB, as King Kong's), so Steam is
       // closed only while its list is written.
       const std::vector<steam::ArtPiece> art = steam::DownloadArt();
@@ -4599,7 +4628,7 @@
       if (steam::SteamRunning()) {
         steam::CloseSteam();
         for (int i = 0; i < 600 && steam::SteamRunning(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (steam::SteamRunning()) return fail("Steam didn't close. Close Steam yourself, then choose Add to Steam again.");
+        if (steam::SteamRunning()) return fail(N_("Steam didn't close. Close Steam yourself, then choose Add to Steam again."));
         std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // its last writes (King Kong's wait)
       }
       job->state = 2;
@@ -4617,14 +4646,15 @@
     if (steam_ask_) {
       bool yes = false;
       // King Kong's words (launcher.cpp OpenSteamPrompt), with Steam Input off said too.
-      const std::string text = std::string("Adds Battlefield 1943 Reborn to your Steam library as a non Steam game, with "
-                                           "artwork from SteamGridDB and Steam Input off (the game reads your controller "
-                                           "itself), so you can start it from Steam, Big Picture or a Steam Deck.") +
-                               (steam_running_at_ask_ ? " Steam reads its list of games only when it starts, so it closes "
-                                                        "for a moment and opens again afterwards."
-                                                      : "");
-      if (Question(d, io, st, "ADD TO STEAM?", text, "Cancel", steam_running_at_ask_ ? "Close Steam and add" : "Add to Steam",
-                   in, yes)) {
+      const std::string text = std::string(TR("Adds Battlefield 1943 Reborn to your Steam library as a non Steam game, with "
+                                              "artwork from SteamGridDB and Steam Input off (the game reads your controller "
+                                              "itself), so you can start it from Steam, Big Picture or a Steam Deck.")) +
+                               (steam_running_at_ask_ ? std::string(" ") + TR("Steam reads its list of games only when it "
+                                                                              "starts, so it closes for a moment and opens "
+                                                                              "again afterwards.")
+                                                      : std::string());
+      if (Question(d, io, st, TR("ADD TO STEAM?"), text, TR("Cancel"),
+                   steam_running_at_ask_ ? TR("Close Steam and add") : TR("Add to Steam"), in, yes)) {
         steam_ask_ = false;
         if (yes) {
           if (steam::StartedFromSteam()) steam_added_ = true;
@@ -4636,31 +4666,31 @@
     if (!steam_job_) return false;
     const int state = steam_job_->state.load();
     std::string text;
-    if (state == 5) text = "Downloading its artwork from SteamGridDB...";
-    else if (state == 1) text = "Closing Steam...";
-    else if (state == 2) text = "Adding Battlefield 1943 Reborn to your library...";
+    if (state == 5) text = TR("Downloading its artwork from SteamGridDB...");
+    else if (state == 1) text = TR("Closing Steam...");
+    else if (state == 2) text = TR("Adding Battlefield 1943 Reborn to your library...");
     else if (state == 3) {
       // King Kong's success texts.
       const int art = steam_job_->art;
-      text = art >= 5   ? "Battlefield 1943 Reborn is in your Steam library, with its artwork."
-             : art > 0  ? "Battlefield 1943 Reborn is in your Steam library, with " + std::to_string(art) +
-                             " of its 5 artwork pictures; the others didn't download."
-                        : "Battlefield 1943 Reborn is in your Steam library, but its artwork didn't download, so Steam "
-                          "shows a plain tile.";
-      text += " Steam is opening again.";
+      text = art >= 5   ? std::string(TR("Battlefield 1943 Reborn is in your Steam library, with its artwork."))
+             : art > 0  ? TRF("Battlefield 1943 Reborn is in your Steam library, with {} of its 5 artwork pictures; the "
+                              "others didn't download.", art)
+                        : std::string(TR("Battlefield 1943 Reborn is in your Steam library, but its artwork didn't download, "
+                                         "so Steam shows a plain tile."));
+      text += std::string(" ") + TR("Steam is opening again.");
     } else {
       std::lock_guard lock(steam_job_->mutex);
-      text = steam_job_->error;
+      text = TR(steam_job_->error);
     }
     if (state == 3) steam_added_ = true;
     bool ok = false;
     const bool finished = state == 3 || state == 4;  // 5 is the download, before 1
     if (finished) {
-      if (Question(d, io, st, state == 3 ? "ADDED TO STEAM" : "NOT ADDED", text, "OK", "", in, ok)) steam_job_.reset();
+      if (Question(d, io, st, state == 3 ? TR("ADDED TO STEAM") : TR("NOT ADDED"), text, TR("OK"), "", in, ok)) steam_job_.reset();
     } else {
       Input none;
       bool unused = false;
-      Question(d, io, st, "ADDING TO STEAM", text, "Please wait", "", none, unused);
+      Question(d, io, st, TR("ADDING TO STEAM"), text, TR("Please wait"), "", none, unused);
       in = {};
     }
     return true;
@@ -4673,28 +4703,28 @@
     const std::string v = BfVersion();
     if (u.finishing) {  // the first start check fetching this version's files again
       const uint64_t total = u.total.load();
-      return total ? "FINISHING THE UPDATE " + std::to_string(int(100.0 * double(u.bytes.load()) / double(total))) + "%"
-                   : "FINISHING THE UPDATE";
+      return total ? TRF("FINISHING THE UPDATE {}%", int(100.0 * double(u.bytes.load()) / double(total)))
+                   : std::string(TR("FINISHING THE UPDATE"));
     }
     switch (state) {
       case update::State::kIdle:
-      case update::State::kChecking: return "CHECKING \xC2\xB7 " + v;
+      case update::State::kChecking: return TRF("CHECKING \xC2\xB7 {}", v);
       case update::State::kNone: {
         std::lock_guard lock(u.mutex);
-        return (u.message == "Up to date" ? "UP TO DATE \xC2\xB7 " : "NOT CHECKED \xC2\xB7 ") + v;
+        return u.message == "Up to date" ? TRF("UP TO DATE \xC2\xB7 {}", v) : TRF("NOT CHECKED \xC2\xB7 {}", v);
       }
       case update::State::kDownloading: {
         const uint64_t total = u.total.load();
-        return total ? "DOWNLOADING " + std::to_string(int(100.0 * double(u.bytes.load()) / double(total))) + "%"
-                     : "DOWNLOADING";
+        return total ? TRF("DOWNLOADING {}%", int(100.0 * double(u.bytes.load()) / double(total)))
+                     : std::string(TR("DOWNLOADING"));
       }
       case update::State::kChecked:
       case update::State::kInstalling:
       case update::State::kInstalled: {
         std::lock_guard lock(u.mutex);
-        return "READY: VERSION " + u.version;
+        return TRF("READY: VERSION {}", u.version);
       }
-      case update::State::kFailed: return "FAILED \xC2\xB7 A RETRIES";
+      case update::State::kFailed: return TR("FAILED \xC2\xB7 A RETRIES");
     }
     return v;
   }
@@ -4748,15 +4778,15 @@
       kit::Turn turn(d, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), -0.3f);
       kit::Paper(d, a, b, st.u);
       kit::Tape(d, ImVec2((a.x + b.x) * 0.5f, a.y), st(110), st(26), -3);
-      kit::Heading(d, st(36), ImVec2(a.x + st(30), a.y + st(26)), kit::kInk, "NEW GAME VERSION RELEASED", st(1.5f), st(560));
+      kit::Heading(d, st(36), ImVec2(a.x + st(30), a.y + st(26)), kit::kInk, TR("NEW GAME VERSION RELEASED"), st(1.5f), st(560));
       kit::Spaced(d, f.typed, st(11), ImVec2(a.x + st(32), a.y + st(72)), kit::kStamp,
-                  fmt::format("VERSION {} \xC2\xB7 THIS GAME {}", new_version_shown_, BfVersion()), st(1.5f));
+                  TRF("VERSION {} \xC2\xB7 THIS GAME {}", new_version_shown_, BfVersion()), st(1.5f));
       float y = a.y + st(100);
-      const char* text = "A new version of Battlefield 1943 Reborn is out. Update now: it downloads, installs, and the "
-                         "game starts again by itself.";
+      const char* text = TR("A new version of Battlefield 1943 Reborn is out. Update now: it downloads, installs, and the "
+                            "game starts again by itself.");
       kit::Wrapped(d, f.ui, st(17), ImVec2(a.x + st(30), y), kit::kInkSoft, text, st(560));
       y += kit::WrappedHeight(f.ui, st(17), text, st(560)) + st(14);
-      const char* warning = "You may be rejected from the servers without updating to the latest version.";
+      const char* warning = TR("You may be rejected from the servers without updating to the latest version.");
       kit::Wrapped(d, f.ui_bold, st(17), ImVec2(a.x + st(30), y), kit::kRed, warning, st(560));
       y += kit::WrappedHeight(f.ui_bold, st(17), warning, st(560)) + st(18);
       // The download's bar (TekRantGaming, 14 Nov 2026: "instead of using text to show the percentage, add a loading
@@ -4776,17 +4806,17 @@
       }
       d->AddRect(b0, b1, kit::kInk, 0, 0, st(2));
       const std::string line =
-          ready ? std::string("Downloaded. Update installs it and starts the game again.")
-          : total ? fmt::format("Downloading in the background: {:.0f} MB of {:.0f} MB.", double(got) / 1048576.0,
-                                double(total) / 1048576.0)
-                  : std::string("Downloading in the background.");
+          ready ? std::string(TR("Downloaded. Update installs it and starts the game again."))
+          : total ? TRF("Downloading in the background: {:.0f} MB of {:.0f} MB.", double(got) / 1048576.0,
+                        double(total) / 1048576.0)
+                  : std::string(TR("Downloading in the background."));
       d->AddText(f.ui, st(15), ImVec2(b0.x, b1.y + st(6)), kit::kInkSoft, line.c_str());
     }
     if (in.left || in.right || in.up || in.down) popup_row_ = 1 - popup_row_;
     int clicked = -1;
     float x = a.x + st(30);
     for (int i = 0; i < 2; ++i) {
-      const std::string label = i == 0 ? "Cancel" : "Update";
+      const std::string label = i == 0 ? TR("Cancel") : TR("Update");
       const ImVec2 c0(x, b.y - st(70)), c1(x + st(250), b.y - st(26));
       const bool hover = ImGui::IsMouseHoveringRect(c0, c1);
       if (hover && io.MouseDelta.x + io.MouseDelta.y != 0) popup_row_ = i;
@@ -4926,9 +4956,10 @@
     const std::vector<const ChangelogEntry*>& entries = whats_new_all_ ? all : whats_new_shown_;
     const ChangelogEntry* first = entries.empty() ? nullptr : entries.front();
     kit::Spaced(d, f.typed, st(10.5f), ImVec2(x0, a.y + st(26)), kit::kInkSection,
-                whats_new_all_ ? "BATTLEFIELD 1943 REBORN \xC2\xB7 THE CHANGELOG" : "BATTLEFIELD 1943 REBORN \xC2\xB7 UPDATED", st(2));
+                whats_new_all_ ? TR("BATTLEFIELD 1943 REBORN \xC2\xB7 THE CHANGELOG") : TR("BATTLEFIELD 1943 REBORN \xC2\xB7 UPDATED"), st(2));
     kit::GameText(d, kit::GameFont::kHeadline, st(30), ImVec2(x0, a.y + st(42)), kit::kInk,
-                  whats_new_all_ ? std::string("EVERY VERSION") : "WHAT'S NEW IN " + Upper(first ? first->version : std::string(BfVersion())));
+                  whats_new_all_ ? std::string(TR("EVERY VERSION"))
+                                 : TRF("WHAT'S NEW IN {}", Upper(first ? first->version : std::string(BfVersion()))));
     d->AddRectFilled(ImVec2(x0, a.y + st(86)), ImVec2(x1, a.y + st(87)), kit::kRule);
     // The notes, scrolled.
     const ImVec2 v0(x0, a.y + st(96)), v1(x1, b.y - st(64));
@@ -4982,9 +5013,9 @@
     }
     d->AddRectFilled(ImVec2(x0, v1.y + st(8)), ImVec2(x1, v1.y + st(9)), kit::kRule);
     Prompts(d, st, ImVec2(x0, b.y - st(46)),
-            {{kit::Button::kA, "CLOSE", "", true}, {kit::Button::kX, whats_new_all_ ? "THIS UPDATE" : "EVERY VERSION"}}, in, 14);
+            {{kit::Button::kA, TR("CLOSE"), "", true}, {kit::Button::kX, whats_new_all_ ? TR("THIS UPDATE") : TR("EVERY VERSION")}}, in, 14);
     if (total > view) {
-      const std::string hint = "UP AND DOWN SCROLL";
+      const std::string hint = TR("UP AND DOWN SCROLL");
       kit::Spaced(d, f.typed, st(9.5f), ImVec2(x1 - kit::SpacedWidth(f.typed, st(9.5f), hint, st(1.5f)), b.y - st(34)), kit::kInkSection, hint, st(1.5f));
     }
     // Up and down (held: the menu's own repeat), the bumpers a page, the wheel.
@@ -5012,14 +5043,14 @@
     const Stage st = StageOf(io);
     const std::string text =
         update_needs_.empty()
-            ? fmt::format("The servers play a newer version than this game's, {}. Update now: it takes a moment, and the game "
-                          "starts again by itself.",
-                          BfVersion())
-            : fmt::format("The servers play version {}, and this game is version {}. Update now: it takes a moment, and the "
-                          "game starts again by itself.",
-                          update_needs_, BfVersion());
+            ? TRF("The servers play a newer version than this game's, {}. Update now: it takes a moment, and the game "
+                  "starts again by itself.",
+                  BfVersion())
+            : TRF("The servers play version {}, and this game is version {}. Update now: it takes a moment, and the "
+                  "game starts again by itself.",
+                  update_needs_, BfVersion());
     bool yes = false;
-    if (!Question(d, io, st, "UPDATE NEEDED", text, "Close", "Update now", in, yes)) return;
+    if (!Question(d, io, st, TR("UPDATE NEEDED"), text, TR("Close"), TR("Update now"), in, yes)) return;
     update_popup_ = false;
     REXLOG_INFO("BF join: the update pop-up answered: {}", yes ? "Update now" : "Close");
     if (!yes) return;
@@ -5038,7 +5069,7 @@
   bool removed_pending_ = false;  // shown once the menus are back after the match
   void ShowNotice(const ServerNotice& n, const std::string& asked) {
     notice_popup_ = true, notice_shown_ = n, popup_row_ = 0;
-    if (notice_shown_.title.empty()) notice_shown_.title = n.kind == "full" ? "SERVER FULL" : "COULD NOT JOIN";
+    if (notice_shown_.title.empty()) notice_shown_.title = n.kind == "full" ? TR("SERVER FULL") : TR("COULD NOT JOIN");
     REXLOG_INFO("BF join: {} refused by the backend ({}): {}: {}", asked.empty() ? "the join" : asked,
                 n.kind.empty() ? "maintenance" : n.kind, notice_shown_.title, n.text);
   }
@@ -5050,9 +5081,9 @@
     // "banned", docs/MODERATION.md) or maintenance mode's (any other kind).
     const bool banned = notice_shown_.kind == "banned";
     const bool full = notice_shown_.kind == "full" || notice_shown_.kind == "gone" || banned;
-    const std::string eyebrow = banned ? "MODERATION \xC2\xB7 COULD NOT JOIN"
-                                : full ? "THE SERVER LIST \xC2\xB7 COULD NOT JOIN" : "THE SERVER LIST \xC2\xB7 SERVERS CLOSED";
-    const std::string foot = full ? "" : "New joins are closed for now. Players already in a match play on.";
+    const std::string eyebrow = banned ? TR("MODERATION \xC2\xB7 COULD NOT JOIN")
+                                : full ? TR("THE SERVER LIST \xC2\xB7 COULD NOT JOIN") : TR("THE SERVER LIST \xC2\xB7 SERVERS CLOSED");
+    const std::string foot = full ? "" : TR("New joins are closed for now. Players already in a match play on.");
     const float w = st(560);
     const float text_h = kit::WrappedHeight(f.ui, st(18), notice_shown_.text, w);
     const float foot_h = foot.empty() ? 0 : kit::WrappedHeight(f.ui, st(14), foot, w) + st(12);
@@ -5076,12 +5107,91 @@
     const bool hover = ImGui::IsMouseHoveringRect(c0, c1);
     d->AddRectFilled(ImVec2(c0.x, c0.y + st(4)), ImVec2(c1.x, c1.y + st(4)), kit::kGreenShadow);
     d->AddRectFilled(c0, c1, kit::kGreen);
-    const float tw = kit::TextWidth(f.ui_bold, st(20), "OK");
-    d->AddText(f.ui_bold, st(20), ImVec2((c0.x + c1.x - tw) * 0.5f, c0.y + st(8)), IM_COL32(255, 255, 255, 255), "OK");
+    const char* ok_label = TR("OK");
+    const float tw = kit::TextWidth(f.ui_bold, st(20), ok_label);
+    d->AddText(f.ui_bold, st(20), ImVec2((c0.x + c1.x - tw) * 0.5f, c0.y + st(8)), IM_COL32(255, 255, 255, 255), ok_label);
     if (in.accept || in.back || (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
       notice_popup_ = false;
       REXLOG_INFO("BF join: the backend's notice closed");
     }
+  }
+  // ---- A community server that has not updated to this game's version yet (server_list.h needs_update; TekRantGaming,
+  // 1 Dec 2026: "if a player tries to join a community server that is out of date, they must not be able to connect,
+  // and a pop-up should say ... Play on the official Reborn servers instead"). Over the page that asked to join; Official
+  // Reborn servers (the default) opens the server browser on its Official tab, Back closes it.
+  bool server_outdated_popup_ = false;
+  std::string server_outdated_name_, server_outdated_version_;
+  void ShowServerOutdated(const std::string& name, const std::string& version, const char* how) {
+    server_outdated_popup_ = true, server_outdated_name_ = name, server_outdated_version_ = version;
+    popup_row_ = 1;  // Official Reborn servers
+    REXLOG_INFO("BF join: {} not joined: a community server not updated yet (server v{}, this game v{}; from {}): the pop-up",
+                name.empty() ? "the server" : name, version.empty() ? "?" : version, BfVersion(), how);
+  }
+  void ServerOutdatedPopup(ImDrawList* d, ImGuiIO& io, Input in) {
+    const Stage st = StageOf(io);
+    const kit::Fonts& f = kit::GetFonts();
+    d->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(10, 12, 8, 190));
+    const std::string text =
+        TR("This community server has not updated to the new version yet, so you can't join it. Play on the official Reborn "
+           "servers instead.");
+    const std::string who = server_outdated_name_.empty() ? std::string(TR("This server")) : server_outdated_name_;
+    const std::string foot =
+        server_outdated_version_.empty()
+            ? TRF("{} does not say its version. You can join it once its host updates it.", who)
+            : TRF("{} runs version {} and your game is version {}. You can join it once its host updates it.", who,
+                  server_outdated_version_, BfVersion());
+    const float w = st(560);
+    const float text_h = kit::WrappedHeight(f.ui, st(18), text, w);
+    const float foot_h = kit::WrappedHeight(f.ui, st(14), foot, w) + st(12);
+    const float h = st(26) + st(22) + st(48) + text_h + st(16) + foot_h + st(70) + st(20);
+    const float top = std::max(st.P(0, 120).y, st.P(0, 360).y - h * 0.5f);
+    const ImVec2 a(st.P(330, 0).x, top), b(st.P(950, 0).x, top + h);
+    {
+      kit::Turn turn(d, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), -0.3f);
+      kit::Paper(d, a, b, st.u);
+      kit::Tape(d, ImVec2((a.x + b.x) * 0.5f, a.y), st(110), st(26), -3);
+      float y = a.y + st(26);
+      kit::Spaced(d, f.typed, st(11), ImVec2(a.x + st(32), y), kit::kStamp, TR("COMMUNITY SERVER \xC2\xB7 COULD NOT JOIN"), st(1.5f));
+      y += st(22);
+      kit::Heading(d, st(36), ImVec2(a.x + st(30), y), kit::kInk, TR("SERVER NOT UPDATED YET"), st(1.5f), w);
+      y += st(48);
+      kit::Wrapped(d, f.ui, st(18), ImVec2(a.x + st(30), y), kit::kInkSoft, text, w);
+      y += text_h + st(16);
+      kit::Wrapped(d, f.ui, st(14), ImVec2(a.x + st(30), y), kit::kInkFaint, foot, w);
+    }
+    // Back, then Official Reborn servers (chosen first), as the other two-button pop-ups (Question). His wording rule:
+    // always "official Reborn servers", never "official" alone, so the second button is wider.
+    if (in.left || in.right || in.up || in.down) popup_row_ = 1 - popup_row_;
+    int clicked = -1;
+    float x = a.x + st(30);
+    for (int i = 0; i < 2; ++i) {
+      const char* label = i == 0 ? TR("Back") : TR("Official Reborn servers");
+      const float bw = i == 0 ? st(180) : st(300);
+      const ImVec2 c0(x, b.y - st(70)), c1(x + bw, b.y - st(26));
+      const bool hover = ImGui::IsMouseHoveringRect(c0, c1);
+      if (hover && io.MouseDelta.x + io.MouseDelta.y != 0) popup_row_ = i;
+      const bool sel = popup_row_ == i;
+      if (sel) d->AddRectFilled(ImVec2(c0.x, c0.y + st(4)), ImVec2(c1.x, c1.y + st(4)), kit::kGreenShadow);
+      d->AddRectFilled(c0, c1, sel ? kit::kGreen : kit::kPaperCard);
+      if (!sel) d->AddRect(c0, c1, kit::kBorder, 0, 0, st(2));
+      const float tw = kit::TextWidth(f.ui_bold, st(20), label);
+      d->AddText(f.ui_bold, st(20), ImVec2((c0.x + c1.x - tw) * 0.5f, c0.y + st(8)), sel ? IM_COL32(255, 255, 255, 255) : kit::kInk,
+                 label);
+      if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clicked = i;
+      x += bw + st(20);
+    }
+    if (in.accept) clicked = popup_row_;
+    if (in.back) clicked = 0;
+    if (clicked < 0) return;
+    server_outdated_popup_ = false;
+    REXLOG_INFO("BF join: the not updated pop-up answered: {}", clicked == 1 ? "Official Reborn servers" : "Back");
+    if (clicked == 1) OfficialServers();
+  }
+  // The server browser on its Official tab (the server type chosen stays), from wherever the join was asked.
+  void OfficialServers() {
+    if (page_ != Page::kServers) OpenBrowser();
+    browser_tab_ = kTabOfficial, row_ = 0, scroll_ = 0, browser_typing_ = false, direct_keys_ = false;
+    BrowserNote(TR("THE OFFICIAL REBORN SERVERS"));
   }
   void UpdatePage(ImDrawList* d, ImGuiIO& io, Input in) {
     NotePage("update");
@@ -5107,7 +5217,7 @@
     const bool downloading = state == update::State::kDownloading;
     const bool nothing = state == update::State::kNone;
     const bool failed = state == update::State::kFailed || nothing;
-    if (failed) Prompts(d, st, st.P(240, 720 - 30 - 42), {{kit::Button::kA, "Try again"}, {kit::Button::kB, "Back"}}, in);
+    if (failed) Prompts(d, st, st.P(240, 720 - 30 - 42), {{kit::Button::kA, TR("Try again")}, {kit::Button::kB, TR("Back")}}, in);
     const ImVec2 a = st.P(240, 200), b = st.P(1040, 480);
     {
       kit::Turn turn(d, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), -0.4f);
@@ -5115,27 +5225,31 @@
       kit::Tape(d, ImVec2((a.x + b.x) * 0.5f, a.y + st(4)), st(110), st(26), 2);
       const float x = a.x + st(44), w = st(712);
       kit::Spaced(d, f.typed, st(15), ImVec2(x, a.y + st(40)), kit::kInkFaint,
-                  "VERSION " + std::string(BfVersion()) + " \xC2\xB7 AUTOMATIC UPDATE", st(2));
+                  TRF("VERSION {} \xC2\xB7 AUTOMATIC UPDATE", BfVersion()), st(2));
       const uint64_t got = u.bytes.load(), total = u.total.load();
-      const std::string heading = nothing       ? (message == "Up to date" ? "NO NEWER VERSION YET" : "UPDATE NOT FOUND")
-                                  : failed      ? "UPDATE NOT INSTALLED"
-                                  : looking     ? "LOOKING FOR THE UPDATE"
-                                  : downloading ? "DOWNLOADING " + version
-                                                : "UPDATING TO " + version;
+      const std::string heading = nothing       ? std::string(message == "Up to date" ? TR("NO NEWER VERSION YET") : TR("UPDATE NOT FOUND"))
+                                  : failed      ? std::string(TR("UPDATE NOT INSTALLED"))
+                                  : looking     ? std::string(TR("LOOKING FOR THE UPDATE"))
+                                  : downloading ? TRF("DOWNLOADING {}", version)
+                                                : TRF("UPDATING TO {}", version);
       kit::Heading(d, st(52), ImVec2(x, a.y + st(64)), kit::kInk, heading, st(2), w);
       std::string line;
       if (nothing && message == "Up to date")
-        line = fmt::format("Version {} is the newest one out{}. Try again in a few minutes.", BfVersion(),
-                           update_needs_.empty() ? "" : ", and the servers ask for " + update_needs_);
-      else if (nothing) line = message.empty() ? "Could not check for updates." : message + " Check your connection, then try again.";
-      else if (failed) line = message;
-      else if (looking) line = "Asking for the newest version.";
+        line = update_needs_.empty()
+                   ? TRF("Version {} is the newest one out. Try again in a few minutes.", BfVersion())
+                   : TRF("Version {} is the newest one out, and the servers ask for {}. Try again in a few minutes.", BfVersion(),
+                         update_needs_);
+      else if (nothing)
+        line = message.empty() ? std::string(TR("Could not check for updates."))
+                               : TR(message) + " " + TR("Check your connection, then try again.");
+      else if (failed) line = TR(message);
+      else if (looking) line = TR("Asking for the newest version.");
       else if (downloading)
-        line = total ? fmt::format("{:.0f} MB of {:.0f} MB. It installs by itself when it is here.", double(got) / 1048576.0,
-                                   double(total) / 1048576.0)
-                     : std::string("Downloading the new version.");
-      else if (state == update::State::kInstalled) line = message;
-      else line = "Installing the new version. The game starts again by itself in a moment.";
+        line = total ? TRF("{:.0f} MB of {:.0f} MB. It installs by itself when it is here.", double(got) / 1048576.0,
+                           double(total) / 1048576.0)
+                     : std::string(TR("Downloading the new version."));
+      else if (state == update::State::kInstalled) line = TR(message);
+      else line = TR("Installing the new version. The game starts again by itself in a moment.");
       kit::Wrapped(d, f.ui, st(20), ImVec2(x, a.y + st(134)), failed && !nothing ? kit::kRed : kit::kInkSoft, line, w);
       if (!failed) {
         const ImVec2 b0(x, a.y + st(206)), b1(x + w, a.y + st(226));

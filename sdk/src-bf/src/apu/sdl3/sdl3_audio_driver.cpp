@@ -77,10 +77,24 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
   channels_ = channels;
   opened_name_ = WantedName();
   target_ = WantedDevice(opened_name_);
+  // (Battlefield 1943 Reborn patch, ally-0486) A stereo device gets the game's own stereo fold: its layout is asked
+  // BEFORE the stream opens. SDL3 opens a physical device with at least the channels asked for
+  // (OpenPhysicalAudioDevice), so on PipeWire and PulseAudio the device read back after opening always had 6, and the
+  // sound server folded the 5.1 mix itself (the ROG Ally's 'Analog Stereo' speakers, 30 Nov 2026). WASAPI keeps the
+  // endpoint's own mix format, so Windows read back 2 and reopened stereo below (that check stays).
+  const auto layout_for = [&](SDL_AudioDeviceID id) {
+    SDL_AudioSpec native = {};
+    const bool stereo = channels > 2 && SDL_GetAudioDeviceFormat(id, &native, nullptr) && native.channels > 0 &&
+                        native.channels <= 2;
+    spec.channels = stereo ? 2 : static_cast<int>(channels);
+    channels_ = static_cast<u32>(spec.channels);
+  };
+  layout_for(target_);
   stream_ = SDL_OpenAudioDeviceStream(target_, &spec, &OnPull, this);
   if (!stream_ && target_ != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
     REXAPU_WARN("the audio device '{}' did not open ({}), the system default plays", opened_name_, SDL_GetError());
     target_ = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    layout_for(target_);
     stream_ = SDL_OpenAudioDeviceStream(target_, &spec, &OnPull, this);
   }
   if (!stream_) {
@@ -90,7 +104,7 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
   }
   SDL_AudioSpec device = {};
   if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, nullptr) &&
-      device.channels <= 2 && channels > 2) {
+      device.channels <= 2 && channels_ > 2) {
     SDL_DestroyAudioStream(stream_);
     spec.channels = 2;
     channels_ = 2;

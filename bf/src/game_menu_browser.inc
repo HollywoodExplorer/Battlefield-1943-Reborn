@@ -110,21 +110,34 @@
   }
   bool browser_has_players_ = false, browser_not_full_ = false;  // the filter chips
   // The type chip (26 Nov 2026, Daybreak beside Night Ops; Classic since the server type page, 27 Nov 2026,
-  // game_menu_modes.inc): every server, Classic only (neither Night Ops nor Daybreak), Night Ops only, Daybreak only;
-  // a click goes on to the next (it was the NIGHT OPS chip, on or off). The server type page sets it.
-  static constexpr int kEventAll = 0, kEventNight = 1, kEventDaybreak = 2, kEventClassic = 3;
+  // game_menu_modes.inc). Since 1 Dec 2026 two kinds (TekRantGaming: "I want it just to say classic and reborn
+  // operations"): Classic, and Reborn Operations (its Night Ops and Daybreak rounds, and the Night Ops and Daybreak
+  // servers of before); a click goes to the other. kEventAll is the browser before a kind was chosen (opened from the
+  // pause); kEventNight and kEventDaybreak are no longer offered.
+  static constexpr int kEventAll = 0, kEventNight = 1, kEventDaybreak = 2, kEventClassic = 3, kEventReborn = 4;
   int browser_event_ = kEventAll;
   static bool EventPasses(int event, const ServerInfo& sv) {
     switch (event) {
       case kEventNight: return sv.night;
       case kEventDaybreak: return sv.daybreak;
-      case kEventClassic: return !sv.night && !sv.daybreak;
+      case kEventClassic: return !sv.RebornOperations();
+      case kEventReborn: return sv.RebornOperations();
       default: return true;
     }
   }
   static const char* EventName(int event) {
-    return event == kEventNight ? "NIGHT OPS" : event == kEventDaybreak ? "DAYBREAK" : event == kEventClassic ? "CLASSIC" : "ALL";
+    return event == kEventNight      ? N_("NIGHT OPS")
+           : event == kEventDaybreak ? N_("DAYBREAK")
+           : event == kEventClassic  ? N_("CLASSIC")
+           : event == kEventReborn   ? N_("REBORN OPERATIONS")
+                                     : N_("ALL");
   }
+  // A Reborn Operations round's name: "Night Ops" for "night", "Daybreak" for "dawn".
+  static const char* RoundName(const std::string& time) { return time == "night" ? N_("Night Ops") : time == "dawn" ? N_("Daybreak") : ""; }
+  // The Reborn tab's two groups (TekRantGaming, 1 Dec 2026: "I would like for the reborn official servers to always be
+  // at the top, regardless of player count ... And then I want there to be a clear, visible line that then says trusted
+  // community servers and then lists them all"): ours first, then the trusted community servers under their line.
+  static bool TrustedRow(const ServerInfo& sv) { return sv.official && sv.promoted; }
   std::string browser_region_;       // the region chip: only this region's servers (a code of regions.h); empty: all
   // The size chip (server sizes, docs/SERVER-SIZES.md; TekRantGaming, 20 Nov 2026: the size shown, no pop-up): only
   // servers of this size (24: the game's own and smaller, 32, 64); 0: all.
@@ -171,7 +184,7 @@
     for (const std::string& k : favs) all += (all.empty() ? "" : ";") + k;
     settings_.values["favourite_servers"] = all.substr(0, 1000);
     settings_.Save();
-    BrowserNote(add ? "KEPT IN THE FAVOURITES" : "TAKEN OUT OF THE FAVOURITES");
+    BrowserNote(add ? TR("KEPT IN THE FAVOURITES") : TR("TAKEN OUT OF THE FAVOURITES"));
     REXLOG_INFO("BF browser: {} {} ({})", add ? "a favourite:" : "no longer a favourite:", sv.name, key);
   }
 
@@ -195,7 +208,14 @@
       if (!search.empty() && Lower(sv.name + " " + sv.map).find(search) == std::string::npos) continue;
       out.push_back(sv);
     }
-    std::stable_sort(out.begin(), out.end(), [this](const ServerInfo& p, const ServerInfo& q) {
+    const bool reborn_tab = browser_tab_ == kTabOfficial;
+    std::stable_sort(out.begin(), out.end(), [this, reborn_tab](const ServerInfo& p, const ServerInfo& q) {
+      // The Reborn tab: our own servers always first, whatever their players or ping; the trusted community servers
+      // after them, under their line (BrowserPage).
+      if (reborn_tab && TrustedRow(p) != TrustedRow(q)) return !TrustedRow(p);
+      // A community server not updated to this game's version yet (server_list.h needs_update) after the ones that
+      // can be joined, whatever the order.
+      if (p.needs_update != q.needs_update) return !p.needs_update;
       if (sort_by_ping_) {
         const int a = p.ping_ms < 0 ? 1 << 20 : p.ping_ms, b = q.ping_ms < 0 ? 1 << 20 : q.ping_ms;
         if (a != b) return a < b;
@@ -232,12 +252,25 @@
   float RowBanner(ImDrawList* d, const Stage& st, ImVec2 at, const ServerInfo& sv, float h) {
     if (!sv.official) return 0;
     const kit::Fonts& f = kit::GetFonts();
-    const char* t = sv.promoted ? "TRUSTED COMMUNITY SERVER" : "REBORN OFFICIAL SERVER";
+    const char* t = sv.promoted ? TR("TRUSTED COMMUNITY SERVER") : TR("REBORN OFFICIAL SERVER");
     const float size = h * 1.05f, track = st(0.6f), pad = st(4.5f);
     const ImVec2 b(at.x + kit::SpacedWidth(f.ui_bold, size, t, track) + pad * 2, at.y + h);
     d->AddRectFilled(at, b, sv.promoted ? kit::kGold : kit::kStrip);
     kit::Spaced(d, f.ui_bold, size, ImVec2(at.x + pad, at.y + (h - size * 1.45f) * 0.5f + size * 0.17f),
                 sv.promoted ? kit::kInk : kit::kStripText, t, track);
+    return b.x - at.x;
+  }
+
+  // NEEDS UPDATE in the band's place (RowBanner's look, in the stamp's red; cream on the chosen row's green): a
+  // community server not updated to this game's version yet (server_list.h needs_update). Returns its width.
+  float UpdateBanner(ImDrawList* d, const Stage& st, ImVec2 at, float h, bool on_green) {
+    const kit::Fonts& f = kit::GetFonts();
+    const char* t = TR("NEEDS UPDATE");
+    const float size = h * 1.05f, track = st(0.6f), pad = st(4.5f);
+    const ImVec2 b(at.x + kit::SpacedWidth(f.ui_bold, size, t, track) + pad * 2, at.y + h);
+    d->AddRectFilled(at, b, on_green ? kit::kCream : kit::kStamp);
+    kit::Spaced(d, f.ui_bold, size, ImVec2(at.x + pad, at.y + (h - size * 1.45f) * 0.5f + size * 0.17f),
+                on_green ? kit::kStamp : kit::kCream, t, track);
     return b.x - at.x;
   }
 
@@ -318,16 +351,18 @@
       }
       const ServerNotice notice = list_.notice();
       const std::string eyebrow =
-          notice.active() && !lan ? "PACIFIC THEATRE \xC2\xB7 SERVERS CLOSED \xC2\xB7 " + Upper(notice.title)
-          : !online_ok ? "PACIFIC THEATRE \xC2\xB7 THE SERVER LIST IS NOT REACHABLE RIGHT NOW"
-                     : fmt::format("PACIFIC THEATRE \xC2\xB7 {}{} {} \xC2\xB7 {} {} ONLINE",
-                                   browser_event_ == kEventAll ? std::string() : std::string(EventName(browser_event_)) + " \xC2\xB7 ",
-                                   listed_n, listed_n == 1 ? "SERVER" : "SERVERS", players, players == 1 ? "PLAYER" : "PLAYERS");
+          notice.active() && !lan ? TRF("PACIFIC THEATRE \xC2\xB7 SERVERS CLOSED \xC2\xB7 {}", Upper(notice.title))
+          : !online_ok ? std::string(TR("PACIFIC THEATRE \xC2\xB7 THE SERVER LIST IS NOT REACHABLE RIGHT NOW"))
+                     : fmt::format("{} \xC2\xB7 {}{} \xC2\xB7 {}", TR("PACIFIC THEATRE"),
+                                   browser_event_ == kEventAll ? std::string() : std::string(TR(EventName(browser_event_))) + " \xC2\xB7 ",
+                                   listed_n == 1 ? TRF("{} SERVER", listed_n) : TRF("{} SERVERS", listed_n),
+                                   players == 1 ? TRF("{} PLAYER ONLINE", players) : TRF("{} PLAYERS ONLINE", players));
       kit::Spaced(d, f.typed, st(10.5f), st.P(48, 91), kit::kKhakiDim, eyebrow, st(2));
-      kit::GameText(d, kit::GameFont::kHeadline, st(40), st.P(48, 105), kit::kCream, "SERVER BROWSER");
+      kit::GameText(d, kit::GameFont::kHeadline, st(40), st.P(48, 105), kit::kCream, TR("SERVER BROWSER"));
     }
     {
-      static const char* kTabNames[kBrowserTabCount] = {"Reborn", "Community", "Favourites", "LAN", "Direct connect"};
+      static const char* kTabNames[kBrowserTabCount] = {N_("Reborn"), N_("Community"), N_("Favourites"), N_("LAN"),
+                                                        N_("Direct connect")};
       // 0.4.2: manila folder tabs; the open one in front, the others behind it and a little lower.
       const float y0 = st.P(0, 170).y, h = st(34), size = st(13);  // standing on the table's sheet (204)
       struct TabBox {
@@ -338,7 +373,7 @@
       std::vector<TabBox> boxes;
       float x = st.P(48, 0).x;
       for (int t = 0; t < kBrowserTabCount; ++t) {
-        const float lw = kit::TextWidth(f.ui_bold, size, kTabNames[t]);
+        const float lw = kit::TextWidth(f.ui_bold, size, TR(kTabNames[t]));
         const std::string count = t < 3 ? std::to_string(counts[t]) : t == kTabLan && lan ? std::to_string(lan_found.size()) : "";
         const float cw = count.empty() ? 0 : kit::TextWidth(f.ui_bold, st(9.25f), count) + st(10);
         const float w = st(22) + lw + (count.empty() ? st(22) : st(10) + cw + st(14));
@@ -353,7 +388,7 @@
         kit::FolderTab(d, a, b2, st.u, cur, over);
         const float th = b2.y - a.y;
         d->AddText(f.ui_bold, size, ImVec2(a.x + st(22), a.y + (th - size * 1.45f) * 0.5f),
-                   cur ? kit::kInk : IM_COL32(34, 36, 27, 215), kTabNames[t]);
+                   cur ? kit::kInk : IM_COL32(34, 36, 27, 215), TR(kTabNames[t]));
         if (!box.count.empty()) {
           const ImVec2 c0(a.x + st(22) + box.lw + st(10), a.y + (th - st(15)) * 0.5f), c1(c0.x + box.cw, c0.y + st(15));
           d->AddRectFilled(c0, c1, cur ? kit::kStrip : IM_COL32(34, 36, 27, 60));
@@ -371,14 +406,14 @@
     // ---- the prompts (drawn first: a click on one is that button's press for the rest of the frame)
     std::vector<Cue> cues;
     if (!direct)
-      cues = {{kit::Button::kA, "JOIN"}, {kit::Button::kX, "REFRESH"}, {kit::Button::kY, "FAVOURITE"},
-              {kit::Button::kLB, "TABS"}, {kit::Button::kB, "BACK"}};
+      cues = {{kit::Button::kA, TR("JOIN")}, {kit::Button::kX, TR("REFRESH")}, {kit::Button::kY, TR("FAVOURITE")},
+              {kit::Button::kLB, TR("TABS")}, {kit::Button::kB, TR("BACK")}};
     else if (direct_keys_)
-      cues = {{kit::Button::kA, "TYPE"}, {kit::Button::kX, "DELETE"}, {kit::Button::kStart, "CONNECT", "Enter"},
-              {kit::Button::kB, "DONE TYPING"}};
+      cues = {{kit::Button::kA, TR("TYPE")}, {kit::Button::kX, TR("DELETE")}, {kit::Button::kStart, TR("CONNECT"), "Enter"},
+              {kit::Button::kB, TR("DONE TYPING")}};
     else
-      cues = {{kit::Button::kA, "TYPE"}, {kit::Button::kStart, "CONNECT", "Enter"}, {kit::Button::kLB, "TABS"},
-              {kit::Button::kB, "BACK"}};
+      cues = {{kit::Button::kA, TR("TYPE")}, {kit::Button::kStart, TR("CONNECT"), "Enter"}, {kit::Button::kLB, TR("TABS")},
+              {kit::Button::kB, TR("BACK")}};
     Prompts(d, st, st.P(48, 662), cues, in, 15);
     MenuFoot(d, st);
     const ImVec2 ta = st.P(48, 204), tb = st.P(872, 640), pa = st.P(887, 204), pb = st.P(1232, 640);
@@ -397,11 +432,11 @@
         cx -= st(8);
       };
       bool c_sort = false, c_night = false, c_full = false, c_players = false, c_region = false, c_size = false;
-      chip_right(sort_by_ping_ ? "SORT: PING" : "SORT: PLAYERS", false, &c_sort);
+      chip_right(sort_by_ping_ ? TR("SORT: PING") : TR("SORT: PLAYERS"), false, &c_sort);
       if (kNightOps)  // night_ops.h: not in every build
-        chip_right(std::string("TYPE: ") + EventName(browser_event_), browser_event_ != kEventAll, &c_night);
-      chip_right("NOT FULL", browser_not_full_, &c_full);
-      chip_right("HAS PLAYERS", browser_has_players_, &c_players);
+        chip_right(TRF("TYPE: {}", TR(EventName(browser_event_))), browser_event_ != kEventAll, &c_night);
+      chip_right(TR("NOT FULL"), browser_not_full_, &c_full);
+      chip_right(TR("HAS PLAYERS"), browser_has_players_, &c_players);
       // The region chip (TekRantGaming, 13 Nov 2026: servers say their region): a click goes through the regions
       // the listed servers are in, then back to all of them.
       std::vector<std::string> regions;
@@ -411,8 +446,8 @@
       if (!browser_region_.empty() && std::find(regions.begin(), regions.end(), browser_region_) == regions.end()) browser_region_.clear();
       if (!regions.empty()) {
         const Region* r = FindRegion(browser_region_);
-        chip_right("REGION: " + (browser_region_.empty() ? std::string("ALL") : Upper(r ? r->name : browser_region_)), !browser_region_.empty(),
-                   &c_region);
+        chip_right(TRF("REGION: {}", browser_region_.empty() ? std::string(TR("ALL")) : Upper(r ? r->name : browser_region_)),
+                   !browser_region_.empty(), &c_region);
       }
       // The size chip, once any server listed is bigger than the game's own 24: a click goes through the sizes listed.
       std::vector<int> sizes;
@@ -421,8 +456,8 @@
       std::sort(sizes.begin(), sizes.end());
       if (browser_size_ && std::find(sizes.begin(), sizes.end(), browser_size_) == sizes.end()) browser_size_ = 0;
       if (!sizes.empty() && sizes.back() > 24)
-        chip_right(browser_size_ ? fmt::format("SIZE: {}", browser_size_ == 24 ? std::string("24 OR LESS") : std::to_string(browser_size_))
-                                 : std::string("SIZE: ALL"),
+        chip_right(browser_size_ ? TRF("SIZE: {}", browser_size_ == 24 ? std::string(TR("24 OR LESS")) : std::to_string(browser_size_))
+                                 : std::string(TR("SIZE: ALL")),
                    browser_size_ != 0, &c_size);
       if (c_size) {
         const auto at = std::find(sizes.begin(), sizes.end(), browser_size_);
@@ -433,9 +468,8 @@
         browser_region_ = browser_region_.empty() ? regions.front() : at + 1 == regions.end() ? std::string() : *(at + 1);
       }
       if (c_sort) sort_by_ping_ = !sort_by_ping_;
-      if (c_night)  // all, Classic, Night Ops, Daybreak, all (the server type page's order)
-        browser_event_ = browser_event_ == kEventAll ? kEventClassic : browser_event_ == kEventClassic ? kEventNight
-                         : browser_event_ == kEventNight ? kEventDaybreak : kEventAll;
+      if (c_night)  // Classic, Reborn Operations, Classic (the server type page's two kinds)
+        browser_event_ = browser_event_ == kEventClassic ? kEventReborn : kEventClassic;
       if (c_full) browser_not_full_ = !browser_not_full_;
       if (c_players) browser_has_players_ = !browser_has_players_;
       if (c_sort || c_night || c_full || c_players || c_region || c_size) row_ = 0, scroll_ = 0;
@@ -447,7 +481,7 @@
       d->AddCircle(mc, st(4.5f), kit::kInkSection, 16, st(1.6f));
       d->AddLine(ImVec2(mc.x + st(3.3f), mc.y + st(3.3f)), ImVec2(mc.x + st(7.5f), mc.y + st(7.5f)), kit::kInkSection, st(2));
       const float size = st(13.75f);
-      const std::string shown = browser_search_.empty() ? (typing ? "" : "Search servers") : browser_search_;
+      const std::string shown = browser_search_.empty() ? (typing ? "" : TR("Search servers")) : browser_search_;
       const ImVec2 tp(s0.x + st(30), s0.y + (s1.y - s0.y - size * 1.45f) * 0.5f);
       d->AddText(f.ui_bold, size, tp, browser_search_.empty() ? kit::kInkSection : kit::kInk, shown.c_str());
       if (typing && std::fmod(ImGui::GetTime(), 1.0) < 0.6) {
@@ -477,10 +511,19 @@
     // (TYPE, an icon for Classic, Night Ops or Daybreak: TekRantGaming, 27 Nov 2026, hotfix 0.4.8.1; the NIGHT and
     // DAYBREAK chips that followed the name moved into it, and stay on the chosen server's card.)
     const float colx[8] = {st(14), st(236), st(280), st(410), st(536), st(650), st(698), st(746)};
-    static const char* kHeads[8] = {"SERVER", "TYPE", "MAP", "REGION", "PLAYERS", "BOTS", "TICK", "PING"};
-    for (int c = 0; c < 8; ++c)
-      kit::GameText(d, kit::GameFont::kListHeader, st(10), ImVec2(ta.x + colx[c], ta.y + (head - st(10)) * 0.5f), kit::kInkFaint,
-                    kHeads[c], st(0.6f));
+    static const char* kHeads[8] = {N_("SERVER"),  N_("TYPE##column"), N_("MAP"),  N_("REGION"),
+                                    N_("PLAYERS"), N_("BOTS"), N_("TICK"), N_("PING")};
+    for (int c = 0; c < 8; ++c) {
+      // Each header shrinks to its column (a longer translation, lang.h): to the next column's start, the last to
+      // the table's edge.
+      const std::string head_text = TR(kHeads[c]);
+      const float room = (c < 7 ? colx[c + 1] : tb.x - ta.x) - colx[c] - st(6);
+      float cap = st(10), track = st(0.6f);
+      if (const float w = kit::GameTextWidth(kit::GameFont::kListHeader, cap, head_text, track); w > room && w > 0)
+        cap *= room / w, track *= room / w;
+      kit::GameText(d, kit::GameFont::kListHeader, cap, ImVec2(ta.x + colx[c], ta.y + (head - cap) * 0.5f), kit::kInkFaint,
+                    head_text, track);
+    }
     d->AddRectFilled(ImVec2(ta.x, ta.y + head - st(2)), ImVec2(tb.x, ta.y + head), kit::kInk);
     const int n = int(servers.size());
     if (n) {
@@ -488,12 +531,21 @@
       if (in.down) row_ = (row_ + 1) % n;
     }
     row_ = std::clamp(row_, 0, std::max(0, n - 1));
-    const float top = ta.y + head, area = tb.y - top, rows_h = float(n) * rh;
+    // The Reborn tab's line over its trusted community servers (they come after ours: BrowserServers): the first such
+    // row, its line drawn in the list's own space above it; -1: none listed.
+    int trusted_from = -1;
+    if (browser_tab_ == kTabOfficial && !lan)
+      for (int i = 0; i < n && trusted_from < 0; ++i)
+        if (TrustedRow(servers[size_t(i)])) trusted_from = i;
+    const float line_h = trusted_from >= 0 ? st(30) : 0.0f;
+    auto row_top = [&](int i) { return float(i) * rh + (trusted_from >= 0 && i >= trusted_from ? line_h : 0.0f); };
+    const float top = ta.y + head, area = tb.y - top, rows_h = float(n) * rh + line_h;
     if (ImGui::IsMouseHoveringRect(ta, tb) && io.MouseWheel != 0) scroll_ -= io.MouseWheel * rh * 2;
-    if (in.up || in.down) {  // the chosen row kept in view
-      const float ry = float(row_) * rh;
+    if (in.up || in.down) {  // the chosen row kept in view (the line with the first trusted row)
+      const float ry = row_top(row_) - (row_ == trusted_from ? line_h : 0.0f);
+      const float rb = row_top(row_) + rh;
       if (ry < scroll_) scroll_ = ry;
-      if (ry + rh > scroll_ + area) scroll_ = ry + rh - area;
+      if (rb > scroll_ + area) scroll_ = rb - area;
     }
     scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, rows_h - area));
     d->PushClipRect(ImVec2(ta.x, top), tb, true);
@@ -501,7 +553,7 @@
     bool join = false;
     for (int i = 0; i < n; ++i) {
       const ServerInfo& sv = servers[size_t(i)];
-      const float y = top + float(i) * rh - scroll_;
+      const float y = top + row_top(i) - scroll_;
       if (y + rh < top || y > tb.y) continue;
       const ImVec2 r0(ta.x, y), r1(tb.x, y + rh);
       const bool sel = i == row_;
@@ -514,7 +566,9 @@
         d->AddRectFilled(r0, r1, IM_COL32(34, 36, 27, 16));
       }
       d->AddLine(ImVec2(ta.x, r1.y - 0.5f), ImVec2(tb.x, r1.y - 0.5f), IM_COL32(34, 36, 27, 30), 1.0f);
-      const ImU32 ink = sel ? kit::kCream : full ? kit::kInkSection : kit::kInk;
+      // Faint: full, or a community server not updated to this game's version yet (needs_update: NEEDS UPDATE under its
+      // name, in the stamp's red).
+      const ImU32 ink = sel ? kit::kCream : sv.needs_update ? kit::kInkFaint : full ? kit::kInkSection : kit::kInk;
       {  // the name, and NIGHT
         const float cap = st(12);
         d->PushClipRect(ImVec2(ta.x, top), ImVec2(ta.x + colx[1] - st(6), tb.y), true);
@@ -537,7 +591,7 @@
           iw += hw + st(8);
         }
         // A Reborn tab server (ours, or a promoted community one: plasma.py Promoted) has its band under the name.
-        const float name_y = sv.official ? y + st(6.5f) : y + (rh - cap) * 0.5f;
+        const float name_y = sv.official || sv.needs_update ? y + st(6.5f) : y + (rh - cap) * 0.5f;
         // A name longer than its column (TekRantGaming, 27 Nov 2026, hotfix 0.4.8.1: "if the server name is longer than
         // the character limit, it should scroll so you can see the full name when it's been hovered over"): while its
         // row is hovered or chosen it scrolls to its end and back, resting a second at each end, from its start each
@@ -565,7 +619,8 @@
         if (shift > 0) d->PushClipRect(ImVec2(ta.x + colx[0] + iw, std::max(y, top)), ImVec2(ta.x + colx[1] - st(6), std::min(y + rh, tb.y)), true);
         float nw = iw - shift + kit::GameText(d, kit::GameFont::kText, cap, ImVec2(ta.x + colx[0] + iw - shift, name_y), ink, sv.name);
         if (shift > 0) d->PopClipRect();
-        RowBanner(d, st, ImVec2(ta.x + colx[0] + iw, y + st(23)), sv, st(15));
+        if (sv.needs_update) UpdateBanner(d, st, ImVec2(ta.x + colx[0] + iw, y + st(23)), st(15), sel);
+        else RowBanner(d, st, ImVec2(ta.x + colx[0] + iw, y + st(23)), sv, st(15));
         (void)nw;
         d->PopClipRect();
       }
@@ -588,6 +643,13 @@
                        ImVec2(c.x + std::cos(a) * r * 1.25f, hy + std::sin(a) * r * 1.25f), amber, st(1.4f));
           }
           d->AddLine(ImVec2(c.x - r * 1.3f, hy), ImVec2(c.x + r * 1.3f, hy), amber, st(1.4f));
+        } else if (sv.custom_world) {
+          // A customised world (1 Dec 2026): Reborn Operations with the host's own sky, a cloud.
+          const ImU32 slate = sel ? kit::kCream : IM_COL32(70, 92, 110, 255);
+          d->AddCircleFilled(ImVec2(c.x - r * 0.45f, c.y + r * 0.15f), r * 0.5f, slate, 16);
+          d->AddCircleFilled(ImVec2(c.x + r * 0.1f, c.y - r * 0.2f), r * 0.65f, slate, 16);
+          d->AddCircleFilled(ImVec2(c.x + r * 0.6f, c.y + r * 0.2f), r * 0.45f, slate, 16);
+          d->AddRectFilled(ImVec2(c.x - r * 0.95f, c.y + r * 0.15f), ImVec2(c.x + r * 1.05f, c.y + r * 0.65f), slate);
         } else {
           const ImU32 olive = sel ? kit::kCream : IM_COL32(74, 112, 58, 255);
           ImVec2 pts[10];
@@ -599,7 +661,12 @@
             d->AddTriangleFilled(c, pts[k], pts[(k + 9) % 10], olive), d->AddTriangleFilled(c, pts[k], pts[(k + 1) % 10], olive);
         }
         if (hover && ImGui::IsMouseHoveringRect(ImVec2(c.x - r * 1.4f, y), ImVec2(c.x + r * 1.4f, y + rh)))
-          ImGui::SetTooltip("%s", sv.night && kNightOps ? "Night Ops" : sv.daybreak && kNightOps ? "Daybreak" : "Classic");
+          ImGui::SetTooltip("%s", sv.custom_world ? TR("Reborn Operations: the host's own time of day and weather")
+                                  : sv.reborn_ops ? (sv.night ? TR("Reborn Operations: a Night Ops round now")
+                                                            : TR("Reborn Operations: a Daybreak round now"))
+                                  : sv.night && kNightOps    ? TR("Reborn Operations: Night Ops")
+                                  : sv.daybreak && kNightOps ? TR("Reborn Operations: Daybreak")
+                                                             : TR("Classic"));
       }
       {  // the map: its picture and its name
         const float x = ta.x + colx[2];
@@ -646,7 +713,7 @@
       }
       // bots: Yes when the server has bots in it now (its own count, the bracket in PLAYERS), else No
       kit::GameText(d, kit::GameFont::kText, st(11), ImVec2(ta.x + colx[5], y + (rh - st(11)) * 0.5f),
-                    sv.bots > 0 ? ink : (sel ? IM_COL32(241, 234, 211, 150) : IM_COL32(90, 84, 64, 170)), sv.bots > 0 ? "Yes" : "No");
+                    sv.bots > 0 ? ink : (sel ? IM_COL32(241, 234, 211, 150) : IM_COL32(90, 84, 64, 170)), sv.bots > 0 ? TR("Yes") : TR("No"));
       // the tick rate (an older server says none)
       kit::GameText(d, kit::GameFont::kText, st(11), ImVec2(ta.x + colx[6], y + (rh - st(11)) * 0.5f), ink,
                     sv.tick_hz > 0 ? fmt::format("{} Hz", sv.tick_hz) : std::string("?"));
@@ -662,28 +729,59 @@
         browser_click_row_ = i, browser_click_at_ = now, clicked = i;
       }
     }
+    // The line over the trusted community servers: a heavy rule across the table, TRUSTED COMMUNITY SERVERS on a gold
+    // tape at its left (RowBanner's gold) and their count; ours above it, theirs below.
+    if (trusted_from >= 0) {
+      const float ly = top + float(trusted_from) * rh - scroll_;
+      if (ly + line_h >= top && ly <= tb.y) {
+        const float mid = ly + line_h * 0.5f;
+        d->AddRectFilled(ImVec2(ta.x, ly), ImVec2(tb.x, ly + line_h), IM_COL32(34, 36, 27, 22));
+        d->AddRectFilled(ImVec2(ta.x, mid - st(1.25f)), ImVec2(tb.x, mid + st(1.25f)), kit::kInk);
+        const char* label = TR("TRUSTED COMMUNITY SERVERS");
+        const float size = st(11), track = st(1.4f), pad = st(9);
+        const float lw = kit::SpacedWidth(f.ui_bold, size, label, track);
+        const ImVec2 l0(ta.x + st(14), mid - st(9)), l1(l0.x + lw + pad * 2, mid + st(9));
+        d->AddRectFilled(l0, l1, kit::kGold);
+        d->AddRect(l0, l1, kit::kInk, 0, 0, 1.0f);
+        kit::Spaced(d, f.ui_bold, size, ImVec2(l0.x + pad, l0.y + (l1.y - l0.y - size * 1.45f) * 0.5f + size * 0.12f), kit::kInk, label,
+                    track);
+        const int trusted = n - trusted_from;
+        const std::string count = trusted == 1 ? TRF("{} SERVER", trusted) : TRF("{} SERVERS", trusted);
+        const float cs = st(8.5f), cw = kit::SpacedWidth(f.ui_bold, cs, count, st(1.2f)) + st(12);
+        const ImVec2 c0(l1.x + st(8), mid - st(7)), c1(c0.x + cw, mid + st(7));
+        d->AddRectFilled(c0, c1, kit::kPaper);
+        d->AddRect(c0, c1, kit::kInk, 0, 0, 1.0f);
+        kit::Spaced(d, f.ui_bold, cs, ImVec2(c0.x + st(6), c0.y + (c1.y - c0.y - cs * 1.45f) * 0.5f + cs * 0.12f), kit::kInk, count,
+                    st(1.2f));
+      }
+    }
     d->PopClipRect();
     if (clicked >= 0) row_ = clicked;
     if (!n) {
       std::string why;
       if (lan)
-        why = "No match found on your network yet: it is asked every 3 seconds. A friend hosts one with Create Private "
-              "Match, Network type LAN; their PC's firewall has to let the game answer.";
-      else if (!online_ok) why = "The server list is not reachable right now. It is tried again every few seconds.";
-      else if (!browser_search_.empty()) why = fmt::format("Nothing matches \"{}\".", browser_search_);
+        why = TR("No match found on your network yet: it is asked every 3 seconds. A friend hosts one with Create Private "
+                 "Match, Network type LAN; their PC's firewall has to let the game answer.");
+      else if (!online_ok) why = TR("The server list is not reachable right now. It is tried again every few seconds.");
+      else if (!browser_search_.empty()) why = TRF("Nothing matches \"{}\".", browser_search_);
       else if (browser_tab_ == kTabFavourites)
-        why = fmt::format("No favourites yet. {} on a server keeps it here.",
-                          device_ == Device::kKeyboard ? KeyFor(kit::Button::kY) : "Y");
-      else if (browser_has_players_ || browser_not_full_ || browser_event_ || browser_size_) why = "No server passes the filters. Switch one off.";
+        why = TRF("No favourites yet. {} on a server keeps it here.",
+                  device_ == Device::kKeyboard ? KeyFor(kit::Button::kY) : "Y");
+      else if (browser_has_players_ || browser_not_full_ || browser_size_ || !browser_region_.empty())
+        why = TR("No server passes the filters. Switch one off.");
+      else if (browser_event_ == kEventClassic || browser_event_ == kEventReborn)
+        why = TRF("No {} server on this tab right now. The TYPE chip shows the other kind; the list refreshes every 5 "
+                  "seconds.",
+                  browser_event_ == kEventClassic ? TR("Classic") : TR("Reborn Operations"));
       else
-        why = fmt::format("No {} server right now. The list refreshes every 5 seconds.",
-                          browser_tab_ == kTabOfficial ? "Reborn" : "community");
+        why = browser_tab_ == kTabOfficial ? TR("No Reborn server right now. The list refreshes every 5 seconds.")
+                                           : TR("No community server right now. The list refreshes every 5 seconds.");
       kit::Wrapped(d, f.ui, st(13.75f), ImVec2(ta.x + st(20), top + st(20)), kit::kInkFaint, why, tb.x - ta.x - st(40));
     }
     // Maintenance mode (server_list.h ServerNotice): its words over the top of the list; the servers stay under it.
     if (const ServerNotice notice = list_.notice(); notice.active() && !lan && own_backend_.empty()) {
       const float nw = tb.x - ta.x - st(40);
-      const std::string title = "SERVERS CLOSED \xC2\xB7 " + Upper(notice.title);
+      const std::string title = TRF("SERVERS CLOSED \xC2\xB7 {}", Upper(notice.title));
       const float th = kit::WrappedHeight(f.ui, st(14), notice.text, nw - st(24));
       const ImVec2 n0(ta.x + st(20), top + st(10)), n1(tb.x - st(20), top + st(10) + st(18) + st(26) + th + st(16));
       d->AddRectFilled(n0, n1, IM_COL32(244, 236, 214, 250));
@@ -707,9 +805,9 @@
                   Upper(sv ? (sv->map.empty() ? "Wake Island" : sv->map) : "Wake Island"));
     const bool fav = sv && IsFavourite(*sv);
     if (!sv) {
-      kit::Spaced(d, f.typed, st(10), ImVec2(pa.x + st(18), p1.y + st(18)), kit::kInkSection, "NO SERVER CHOSEN", st(2));
+      kit::Spaced(d, f.typed, st(10), ImVec2(pa.x + st(18), p1.y + st(18)), kit::kInkSection, TR("NO SERVER CHOSEN"), st(2));
       kit::Wrapped(d, f.ui, st(12.75f), ImVec2(pa.x + st(18), p1.y + st(36)), kit::kInkFaint,
-                   "Pick a server in the table to see it here.", pb.x - pa.x - st(36));
+                   TR("Pick a server in the table to see it here."), pb.x - pa.x - st(36));
     } else {
       const bool full = sv->max_players > 0 && sv->players >= sv->max_players;
       const ImVec2 j0(pa.x + st(18), pb.y - st(18) - st(40)), j1(pb.x - st(18) - st(40) - st(8), pb.y - st(18));
@@ -720,26 +818,34 @@
       if (sv->official)
         x += RowBanner(d, st, ImVec2(x, y), *sv, kh) + st(6);
       else
-        x += Chip(d, st, ImVec2(x, y), st(18), "COMMUNITY", kit::kStrip, kit::kStripText, false) + st(6);
+        x += Chip(d, st, ImVec2(x, y), st(18), TR("COMMUNITY"), kit::kStrip, kit::kStripText, false) + st(6);
+      // The round now (a Reborn Operations server's changes with its rotation: "NIGHT OPS NOW").
       if (sv->night && kNightOps)
-        x += Chip(d, st, ImVec2(x, cy), st(18), "NIGHT OPS", IM_COL32(40, 46, 88, 255), kit::kStripText, false) + st(6);
+        x += Chip(d, st, ImVec2(x, cy), st(18), sv->reborn_ops ? TR("NIGHT OPS NOW") : TR("NIGHT OPS"), IM_COL32(40, 46, 88, 255),
+                  kit::kStripText, false) + st(6);
       else if (sv->daybreak && kNightOps)
-        x += Chip(d, st, ImVec2(x, cy), st(18), "DAYBREAK", IM_COL32(150, 84, 36, 255), kit::kStripText, false) + st(6);
-      if (fav) Chip(d, st, ImVec2(x, cy), st(18), "FAVOURITE", kit::kGold, kit::kInk, false);
+        x += Chip(d, st, ImVec2(x, cy), st(18), sv->reborn_ops ? TR("DAYBREAK NOW") : TR("DAYBREAK"), IM_COL32(150, 84, 36, 255),
+                  kit::kStripText, false) + st(6);
+      else if (sv->custom_world)
+        x += Chip(d, st, ImVec2(x, cy), st(18), TR("CUSTOM WORLD"), IM_COL32(70, 92, 110, 255), kit::kStripText, false) + st(6);
+      if (sv->needs_update) x += Chip(d, st, ImVec2(x, cy), st(18), TR("NEEDS UPDATE"), kit::kStamp, kit::kCream, false) + st(6);
+      if (fav) Chip(d, st, ImVec2(x, cy), st(18), TR("FAVOURITE"), kit::kGold, kit::kInk, false);
       y += kh + st(14);
       kit::GameText(d, kit::GameFont::kText, st(13), ImVec2(pa.x + st(18), y), kit::kInk, sv->name);
       y += st(13) + st(10);
-      std::string line = fmt::format("{} / {} PLAYERS", sv->players, sv->max_players);
-      if (sv->bots > 0) line += fmt::format(" \xC2\xB7 {} BOT{}", sv->bots, sv->bots == 1 ? "" : "S");
-      if (sv->queue > 0) line += fmt::format(" \xC2\xB7 {} IN QUEUE", sv->queue);
-      if (sv->ping_ms >= 0) line += fmt::format(" \xC2\xB7 {} MS", sv->ping_ms);
-      if (full) line += " \xC2\xB7 FULL";
+      std::string line = TRF("{} / {} PLAYERS", sv->players, sv->max_players);
+      if (sv->bots > 0) line += " \xC2\xB7 " + (sv->bots == 1 ? TRF("{} BOT", sv->bots) : TRF("{} BOTS", sv->bots));
+      if (sv->queue > 0) line += " \xC2\xB7 " + TRF("{} IN QUEUE", sv->queue);
+      if (sv->ping_ms >= 0) line += " \xC2\xB7 " + TRF("{} MS", sv->ping_ms);
+      if (full) line += std::string(" \xC2\xB7 ") + TR("FULL");
       kit::Spaced(d, f.typed, st(9.5f), ImVec2(pa.x + st(18), y), full ? kit::kStamp : kit::kInkSection, line, st(1.5f));
       y += st(20);
       const std::string desc = !sv->description.empty() ? sv->description
-                               : sv->promoted              ? "A trusted community server, listed with ours by TRG Studios."
-                               : sv->official              ? "A Reborn server, run by TRG Studios."
-                                                           : "A community server.";
+                               : sv->RebornOperations() && sv->Reborn()
+                                   ? TR("Reborn Operations, run by TRG Studios.")
+                               : sv->promoted              ? TR("A trusted community server, listed with ours by TRG Studios.")
+                               : sv->official              ? TR("A Reborn server, run by TRG Studios.")
+                                                           : TR("A community server.");
       y += kit::Wrapped(d, f.ui, st(12), ImVec2(pa.x + st(18), y), kit::kInk, desc, pb.x - pa.x - st(36)) + st(12);
       auto row = [&](const char* k, const std::string& v) {
         d->AddLine(ImVec2(pa.x + st(18), y), ImVec2(pb.x - st(18), y), kit::kRule, 1.0f);
@@ -752,25 +858,40 @@
       {  // where it is, with the flag before the name
         const Region* r = FindRegion(sv->region);
         const float flag_y = y + st(7);
-        row("Region", r ? r->name : sv->region.empty() ? "Not said" : sv->region);
+        row(TR("Region"), r ? r->name : sv->region.empty() ? TR("Not said") : sv->region);
         if (r) {
           const float vw = kit::TextWidth(f.ui_bold, st(12), r->name);
           const ImVec2 f0(pb.x - st(18) - vw - st(27), flag_y + st(1));
           DrawFlag(d, r->country, f0, ImVec2(f0.x + st(20), f0.y + st(13)));
         }
       }
-      row("Tick rate", sv->tick_hz > 0 ? fmt::format("{} Hz", sv->tick_hz) : std::string("Not said"));
-      row("Next map", sv->next_map.empty() ? "Not announced" : sv->next_map);
-      row("Run by", sv->promoted ? "A player \xC2\xB7 trusted by TRG Studios" : sv->official ? "TRG Studios" : "A player");
+      // A server not updated yet: its version beside this game's, so the reason shows before Join is pressed.
+      if (sv->needs_update)
+        row(TR("Version"), TRF("{} \xC2\xB7 yours {}", sv->version.empty() ? std::string(TR("Not said")) : sv->version, BfVersion()));
+      row(TR("Tick rate"), sv->tick_hz > 0 ? fmt::format("{} Hz", sv->tick_hz) : std::string(TR("Not said")));
+      // Reborn Operations: the next round's time with its map ("Daybreak \xC2\xB7 Wake Island"), so a player who would
+      // rather not play the next one knows before joining. (The card has room for three rows above Join.)
+      if (sv->reborn_ops && *RoundName(sv->next_time) && !sv->next_map.empty())
+        row(TR("Next round"), fmt::format("{} \xC2\xB7 {}", TR(RoundName(sv->next_time)), sv->next_map));
+      else
+        row(TR("Next map"), sv->next_map.empty() ? TR("Not announced") : sv->next_map);
+      row(TR("Run by"), sv->promoted ? TR("A player \xC2\xB7 trusted by TRG Studios") : sv->official ? "TRG Studios" : TR("A player"));
       d->PopClipRect();
-      if (full && QueueJoinable(*sv, lan)) {  // a backend with the queue: a place in it (QueuePopup)
-        if (GreenButton(d, st, j0, j1, kit::Button::kA, "JOIN QUEUE")) join = true;
+      if (sv->needs_update) {  // not updated yet: the button looks shut, and A or a click says why (the pop-up)
+        const bool jh = ImGui::IsMouseHoveringRect(j0, j1);
+        d->AddRectFilled(j0, j1, jh ? kit::kPaperLight : kit::kPaperDim);
+        d->AddRect(j0, j1, kit::kBorder, 0, 0, 1.0f);
+        kit::GameText(d, kit::GameFont::kText, st(14), ImVec2(j0.x + st(14), j0.y + (st(40) - st(14)) * 0.5f), kit::kStamp,
+                      TR("NEEDS UPDATE"));
+        if (jh && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) join = true;
+      } else if (full && QueueJoinable(*sv, lan)) {  // a backend with the queue: a place in it (QueuePopup)
+        if (GreenButton(d, st, j0, j1, kit::Button::kA, TR("JOIN QUEUE"))) join = true;
       } else if (full) {
         d->AddRectFilled(j0, j1, kit::kPaperDim);
         d->AddRect(j0, j1, kit::kBorder, 0, 0, 1.0f);
         kit::GameText(d, kit::GameFont::kText, st(14), ImVec2(j0.x + st(14), j0.y + (st(40) - st(14)) * 0.5f), kit::kInkSection,
-                      "FULL");
-      } else if (GreenButton(d, st, j0, j1, kit::Button::kA, "JOIN")) {
+                      TR("FULL"));
+      } else if (GreenButton(d, st, j0, j1, kit::Button::kA, TR("JOIN"))) {
         join = true;
       }
       const ImVec2 y0(j1.x + st(8), j0.y), y1(pb.x - st(18), j1.y);
@@ -784,12 +905,12 @@
     }
     // ---- the actions
     if (edit || in.view) return BeginAccount(false);
-    if (in.x) list_.RefreshNow(), BrowserNote(lan ? "ASKING YOUR NETWORK" : "REFRESHING THE LIST");
+    if (in.x) list_.RefreshNow(), BrowserNote(lan ? TR("ASKING YOUR NETWORK") : TR("REFRESHING THE LIST"));
     if (in.y && sv && !lan) ToggleFavourite(*sv);
     if (in.accept && sv) join = true;
     if (join && sv) {
-      if (sv->Full() && !QueueJoinable(*sv, lan)) {
-        BrowserNote("THAT SERVER IS FULL");
+      if (sv->Full() && !QueueJoinable(*sv, lan) && !sv->needs_update) {  // (not updated yet: Join's pop-up says why)
+        BrowserNote(TR("THAT SERVER IS FULL"));
       } else {
         REXLOG_INFO("BF browser: join {} ({})", sv->name, sv->map);
         if (lan) {  // a LAN match is on its host's own backend
@@ -864,20 +985,21 @@
         JoinOnOwnBackend(direct_host_, sv);
         return;
       }
-      direct_error_ = "No server answers at that address, on the main backend or on a backend of its own. Check the address and its port.";
+      direct_error_ = TR("No server answers at that address, on the main backend or on a backend of its own. Check the address and "
+                         "its port.");
       direct_job_.reset();
     }
     // ---- the left paper: the heading, the field and Connect, the recent servers
     kit::PaperArt(d, ta, tb);
     const float x = ta.x + st(26);
     float y = ta.y + st(24);
-    kit::Spaced(d, f.typed, st(10), ImVec2(x, y), kit::kInkSection, "JOIN A SERVER BY ITS ADDRESS", st(2));
+    kit::Spaced(d, f.typed, st(10), ImVec2(x, y), kit::kInkSection, TR("JOIN A SERVER BY ITS ADDRESS"), st(2));
     y += st(18);
-    kit::GameText(d, kit::GameFont::kHeadline, st(30), ImVec2(x, y), kit::kInk, "DIRECT CONNECT");
+    kit::GameText(d, kit::GameFont::kHeadline, st(30), ImVec2(x, y), kit::kInk, TR("DIRECT CONNECT"));
     y += st(30) + st(14);
     y += kit::Wrapped(d, f.ui, st(13.25f), ImVec2(x, y), kit::kInkFaint,
-                      "For a server that is not listed, such as a friend's custom match or a LAN server. Ask its host for the "
-                      "address.",
+                      TR("For a server that is not listed, such as a friend's custom match or a LAN server. Ask its host for the "
+                         "address."),
                       st(440)) +
          st(16);
     const ImVec2 f0(x, y), f1(x + st(430), y + st(42));
@@ -894,17 +1016,17 @@
       d->AddRectFilled(ImVec2(cx, f0.y + st(10)), ImVec2(cx + st(2), f1.y - st(10)), kit::kInk);
     }
     bool connect = GreenButton(d, st, ImVec2(f1.x + st(12), f0.y), ImVec2(f1.x + st(12) + st(150), f1.y), kit::Button::kStart,
-                               "CONNECT", "Enter");
+                               TR("CONNECT"), "Enter");
     y += st(42) + st(12);
-    const std::string state = direct_job_               ? "LOOKING FOR THE SERVER..."
+    const std::string state = direct_job_               ? TR("LOOKING FOR THE SERVER...")
                               : !direct_error_.empty() ? Upper(direct_error_)
-                                                       : "AN ADDRESS AND PORT, OR A NAME. THE PORT IS 18300 IF YOU LEAVE IT OUT.";
+                                                       : TR("AN ADDRESS AND PORT, OR A NAME. THE PORT IS 18300 IF YOU LEAVE IT OUT.");
     kit::Spaced(d, f.typed, st(9.5f), ImVec2(x, y), direct_error_.empty() || direct_job_ ? kit::kInkSection : kit::kStamp, state,
                 st(1.5f));
     y += st(30);
     const std::vector<std::string> recent = RecentServers();
     if (!recent.empty()) {  // a click (Y with a controller) fills the address in
-      kit::Spaced(d, f.typed, st(10), ImVec2(x, y), kit::kInkSection, "RECENT", st(2));
+      kit::Spaced(d, f.typed, st(10), ImVec2(x, y), kit::kInkSection, TR("RECENT"), st(2));
       y += st(18);
       for (size_t i = 0; i < recent.size() && i < 4; ++i) {
         const std::string& r = recent[i];
@@ -923,13 +1045,14 @@
     }
     // ---- the right card: the on screen keys, and what the buttons do
     kit::PaperArt(d, pa, pb);
-    kit::Spaced(d, f.typed, st(10), ImVec2(pa.x + st(18), pa.y + st(18)), kit::kInkSection, "ON SCREEN KEYS", st(2));
+    kit::Spaced(d, f.typed, st(10), ImVec2(pa.x + st(18), pa.y + st(18)), kit::kInkSection, TR("ON SCREEN KEYS"), st(2));
     kit::Wrapped(d, f.ui, st(12), ImVec2(pa.x + st(18), pa.y + st(32)), kit::kInkFaint,
-                 "With a controller: A opens them and types, X deletes, Start connects. A keyboard types straight in.",
+                 TR("With a controller: A opens them and types, X deletes, Start connects. A keyboard types straight in."),
                  pb.x - pa.x - st(36));
-    static const char* kDigits[] = {"1", "2", "3", "DEL", "4", "5", "6", ".", "7", "8", "9", ":", "ABC", "0", "-", "GO"};
+    // (DEL and GO are compared below as the keys' own names: translated only where drawn.)
+    static const char* kDigits[] = {"1", "2", "3", N_("DEL"), "4", "5", "6", ".", "7", "8", "9", ":", "ABC", "0", "-", N_("GO")};
     static const char* kLetters[] = {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "A", "S", "D", "F", "G",
-                                     "H", "J", "K", "L", ".", "Z", "X", "C", "V", "B", "N", "M", "123", "DEL", "GO"};
+                                     "H", "J", "K", "L", ".", "Z", "X", "C", "V", "B", "N", "M", "123", N_("DEL"), N_("GO")};
     const int cols = direct_letters_ ? 10 : 4, count = direct_letters_ ? 30 : 16;
     const char* const* keys = direct_letters_ ? kLetters : kDigits;
     const float kx = pa.x + st(18), kw = pb.x - pa.x - st(36), gap = st(5);
@@ -944,7 +1067,7 @@
       const bool hover = ImGui::IsMouseHoveringRect(k0, k1);
       d->AddRectFilled(k0, k1, sel ? kit::kGreen : hover ? kit::kPaperLight : kit::kPaperDim);
       d->AddRect(k0, k1, sel ? kit::kGreenShadow : kit::kBorder, 0, 0, 1.0f);
-      const std::string label = keys[k];
+      const std::string label = TR(keys[k]);
       const float ls = label.size() > 1 ? st(9) : st(14);
       const float lw = kit::TextWidth(f.ui_bold, ls, label);
       d->AddText(f.ui_bold, ls, ImVec2((k0.x + k1.x - lw) * 0.5f, k0.y + (ch - ls * 1.45f) * 0.5f), sel ? kit::kCream : kit::kInk,

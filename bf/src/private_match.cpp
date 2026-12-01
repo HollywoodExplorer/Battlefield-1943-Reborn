@@ -9,6 +9,7 @@
 #include <random>
 
 #include "private_match.h"
+#include "lang.h"
 #include "player_limits.h"
 #include "world_sync.h"
 
@@ -142,6 +143,7 @@ std::wstring ServerEnvironment() {
       const bool for_server = _wcsnicmp(entry.c_str(), L"BF_DEV_MOVE_SPAWNS", 18) == 0 ||
                               _wcsnicmp(entry.c_str(), L"BF_BOTS=", 8) == 0 ||
                               _wcsnicmp(entry.c_str(), L"BF_DEV_EVENT_RAMP=", 18) == 0 ||  // Night Ops' build, fast
+                              _wcsnicmp(entry.c_str(), L"BF_DEV_MOVE_LOW_PORTS=", 22) == 0 ||  // under Wine (0.4.8.6)
                               _wcsnicmp(entry.c_str(), L"BF_BOT_", 7) == 0;
 #else
       const bool for_server = false;
@@ -249,7 +251,7 @@ bool StartPrivateMatch(const PrivateMatchOptions& o, std::string* why) {
   std::lock_guard lock(g.mutex);
   StopLocked();
   if (g.game.empty() || g.user.empty()) {
-    if (why) *why = "The game's folders are not known yet.";
+    if (why) *why = TR("The game's folders are not known yet.");
     return false;
   }
   std::error_code ec;
@@ -264,7 +266,7 @@ bool StartPrivateMatch(const PrivateMatchOptions& o, std::string* why) {
 #else
   const std::string exe = OwnExecutable();
   if (exe.empty()) {
-    if (why) *why = "The game could not find its own program to start the server.";
+    if (why) *why = TR("The game could not find its own program to start the server.");
     return false;
   }
   const uint32_t own_pid = uint32_t(getpid());
@@ -310,6 +312,8 @@ bool StartPrivateMatch(const PrivateMatchOptions& o, std::string* why) {
       {"--bf_gm_description", "[player host]", true},
       {"--bf_gm_listed", o.listed && !o.lan ? "true" : "false"},
       {"--bf_gm_upnp", o.upnp && !o.lan && !LoopbackOnly() ? "true" : "false"},
+      // Its idle job threads look for work every 20 ms (a job posted wakes them at once), as the server manager's.
+      {"--job_wait_floor_ms", "20"},
   };
   if (o.lan) args.push_back({"--bf_lan_backend", "true"});
   if (!o.password.empty()) args.push_back({"--bf_gm_password", Clean(o.password), true});
@@ -352,7 +356,7 @@ bool StartPrivateMatch(const PrivateMatchOptions& o, std::string* why) {
   if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
                       CREATE_UNICODE_ENVIRONMENT, environment.data(), work.c_str(),
                       &si, &pi)) {
-    if (why) *why = fmt::format("The server could not start (error {}).", GetLastError());
+    if (why) *why = TRF("The server could not start (error {}).", GetLastError());
     REXLOG_WARN("BF private match: the server did not start (error {})", GetLastError());
     return false;
   }
@@ -378,7 +382,7 @@ bool StartPrivateMatch(const PrivateMatchOptions& o, std::string* why) {
   const int err = posix_spawn(&pid, exe.c_str(), &actions, nullptr, argv.data(), envp.data());
   posix_spawn_file_actions_destroy(&actions);
   if (err != 0) {
-    if (why) *why = fmt::format("The server could not start ({}).", std::strerror(err));
+    if (why) *why = TRF("The server could not start ({}).", std::strerror(err));
     REXLOG_WARN("BF private match: the server did not start ({})", std::strerror(err));
     return false;
   }

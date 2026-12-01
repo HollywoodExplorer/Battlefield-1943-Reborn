@@ -27,6 +27,8 @@
 #include <cpuid.h>
 #endif
 
+#include "lang.h"
+
 namespace {
 
 struct CpuFeatures {
@@ -84,10 +86,13 @@ const bool g_checked = [] {
   if (fake && missing.empty()) missing = "SSE4.2 (BF_DEV_FAKE_OLD_CPU)";
 #endif
   if (missing.empty()) return true;
-  const std::string text =
-      "Battlefield 1943 Reborn needs a processor with SSE4.2 and POPCNT (x86-64-v2): an Intel Core i3, i5 or i7 (2008 "
-      "or newer), or most Intel and AMD processors from 2011 on (AMD FX, Ryzen and newer).\n\nThis processor lacks: " +
-      missing + ".\n\nThe game cannot run on it and closes now.";
+  // In the player's language when one is set (TR; this runs before the settings are read, so English in practice).
+  // The field filled in by hand, not TRF: nothing heavier than a string copy on a processor that may lack SSE4.2.
+  std::string text =
+      TR("Battlefield 1943 Reborn needs a processor with SSE4.2 and POPCNT (x86-64-v2): an Intel Core i3, i5 or i7 "
+         "(2008 or newer), or most Intel and AMD processors from 2011 on (AMD FX, Ryzen and newer).\n\nThis processor "
+         "lacks: {}.\n\nThe game cannot run on it and closes now.");
+  if (const size_t at = text.find("{}"); at != std::string::npos) text.replace(at, 2, missing);
   std::fprintf(stderr, "BF cpu: %s\n", text.c_str());
   std::fflush(stderr);
   bool box = true;
@@ -95,7 +100,12 @@ const bool g_checked = [] {
   if (fake && !Set("BF_DEV_START_BOX")) box = false;
 #endif
 #if defined(_WIN32)
-  if (box) MessageBoxA(nullptr, text.c_str(), "Battlefield 1943 Reborn", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+  if (box) {
+    // UTF-8 (a translation's accents) as UTF-16: MessageBoxA would read it in the PC's code page.
+    std::wstring wide(size_t(MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0)), L'\0');
+    if (!wide.empty()) MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide.data(), int(wide.size()));
+    MessageBoxW(nullptr, wide.c_str(), L"Battlefield 1943 Reborn", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+  }
 #else
   (void)box;
 #endif

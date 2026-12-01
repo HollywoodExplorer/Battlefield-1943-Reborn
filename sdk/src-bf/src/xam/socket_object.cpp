@@ -15,7 +15,9 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <limits>
 #include <stop_token>
 #include <thread>
@@ -32,6 +34,7 @@
 #include <rex/kernel/thread_state.h>
 #include <rex/kernel/object/object_pin.h>
 #include <rex/kernel/object/object_table.h>
+#include <rex/platform/process.h>
 #include <rex/platform/sync.h>
 #include <rex/xam/net_hooks.h>
 
@@ -100,7 +103,27 @@ struct PendingReceive {
   std::unique_ptr<rex::platform::Event> wake; /**< Set to end the wait of the thread. */
   ReceiveCompletion complete;                 /**< Called once with the outcome. */
   std::atomic<bool> completed = false;        /**< Set by the thread after complete. */
-  std::jthread thread;                        /**< The thread that waits and receives. */
+  std::jthread thread;                        /**< The thread that waits and receives (upstream's way). */
+  // Battlefield 1943 Reborn patch: run on the socket's ReceiveWorker instead of a thread of its own.
+  std::stop_source stop;                      /**< Asked to stop (Join). */
+  std::mutex done_mutex;
+  std::condition_variable done_cv;
+  bool done = false;                          /**< The worker has finished with it. */
+  bool on_worker = false;
+};
+
+// Battlefield 1943 Reborn patch (29 Nov 2026, perf-0486): one thread a socket for its overlapped receives. Upstream
+// made a std::jthread for every receive that would block and joined it at the next: the game's DirtySock socket thread
+// posts a receive after every datagram, so a match made and ended a thread for nearly every packet from the server
+// (60 a second and more), each start and end calling every loaded DLL's thread attach and detach (the driver's,
+// overlays', the ~20 SDK modules'). SDK v0.10's game code used one worker. BF_AB_RECV_THREAD_EACH=1 (tests): upstream's.
+struct ReceiveWorker {
+  std::mutex mutex;
+  std::condition_variable_any cv;
+  PendingReceive* job = nullptr;
+  u8* buf = nullptr;
+  u32 buf_len = 0, flags = 0;
+  std::jthread thread;
 };
 
 namespace {
@@ -266,8 +289,14 @@ void ReceiveWhenReady(const std::stop_token& stop, const SocketObject& sock,
 
 void Join(PendingReceive& receive) {
   receive.thread.request_stop();
+  receive.stop.request_stop();
   receive.wake->Set();
-  receive.thread.join();
+  if (receive.on_worker) {
+    std::unique_lock lock(receive.done_mutex);
+    receive.done_cv.wait(lock, [&] { return receive.done; });
+  } else {
+    receive.thread.join();
+  }
   if (!receive.completed.load(std::memory_order_acquire)) {
     ReceiveResult result;
     result.canceled = true;
@@ -783,9 +812,51 @@ bool SocketObject::StartReceive(kernel::IObjectTable& table, kernel::ObjectPin p
   receive->pin = std::move(pin);
   receive->complete = std::move(complete);
   PendingReceive& state = *receive;
-  receive->thread = std::jthread([this, &state, buf, buf_len, flags](const std::stop_token& stop) {
-    ReceiveWhenReady(stop, *this, state, buf, buf_len, flags);
-  });
+  static const bool thread_each = [] {
+    const auto v = rex::platform::GetEnvironmentValue("BF_AB_RECV_THREAD_EACH");
+    return v && *v == "1";
+  }();
+  if (thread_each) {
+    receive->thread = std::jthread([this, &state, buf, buf_len, flags](const std::stop_token& stop) {
+      ReceiveWhenReady(stop, *this, state, buf, buf_len, flags);
+    });
+    pending_receive = std::move(receive);
+    return true;
+  }
+  // Battlefield 1943 Reborn patch: handed to the socket's worker (made at the first receive). The previous job was
+  // joined above, so the worker is idle.
+  if (!receive_worker) {
+    receive_worker = std::make_unique<ReceiveWorker>();
+    ReceiveWorker& worker = *receive_worker;
+    worker.thread = std::jthread([this, &worker](const std::stop_token& stop) {
+      for (;;) {
+        PendingReceive* job = nullptr;
+        u8* job_buf = nullptr;
+        u32 job_len = 0, job_flags = 0;
+        {
+          std::unique_lock lock(worker.mutex);
+          if (!worker.cv.wait(lock, stop, [&] { return worker.job != nullptr; })) {
+            return;
+          }
+          job = worker.job, job_buf = worker.buf, job_len = worker.buf_len, job_flags = worker.flags;
+          worker.job = nullptr;
+        }
+        ReceiveWhenReady(job->stop.get_token(), *this, *job, job_buf, job_len, job_flags);
+        {
+          std::lock_guard lock(job->done_mutex);
+          job->done = true;
+        }
+        job->done_cv.notify_all();
+      }
+    });
+  }
+  state.on_worker = true;
+  {
+    std::lock_guard worker_lock(receive_worker->mutex);
+    receive_worker->job = &state;
+    receive_worker->buf = buf, receive_worker->buf_len = buf_len, receive_worker->flags = flags;
+  }
+  receive_worker->cv.notify_one();
   pending_receive = std::move(receive);
   return true;
 }

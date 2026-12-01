@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <bitset>
 #include <cstdlib>
 #include <bit>
 #include <algorithm>
@@ -299,6 +300,7 @@ void CommandProcessor::WorkerThreadMain() {
     if (read_ptr_writeback_ptr_) {
       PassSignalGate(kGateReadPointer);
       StoreReleaseHost(physical_memory_, read_ptr_writeback_ptr_, read_ptr_index_);
+      NoteSignalWritten();
     }
   }
 
@@ -346,6 +348,23 @@ u32 CommandProcessor::ReadRegisterValue(u32 index) const {
   return it != extended_register_values_.end() ? it->second : 0;
 }
 
+namespace {
+// Battlefield 1943 Reborn patch (29 Nov 2026, perf-0486): which registers are known, looked up once, not at every
+// write. GetRegisterInfo is a switch over the whole register table, and the game writes thousands of registers a frame:
+// it was a third of the GPU command thread's busy time (BF_DEV_PROFILE, run prof_fix). SDK v0.10 looked it up only
+// with debug logging on.
+const std::bitset<xenos::RegisterFile::kRegisterCount>& KnownRegisters() {
+  static const std::bitset<xenos::RegisterFile::kRegisterCount> known = [] {
+    std::bitset<xenos::RegisterFile::kRegisterCount> out;
+    for (u32 i = 0; i < xenos::RegisterFile::kRegisterCount; ++i) {
+      out[i] = xenos::RegisterFile::GetRegisterInfo(i) != nullptr;
+    }
+    return out;
+  }();
+  return known;
+}
+}  // namespace
+
 void CommandProcessor::WriteRegister(u32 index, u32 value) {
   xenos::RegisterFile& regs = *register_file_;
   if (index >= xenos::RegisterFile::kRegisterCount) {
@@ -359,7 +378,8 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
 
   // Volatile for the WAIT_REG_MEM loop.
   const_cast<volatile u32&>(regs.values[index]) = value;
-  if (!regs.GetRegisterInfo(index)) {
+  // (Battlefield 1943 Reborn patch: the known registers from a table made once, KnownRegisters.)
+  if (!KnownRegisters()[index]) {
     REXGPU_WARN_ONCE(unknown_write_once_, index, "GPU: Write to unknown register ({:04X} = {:08X})",
                      index, value);
   }
@@ -372,6 +392,7 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
       u32 scratch_addr = regs.values[std::to_underlying(xenos::Register::SCRATCH_ADDR)];
       u32 mem_addr = scratch_addr + (scratch_reg * 4);
       StoreReleaseHost(physical_memory_, mem_addr, value);
+      NoteSignalWritten();
     }
   } else {
     switch (index) {
@@ -494,6 +515,29 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
 }
 
 void CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u32 num_registers) {
+  // Battlefield 1943 Reborn patch (30 Nov 2026, perf-0486): a range of plain registers (0x2000 and up: the shader and
+  // fetch constants and the rest WriteRegister has no special case for; its special ones are all below 0x0A32 and
+  // 0x1926) is stored directly, without a virtual call and the special cases' checks for each register, when this
+  // processor's WriteRegister is this class's own (the null processor under NativeXRenderer). The constants of every
+  // draw come this way, thousands of registers a frame. BF_AB_CP_REG_SLOW=1 (tests): one WriteRegister call each.
+  static const bool slow = [] {
+    const auto v = rex::platform::GetEnvironmentValue("BF_AB_CP_REG_SLOW");
+    return v && *v == "1";
+  }();
+  if (plain_register_writes_ && !slow && start_index >= 0x2000 &&
+      static_cast<u64>(start_index) + num_registers <= xenos::RegisterFile::kRegisterCount) {
+    xenos::RegisterFile& regs = *register_file_;
+    const auto& known = KnownRegisters();
+    for (u32 i = 0; i < num_registers; ++i) {
+      const u32 index = start_index + i;
+      const u32 value = memory::load<be_u32>(base + i);
+      const_cast<volatile u32&>(regs.values[index]) = value;  // volatile for the WAIT_REG_MEM loop
+      if (!known[index]) {
+        REXGPU_WARN_ONCE(unknown_write_once_, index, "GPU: Write to unknown register ({:04X} = {:08X})", index, value);
+      }
+    }
+    return;
+  }
   for (u32 i = 0; i < num_registers; ++i) {
     u32 data = memory::load<be_u32>(base + i);
     WriteRegister(start_index + i, data);
@@ -768,10 +812,12 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
     case PM4_INTERRUPT:
       PassSignalGate(kGateInterrupt);
       result = ExecutePacketType3_INTERRUPT(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_XE_SWAP:
       PassSignalGate(kGateSwap);
       result = ExecutePacketType3_XE_SWAP(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_INDIRECT_BUFFER:
     case PM4_INDIRECT_BUFFER_PFD:
@@ -786,14 +832,17 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
     case PM4_REG_TO_MEM:
       PassSignalGate(kGateRegToMem);
       result = ExecutePacketType3_REG_TO_MEM(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_MEM_WRITE:
       PassSignalGate(kGateMemWrite);
       result = ExecutePacketType3_MEM_WRITE(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_COND_WRITE:
       PassSignalGate(kGateCondWrite);
       result = ExecutePacketType3_COND_WRITE(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_EVENT_WRITE:
       result = ExecutePacketType3_EVENT_WRITE(reader, packet, count);
@@ -801,14 +850,17 @@ bool CommandProcessor::ExecutePacketType3(memory::RingBuffer* reader, u32 packet
     case PM4_EVENT_WRITE_SHD:
       PassSignalGate(kGateEventWriteShd);
       result = ExecutePacketType3_EVENT_WRITE_SHD(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_EVENT_WRITE_EXT:
       PassSignalGate(kGateEventWriteExt);
       result = ExecutePacketType3_EVENT_WRITE_EXT(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_EVENT_WRITE_ZPD:
       PassSignalGate(kGateEventWriteZpd);
       result = ExecutePacketType3_EVENT_WRITE_ZPD(reader, packet, count);
+      NoteSignalWritten();
       break;
     case PM4_DRAW_INDX:
       result = ExecutePacketType3_DRAW_INDX(reader, packet, count);
@@ -998,10 +1050,16 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
 
   bool matched = false;
   u32 attempts = 0;
+  // Battlefield 1943 Reborn patch (perf-0486 A/B): BF_AB_CP_YIELD=1 yields at every attempt, as SDK v0.10 did (the
+  // upstream back off sleeps 50 us to 1 ms after 16 yields).
+  static const bool yield_only = [] {
+    const auto v = rex::platform::GetEnvironmentValue("BF_AB_CP_YIELD");
+    return v && *v == "1";
+  }();
   const auto back_off = [&attempts] {
     constexpr u32 kYields = 16;
     constexpr u32 kLongestSleepMicroseconds = 1000;
-    if (attempts < kYields) {
+    if (attempts < kYields || yield_only) {
       rex::platform::MaybeYield();
     } else {
       const u32 doublings = std::min<u32>(attempts - kYields, 5);
@@ -1723,6 +1781,90 @@ void CommandProcessor::ObserveDraw(u32 opcode, bool issued) {
     }
   }
   observer(draw_observer_user_, info);
+}
+
+}  // namespace rex::gpu
+
+// Battlefield 1943 Reborn (perf-0486, 30 Nov 2026): the signal sequence (command_processor.h). Here at the end, after
+// everything else, so that the platform headers' macros touch nothing above.
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <climits>
+#include <ctime>
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+namespace rex::gpu {
+namespace {
+std::atomic<u32> g_signal_sequence{0};
+std::atomic<u32> g_signal_waiters{0};
+u32* SequenceAddress() { return reinterpret_cast<u32*>(&g_signal_sequence); }
+#if defined(_WIN32)
+// WaitOnAddress and WakeByAddressAll, from KernelBase (Windows 8 and later), looked up once: no import library.
+struct AddressWaits {
+  using WaitFn = BOOL(WINAPI*)(volatile VOID*, PVOID, SIZE_T, DWORD);
+  using WakeFn = void(WINAPI*)(PVOID);
+  WaitFn wait = nullptr;
+  WakeFn wake = nullptr;
+  AddressWaits() {
+    HMODULE module = GetModuleHandleW(L"kernelbase.dll");
+    if (!module) return;
+    wait = reinterpret_cast<WaitFn>(reinterpret_cast<void*>(GetProcAddress(module, "WaitOnAddress")));
+    wake = reinterpret_cast<WakeFn>(reinterpret_cast<void*>(GetProcAddress(module, "WakeByAddressAll")));
+    if (!wait || !wake) wait = nullptr, wake = nullptr;
+  }
+};
+const AddressWaits& Waits() {
+  static const AddressWaits waits;
+  return waits;
+}
+#endif
+}  // namespace
+
+void CommandProcessor::NoteSignalWritten() {
+  g_signal_sequence.fetch_add(1, std::memory_order_seq_cst);
+  if (g_signal_waiters.load(std::memory_order_seq_cst) == 0) {
+    return;
+  }
+#if defined(_WIN32)
+  if (const auto wake = Waits().wake) {
+    wake(SequenceAddress());
+  }
+#else
+  syscall(SYS_futex, SequenceAddress(), FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
+#endif
+}
+
+u32 CommandProcessor::SignalSequence() {
+  return g_signal_sequence.load(std::memory_order_seq_cst);
+}
+
+bool CommandProcessor::WaitForSignal(u32 seen, u32 timeout_us) {
+  g_signal_waiters.fetch_add(1, std::memory_order_seq_cst);
+  if (g_signal_sequence.load(std::memory_order_seq_cst) == seen) {
+#if defined(_WIN32)
+    if (const auto wait = Waits().wait) {
+      // Its timeout is in whole milliseconds: a fallback only, the write's wake ends the wait.
+      wait(SequenceAddress(), &seen, sizeof(seen), DWORD(std::max<u32>(1, (timeout_us + 999) / 1000)));
+    } else {
+      SwitchToThread();
+    }
+#else
+    const timespec timeout{time_t(timeout_us / 1000000), long(timeout_us % 1000000) * 1000};
+    syscall(SYS_futex, SequenceAddress(), FUTEX_WAIT_PRIVATE, seen, &timeout, nullptr, 0);
+#endif
+  }
+  g_signal_waiters.fetch_sub(1, std::memory_order_seq_cst);
+  return g_signal_sequence.load(std::memory_order_acquire) != seen;
 }
 
 }  // namespace rex::gpu

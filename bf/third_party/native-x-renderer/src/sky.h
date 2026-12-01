@@ -267,6 +267,11 @@ class Sky {
   float last_eye_[3] = {};
   bool last_eye_valid_ = false;
   double lens_seconds_ = 0.0;
+  // The rain's own clock (the fog pass's streaks, rings and splashes): this game's time, each pass's step at most a
+  // thirtieth of a second, so it only ever runs forward, never jumps with the world's clock and never stops while
+  // frames are drawn (Sky::Fog).
+  double rain_clock_ = 0.0;
+  std::chrono::steady_clock::time_point rain_clock_at_{};
   bool eye_open_ = true;  // the eye is not under cover (read with the sea's heights)
   std::chrono::steady_clock::time_point lens_at_{};
   Diligent::RefCntAutoPtr<Diligent::IPipelineState> cloud_pso_, resolve_pso_, sky_pso_, fog_pso_, sea_pso_;

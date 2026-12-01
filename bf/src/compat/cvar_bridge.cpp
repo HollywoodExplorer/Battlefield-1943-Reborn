@@ -46,6 +46,10 @@ constexpr std::pair<std::string_view, std::string_view> kNames[] = {
     {"log_max_files", "log.max_files"},
     {"log_file_writer_thread", "log.file_writer_thread"},
     {"cl", "kernel.command_line"},  // the guest's command line (a dedicated server's -dedicated -level ...)
+    // The game's language (Settings > Gameplay > Language, the first start's language page; lang.h). Without it the
+    // saved value waited for a setting named "user_language" that never comes (the SDK's own old name is
+    // runtime.kernel.user_language), so since the v0.11 port the game's own text stayed English (found 1 Dec 2026).
+    {"user_language", "kernel.user_language"},
 };
 
 void WarnOnce(std::string_view name, std::string_view what) {

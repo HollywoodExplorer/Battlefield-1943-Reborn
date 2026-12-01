@@ -1,25 +1,35 @@
 // The server type page (hotfix 0.4.8.1; TekRantGaming, 27 Nov 2026, his pick of three mockups: version 1 "Dossier
 // cards", runs/ui-designs/mode-select), included inside GameMenu (game_menu.cpp). Server Browser and Quick Play open it
-// first: four tall paper cards, ALL, CLASSIC, NIGHT OPS and DAYBREAK, each with a picture from the 0.4.8 trailer's
+// first (since 1 Dec 2026 two cards, CLASSIC and REBORN OPERATIONS; until then four: ALL, CLASSIC, NIGHT OPS and
+// DAYBREAK), each with a picture from the 0.4.8 trailer's
 // own footage (bf/data/modes, his recordings), a short line and the players on servers of that kind. ALL is the
 // browser as before; the other three the browser with only that kind of server (browser_event_), or Quick Play into
 // the busiest server of that kind with room. Back from the browser comes back here. A controller, the keyboard and
 // the mouse all work: left and right (or LB and RB) choose, A or Enter or a click opens, B or Esc goes back.
 
   // The kinds, in the cards' order; `event` is the browser's type filter (browser_event_) for each.
+  // Since 1 Dec 2026 two (TekRantGaming: "I want it just to say classic and reborn operations. Classic, the description
+  // should be the original game as it was in 2009. Then reborn operations ... the reborn experience featuring advanced
+  // new graphics, weather systems, time of day changes, and much more"): Night Ops and Daybreak are rounds of Reborn
+  // Operations now, its card's picture half the night's (the lighthouse, his pick) and half the sunrise's.
   struct ModeCard {
     const char* title;  // in the game's headline lettering
     const char* tag;    // the typed line under the picture
-    const char* line1;  // the short description, two lines (TekRantGaming's mockup wording)
-    const char* line2;
-    const char* picture;  // bf/data/modes/<picture>.jpg
+    const char* text;   // the short description, wrapped to the card (three lines in English)
+    const char* picture;   // bf/data/modes/<picture>.jpg
+    const char* picture2;  // a second picture for the card's right half ("": none)
     int event;
   };
   static constexpr ModeCard kModeCards[] = {
-      {"ALL", "EVERY SERVER", "Every server of every kind,", "the full list as it is today.", "all", kEventAll},
-      {"CLASSIC", "THE ORIGINAL", "The game as it always was:", "daylight battles on the islands.", "classic", kEventClassic},
-      {"NIGHT OPS", "AFTER DARK", "Fight under the moon while a", "storm builds as tickets fall.", "night_ops", kEventNight},
-      {"DAYBREAK", "FIRST LIGHT", "Battle at sunrise, with weather", "that turns as the round goes on.", "daybreak", kEventDaybreak},
+      // (TekRantGaming's wording, 1 Dec 2026.)
+      // (Classic's two sentences on their own lines, as they were: the line break is in its text.)
+      {N_("CLASSIC"), N_("THE ORIGINAL \xC2\xB7 2009"),
+       N_("The original game, as it was in 2009.\nJoin the battlefield just as you remember it."), "classic", "",
+       kEventClassic},
+      {N_("REBORN OPERATIONS"), N_("NIGHT OPS \xC2\xB7 DAYBREAK"),
+       N_("The Reborn experience: advanced new graphics, weather systems and storms, time of day changes and much "
+          "more, in Night Ops and Daybreak rounds."),
+       "reborn_night", "daybreak", kEventReborn},
   };
   int modes_row_ = 0;           // the chosen card (kept: the page opens on the kind chosen last)
   bool modes_quick_ = false;    // opened by Quick Play (a card joins) or by Server Browser (a card opens the list)
@@ -32,6 +42,8 @@
   // one kind of server: straight on, as before.
   void OpenModes(bool quick) {
     if (!kNightOps) return quick ? QuickPlay() : OpenBrowser();
+    // "Two ways to play" first, once, for a player whose first start came before it (game_menu_briefing.inc).
+    if (!BriefingHeard() && BriefingOnEntry()) return OpenBriefing(false, quick);
     page_ = Page::kModes, modes_quick_ = quick, modes_error_.clear(), modes_error_seen_ = menu_error_at_;
     modes_row_ = std::clamp(modes_row_, 0, int(std::size(kModeCards)) - 1);
     if (!list_.asked() || list_.servers().empty()) list_.RefreshNow();  // the counts on the cards
@@ -75,22 +87,22 @@
     const bool edit = MenuChrome(d, io, st, status, online_ok);
     const int n = int(std::size(kModeCards));
     // ---- the players and servers of each kind, from the live list
-    int players[4] = {0, 0, 0, 0}, servers[4] = {0, 0, 0, 0};
+    int players[std::size(kModeCards)] = {}, servers[std::size(kModeCards)] = {};
     for (const ServerInfo& sv : list_.servers())
       for (int i = 0; i < n; ++i)
         if (EventPasses(kModeCards[i].event, sv)) players[i] += std::max(0, sv.players), ++servers[i];
     // ---- the title block
     {
       const std::string eyebrow =
-          !online_ok ? "PACIFIC THEATRE \xC2\xB7 THE SERVER LIST IS NOT REACHABLE RIGHT NOW"
-          : modes_quick_ ? "PACIFIC THEATRE \xC2\xB7 CHOOSE A KIND OF SERVER \xC2\xB7 QUICK PLAY JOINS THE BUSIEST WITH ROOM"
-                         : "PACIFIC THEATRE \xC2\xB7 CHOOSE A KIND OF SERVER";
+          !online_ok ? TR("PACIFIC THEATRE \xC2\xB7 THE SERVER LIST IS NOT REACHABLE RIGHT NOW")
+          : modes_quick_ ? TR("PACIFIC THEATRE \xC2\xB7 CHOOSE A KIND OF SERVER \xC2\xB7 QUICK PLAY JOINS THE BUSIEST WITH ROOM")
+                         : TR("PACIFIC THEATRE \xC2\xB7 CHOOSE A KIND OF SERVER");
       kit::Spaced(d, f.typed, st(10.5f), st.P(48, 91), kit::kKhakiDim, eyebrow, st(2));
-      kit::GameText(d, kit::GameFont::kHeadline, st(40), st.P(48, 105), kit::kCream, modes_quick_ ? "QUICK PLAY" : "SERVER BROWSER");
+      kit::GameText(d, kit::GameFont::kHeadline, st(40), st.P(48, 105), kit::kCream, modes_quick_ ? TR("QUICK PLAY") : TR("SERVER BROWSER"));
     }
     // ---- the prompts (drawn first: a click on one is that button's press for the rest of the frame)
-    Prompts(d, st, st.P(48, 662), {{kit::Button::kA, modes_quick_ ? "PLAY" : "OPEN"}, {kit::Button::kDpad, "CHOOSE", "Left"},
-                                   {kit::Button::kB, "BACK"}},
+    Prompts(d, st, st.P(48, 662), {{kit::Button::kA, modes_quick_ ? TR("PLAY") : TR("OPEN")}, {kit::Button::kDpad, TR("CHOOSE"), "Left"},
+                                   {kit::Button::kB, TR("BACK")}},
             in, 15);
     MenuFoot(d, st);
     // ---- the cards (the mockup's 1920 x 1080 pixels over 1.5): 282 wide, 18 apart, the chosen one lifted 8
@@ -98,11 +110,12 @@
     if (in.right || in.next_tab) modes_row_ = (modes_row_ + 1) % n;
     modes_row_ = std::clamp(modes_row_, 0, n - 1);
     int clicked = -1;
-    const float gap = st(18.67f), cw = (st(1184) - gap * float(n - 1)) / float(n);
+    // Two cards, 450 wide and 36 apart, in the middle of the page's 1184 (four were 282 wide across it).
+    const float gap = st(36), cw = st(450), left = st.P(48, 0).x + (st(1184) - cw * float(n) - gap * float(n - 1)) * 0.5f;
     for (int i = 0; i < n; ++i) {
       const ModeCard& m = kModeCards[i];
       const bool sel = modes_row_ == i;
-      const float x0 = st.P(48, 0).x + float(i) * (cw + gap);
+      const float x0 = left + float(i) * (cw + gap);
       const ImVec2 a(x0, st.P(0, sel ? 197 : 208).y), b(x0 + cw, st.P(0, sel ? 629 : 621).y);
       const bool hover = ImGui::IsMouseHoveringRect(a, b);
       if (hover && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) modes_row_ = i;
@@ -112,24 +125,66 @@
       if (sel) d->AddRectFilled(ImVec2(a.x - st(4), a.y - st(4)), ImVec2(b.x + st(4), b.y + st(4)), kit::kGreen);
       kit::PaperArt(d, a, b);
       d->AddRect(a, b, kit::kBorder, 0, 0, 1.0f);
-      // The picture, its foot darkened under the title.
-      const ImVec2 p0(a.x + st(8), a.y + st(8)), p1(b.x - st(8), p0.y + st(sel ? 277 : 269));
-      if (!kit::DrawImageFile(d, ExecutableDir() / "data" / "modes" / (std::string(m.picture) + ".jpg"), p0, p1, false, false, 800,
-                              sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(228, 228, 228, 255)))
-        d->AddRectFilled(p0, p1, IM_COL32(40, 46, 42, 255));  // (a missing file: a dark plate, the title still on it)
-      const float fade = (p1.y - p0.y) * 0.45f;
-      d->AddRectFilledMultiColor(ImVec2(p0.x, p1.y - fade), p1, IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 150),
-                                 IM_COL32(0, 0, 0, 150));
+      // The picture (the title under it on the paper since 1 Dec 2026, TekRantGaming: "move the classic and reborn
+      // operations text out of the image ... just below it"; the picture 44 shorter for it).
+      const ImVec2 p0(a.x + st(8), a.y + st(8)), p1(b.x - st(8), p0.y + st(sel ? 233 : 225));
+      const ImU32 tint = sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(228, 228, 228, 255);
+      const auto picture = [&](const char* name, ImVec2 q0, ImVec2 q1) {
+        if (!kit::DrawImageFile(d, ExecutableDir() / "data" / "modes" / (std::string(name) + ".jpg"), q0, q1, false, false, 800, tint))
+          d->AddRectFilled(q0, q1, IM_COL32(40, 46, 42, 255));  // (a missing file: a dark plate, the title still on it)
+      };
+      if (*m.picture2) {  // Reborn Operations: the night on the left, the sunrise on the right, a cream seam between
+        const float mid = std::round((p0.x + p1.x) * 0.5f);
+        picture(m.picture, p0, ImVec2(mid, p1.y));
+        picture(m.picture2, ImVec2(mid, p0.y), p1);
+        d->AddRectFilled(ImVec2(mid - st(1.5f), p0.y), ImVec2(mid + st(1.5f), p1.y), kit::kCream);
+      } else {
+        picture(m.picture, p0, p1);
+      }
       d->AddRect(p0, p1, IM_COL32(0, 0, 0, 90), 0, 0, 1.0f);
-      const float tcap = st(30);  // (GameText sizes by the capitals: the mockup's 64 px line is 30 here)
-      kit::GameText(d, kit::GameFont::kHeadline, tcap, ImVec2(p0.x + st(13) + st(1.5f), p1.y - st(7) - tcap + st(2)), IM_COL32(0, 0, 0, 150),
-                    m.title);
-      kit::GameText(d, kit::GameFont::kHeadline, tcap, ImVec2(p0.x + st(13), p1.y - st(7) - tcap), kit::kCream, m.title);
-      // The typed tag and the two lines.
-      kit::Spaced(d, f.typed, st(8.5f), ImVec2(a.x + st(16), p1.y + st(13)), kit::kInkSection, m.tag, st(2.3f));
+      // The title in the game's headline lettering on the paper, then the typed tag and the lines.
+      const float tcap = st(28);  // (GameText sizes by the capitals)
+      kit::GameText(d, kit::GameFont::kHeadline, tcap, ImVec2(a.x + st(15), p1.y + st(12)), kit::kInk, TR(m.title));
+      const float ty = p1.y + st(12) + tcap;
+      kit::Spaced(d, f.typed, st(8.5f), ImVec2(a.x + st(16), ty + st(10)), kit::kInkSection, TR(m.tag), st(2.3f));
       const float lcap = st(12.5f);
-      kit::GameText(d, kit::GameFont::kText, lcap, ImVec2(a.x + st(15), p1.y + st(30)), kit::kInk, m.line1);
-      kit::GameText(d, kit::GameFont::kText, lcap, ImVec2(a.x + st(15), p1.y + st(30) + st(17)), kit::kInk, m.line2);
+      {  // the description in the player's language, wrapped to the card in the game's lettering, 17 apart as the three
+         // lines were: at the spaces and its own line breaks, and between the characters of a word wider than the card
+         // (Japanese has no spaces)
+        const std::string text = TR(m.text);
+        const float wrap_w = b.x - a.x - st(30);
+        auto fits = [&](const std::string& t) { return kit::GameTextWidth(kit::GameFont::kText, lcap, t) <= wrap_w; };
+        std::vector<std::string> lines(1);
+        for (size_t at = 0; at <= text.size();) {
+          const size_t end = std::min(text.find_first_of(" \n", at), text.size());
+          std::string word = text.substr(at, end - at);
+          while (!word.empty()) {
+            const std::string tried = lines.back().empty() ? word : lines.back() + " " + word;
+            if (fits(tried)) {
+              lines.back() = tried;
+              break;
+            }
+            if (!lines.back().empty()) {
+              lines.emplace_back();
+              continue;
+            }
+            size_t cut = 0;  // as many of the word's characters (whole UTF-8) as fit, at least one
+            for (size_t i = 1; i <= word.size(); ++i)
+              if (i == word.size() || (static_cast<unsigned char>(word[i]) & 0xC0) != 0x80) {
+                if (cut && !fits(word.substr(0, i))) break;
+                cut = i;
+              }
+            lines.back() = word.substr(0, cut);
+            word.erase(0, cut);
+            if (!word.empty()) lines.emplace_back();
+          }
+          if (end < text.size() && text[end] == '\n') lines.emplace_back();
+          at = end + 1;
+        }
+        for (size_t l = 0; l < lines.size(); ++l)
+          kit::GameText(d, kit::GameFont::kText, lcap, ImVec2(a.x + st(15), ty + st(27) + st(17) * float(l)), kit::kInk,
+                        lines[l]);
+      }
       // The foot: the players on that kind of server; on the chosen card the green bar with A OPEN (or PLAY).
       const ImVec2 f0(a.x, b.y - st(47)), f1 = b;
       if (sel) {
@@ -148,11 +203,11 @@
       const float csz = st(26);
       d->AddText(f.ui_bold, csz, ImVec2(fx, fy - csz * 0.72f), ink, count.c_str());
       fx += kit::TextWidth(f.ui_bold, csz, count) + st(8);
-      kit::Spaced(d, f.typed, st(8.33f), ImVec2(fx, fy - st(9.5f)), faint, players[i] == 1 ? "PLAYER" : "PLAYERS", st(2));
+      kit::Spaced(d, f.typed, st(8.33f), ImVec2(fx, fy - st(9.5f)), faint, players[i] == 1 ? TR("PLAYER") : TR("PLAYERS"), st(2));
       kit::Spaced(d, f.typed, st(8.33f), ImVec2(fx, fy + st(1)), faint,
-                  fmt::format("{} {}", servers[i], servers[i] == 1 ? "SERVER" : "SERVERS"), st(2));
+                  servers[i] == 1 ? TRF("{} SERVER", servers[i]) : TRF("{} SERVERS", servers[i]), st(2));
       if (sel) {
-        const char* go = modes_quick_ ? "PLAY" : "OPEN";
+        const char* go = modes_quick_ ? TR("PLAY") : TR("OPEN");
         const float gw = kit::SpacedWidth(f.typed, st(9.33f), go, st(1.7f));
         const float gx = f1.x - st(15) - gw;
         kit::Spaced(d, f.typed, st(9.33f), ImVec2(gx, fy - st(6)), kit::kCream, go, st(1.7f));

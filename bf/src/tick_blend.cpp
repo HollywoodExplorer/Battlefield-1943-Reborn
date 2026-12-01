@@ -728,6 +728,44 @@ void DevFind(uint8_t* base, const Xf& x, uint32_t root, uint32_t scratch, const 
     else bf1943::dev::WatchHostAccess(watch, 3.0, what);
   }
 }
+// BF_DEV_SHAKE_FINDPOS=<n>: as BF_DEV_SHAKE_FIND, but every place holding the root's position alone (three floats,
+// any 4-byte alignment): a remote soldier's own position, which is not a whole transform. Writes watched for 3 s.
+void DevFindPos(uint8_t* base, const Xf& x, uint32_t root) {
+  static std::atomic<long> n{0};
+  const char* v = std::getenv("BF_DEV_SHAKE_FINDPOS");
+  const long at = v && *v ? std::atol(v) : 0L;
+  if (at <= 0 || n.fetch_add(1) + 1 != at) return;
+  uint8_t want[12];
+  for (int c = 0; c < 3; ++c) {
+    uint32_t u;
+    std::memcpy(&u, &x.m[3][c], 4);
+    Store32(want + c * 4, u);
+  }
+  std::vector<uint32_t> hits;
+  for (uint64_t a = 0; a < 0x100000000ull && hits.size() < 96;) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(base + a, &mbi, sizeof(mbi))) break;
+    const uint64_t start = uint64_t(static_cast<const uint8_t*>(mbi.BaseAddress) - base);
+    const uint64_t end = start + mbi.RegionSize;
+    const bool readable = mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+                          (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                                          PAGE_EXECUTE_READWRITE));
+    if (readable)
+      for (uint64_t p = (start + 3) & ~3ull; p + 12 <= end && hits.size() < 96; p += 4)
+        if (!std::memcmp(base + p, want, 12)) hits.push_back(uint32_t(p));
+    a = std::max(end, a + 4096);
+  }
+  std::string list;
+  for (uint32_t h : hits) list += fmt::format(" {:08X}", h);
+  REXLOG_INFO("BF motion: the remote soldier root {:08X}'s position is also at{}", root, list.empty() ? " none" : list);
+  std::vector<const void*> watch;
+  std::string watched;
+  for (uint32_t h : hits)
+    if (h != root + 48 && !(h >= 0xA0000000u && h < 0xC0000000u) && h < 0xE0000000u && watch.size() < 4)
+      watch.push_back(base + h), watched += fmt::format(" {:08X}", h);
+  REXLOG_INFO("BF motion: watching positions{}", watched);
+  if (!watch.empty()) bf1943::dev::WatchHostWrites(watch, 3.0, "remote soldier position");
+}
 void DevRootFind(uint8_t* base, const Xf& x, uint32_t root, uint32_t scratch) {
   static std::atomic<long> n{0};
   DevFind(base, x, root, scratch, "BF_DEV_ROOTFIND", n, "root");
@@ -846,6 +884,183 @@ void DevNear(uint32_t root, const Track& t, const Plan& plan, bool blended, uint
               blended ? (t_own ? "carried ahead" : "blended") : "the game's",
               t.step ? "" : ", no tick step", t.jump ? ", a jump" : "",
               now < t.moves_until || now < t.turns_until ? ", moves every frame" : (plan.any() ? "" : ", still"));
+}
+
+// BF_DEV_SHAKE=<metres> (tickshake, 30 Nov 2026: "some player model animations stutter or shake violently" on 60 Hz
+// servers and in Custom Match): every skinned root within that distance of the rendered camera, the local soldier's
+// own left out, followed frame by frame: the game's root (its tick value) and the one drawn. Every 2 s a line: frames,
+// how many ticks each frame saw, frames drawn unblended and why, and the shaking itself: a frame's drawn step against
+// the frame before's (back and forth: the dot of the two below zero, both over 3 mm), the same for the game's root,
+// and the game's tick steps against the one before (its own back and forth), and frames whose drawn step was under a
+// quarter or over 1.75 times the root's speed (stalls and double steps). BF_DEV_SHAKE_TRACE=1: the nearest moving one
+// followed, each frame a line, 1,500 lines. Under g.mutex.
+struct ShakeTrack {
+  bool have = false;
+  uint64_t frame = 0, tick = 0;
+  Clock::time_point at{};
+  double game[3] = {}, shown[3] = {}, sstep[3] = {}, gstep[3] = {}, tstep[3] = {};
+  bool have_s = false, have_g = false, have_t = false;
+};
+// The bones of a skeleton DevShake measures this frame (sub_826E2220's placements): each bone's place in its drawn
+// root's own axes, frame to frame; back and forth (two steps the other way, both over 2 mm) and steps over 5 cm in one
+// frame (a limb snapping), counted for DevShake's line.
+thread_local uint32_t t_shake_key = 0;
+thread_local Xf t_shake_root{};
+std::mutex g_shake_bone_mutex;
+struct ShakeBone {
+  uint64_t frame = 0;
+  double off[3] = {}, step[3] = {};
+  bool have = false, have_step = false;
+};
+std::unordered_map<uint32_t, ShakeBone> g_shake_bones;
+std::atomic<int64_t> g_shake_bone_frames{0}, g_shake_bone_rev{0}, g_shake_bone_snap{0};
+std::atomic<double> g_shake_bone_rev_mm{0};
+void DevShakeBone(const uint8_t* base, uint32_t bone) {
+  const Xf w = LoadXf(base + bone);
+  const Xf& r = t_shake_root;
+  double d[3], off[3];
+  for (int c = 0; c < 3; ++c) d[c] = double(w.m[3][c]) - r.m[3][c];
+  for (int i = 0; i < 3; ++i) {
+    const double n = std::sqrt(double(r.m[i][0]) * r.m[i][0] + double(r.m[i][1]) * r.m[i][1] + double(r.m[i][2]) * r.m[i][2]);
+    off[i] = n > 1e-6 ? (d[0] * r.m[i][0] + d[1] * r.m[i][1] + d[2] * r.m[i][2]) / n : 0;
+  }
+  const uint64_t frame = g_frame.load(std::memory_order_relaxed);
+  std::lock_guard lock(g_shake_bone_mutex);
+  ShakeBone& b = g_shake_bones[bone];
+  if (b.have && b.frame == frame) return;
+  if (b.have && frame - b.frame <= 2) {
+    double s[3], ls = 0, lp = 0, dot = 0;
+    for (int i = 0; i < 3; ++i) s[i] = off[i] - b.off[i], ls += s[i] * s[i], lp += b.step[i] * b.step[i], dot += s[i] * b.step[i];
+    ls = std::sqrt(ls), lp = std::sqrt(lp);
+    g_shake_bone_frames.fetch_add(1, std::memory_order_relaxed);
+    if (b.have_step && ls > 0.002 && lp > 0.002 && dot < 0) {
+      g_shake_bone_rev.fetch_add(1, std::memory_order_relaxed);
+      g_shake_bone_rev_mm.store(g_shake_bone_rev_mm.load(std::memory_order_relaxed) + 1000 * std::min(ls, lp),
+                                std::memory_order_relaxed);
+    }
+    if (ls > 0.05) g_shake_bone_snap.fetch_add(1, std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) b.step[i] = s[i];
+    b.have_step = true;
+  } else {
+    b.have_step = false;
+  }
+  b.have = true, b.frame = frame;
+  for (int i = 0; i < 3; ++i) b.off[i] = off[i];
+  if (g_shake_bones.size() > 40000) g_shake_bones.clear();
+}
+struct ShakeCounts {
+  int64_t frames = 0, moving = 0, unblended = 0, held = 0, jumps = 0, nostep = 0, n[4] = {};
+  int64_t shown_rev = 0, game_rev = 0, tick_rev = 0, stall = 0, dbl = 0, gstall = 0, gdbl = 0;
+  double shown_rev_mm = 0, game_rev_mm = 0, tick_rev_mm = 0;
+};
+bool DevShake(uint32_t key, uint32_t root, uint32_t bone_count, const Xf& game, const Xf& shown, const Track& t,
+              bool blended, uint64_t tick, uint64_t frame) {
+  static const double range = [] {
+    const char* v = std::getenv("BF_DEV_SHAKE");
+    return v && *v ? std::atof(v) : 0.0;
+  }();
+  if (!(range > 0)) return false;
+  static const bool trace = std::getenv("BF_DEV_SHAKE_TRACE") != nullptr;
+  static std::unordered_map<uint32_t, ShakeTrack> tracks;
+  static ShakeCounts c;
+  static Clock::time_point said = Clock::now();
+  static uint32_t followed = 0;
+  static uint64_t followed_frame = 0;
+  static int lines = 0;
+  const uint32_t soldier = bf1943::LocalSoldierEntity();
+  if (soldier && root >= soldier && root < soldier + 0x4000) return false;
+  const float cam[3] = {bf1943::g_dev_view_pos[0].load(), bf1943::g_dev_view_pos[1].load(),
+                        bf1943::g_dev_view_pos[2].load()};
+  double d2 = 0;
+  for (int i = 0; i < 3; ++i) d2 += (game.m[3][i] - cam[i]) * (game.m[3][i] - cam[i]);
+  if (d2 > range * range || d2 < 1.0) return false;
+  const auto now = Clock::now();
+  ShakeTrack& s = tracks[key];
+  auto len = [](const double* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+  auto dot = [](const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  if (s.have && s.frame == frame) return true;  // a second update of it this frame (a shadow pass): once a frame
+  {  // BF_DEV_SHAKE_TICKS=1: every root in range, once a tick, with whether it also moves between ticks
+    static const bool ticks = std::getenv("BF_DEV_SHAKE_TICKS") != nullptr;
+    static int tick_lines = 0;
+    if (ticks && tick_lines < 200000 && s.have && tick != s.tick) {
+      ++tick_lines;
+      REXLOG_INFO("BF shake tick: {:08X} {} {:.4f} {:.4f} {:.4f}{}", key, tick, game.m[3][0], game.m[3][1],
+                  game.m[3][2], now < t.moves_until ? " between" : "");
+    }
+  }
+  if (!s.have || frame - s.frame > 2) {
+    s = ShakeTrack{};
+  } else {
+    const uint64_t n = tick - s.tick;
+    ++c.frames;
+    ++c.n[std::min<uint64_t>(n, 3)];
+    double ss[3], gs[3];
+    for (int i = 0; i < 3; ++i) ss[i] = shown.m[3][i] - s.shown[i], gs[i] = game.m[3][i] - s.game[i];
+    if (n >= 1) {  // the game's tick step (per tick) against the one before
+      double ts[3];
+      for (int i = 0; i < 3; ++i) ts[i] = gs[i] / double(n);
+      if (s.have_t && len(ts) > 0.003 && len(s.tstep) > 0.003 && dot(ts, s.tstep) < 0)
+        ++c.tick_rev, c.tick_rev_mm += 1000 * std::min(len(ts), len(s.tstep));
+      for (int i = 0; i < 3; ++i) s.tstep[i] = ts[i];
+      s.have_t = true;
+    }
+    const double speed = s.have_t ? len(s.tstep) / kTick() : 0;  // metres a second, the game's last tick step
+    const double dt = std::chrono::duration<double>(now - s.at).count();
+    if (speed > 0.3) {
+      ++c.moving;
+      if (!blended) {
+        ++c.unblended;
+        if (now < t.moves_until || now < t.turns_until) ++c.held;
+        else if (t.jump) ++c.jumps;
+        else if (!t.step) ++c.nostep;
+      }
+      const double want = speed * dt;
+      if (len(ss) < 0.25 * want) ++c.stall;
+      if (len(ss) > 1.75 * want) ++c.dbl;
+      if (len(gs) < 0.25 * want) ++c.gstall;
+      if (len(gs) > 1.75 * want) ++c.gdbl;
+    }
+    if (s.have_s && len(ss) > 0.003 && len(s.sstep) > 0.003 && dot(ss, s.sstep) < 0)
+      ++c.shown_rev, c.shown_rev_mm += 1000 * std::min(len(ss), len(s.sstep));
+    if (s.have_g && len(gs) > 0.003 && len(s.gstep) > 0.003 && dot(gs, s.gstep) < 0)
+      ++c.game_rev, c.game_rev_mm += 1000 * std::min(len(gs), len(s.gstep));
+    for (int i = 0; i < 3; ++i) s.sstep[i] = ss[i], s.gstep[i] = gs[i];
+    s.have_s = s.have_g = true;
+    if (trace && lines < 1500) {
+      if (followed != key && (!followed || frame - followed_frame > 30) && speed > 0.5) {
+        followed = key;
+        REXLOG_INFO("BF shake: following skeleton {:08X} ({} bones) at {:.1f} m", key, bone_count, std::sqrt(d2));
+      }
+      if (followed == key) {
+        followed_frame = frame;
+        ++lines;
+        REXLOG_INFO("BF shake: frame {} dt {:.2f} ms tick {} n {} f {:.3f} game {:.4f} {:.4f} {:.4f} shown {:.4f} {:.4f} "
+                    "{:.4f} {}{}{}{}",
+                    frame, dt * 1000, tick, n, bf1943::FramePhase(), game.m[3][0], game.m[3][1], game.m[3][2],
+                    shown.m[3][0], shown.m[3][1], shown.m[3][2], blended ? "blended" : "game",
+                    now < t.moves_until || now < t.turns_until ? " held" : "", t.jump ? " jump" : "",
+                    t.step ? "" : " nostep");
+      }
+    }
+  }
+  s.have = true, s.frame = frame, s.tick = tick, s.at = now;
+  for (int i = 0; i < 3; ++i) s.game[i] = game.m[3][i], s.shown[i] = shown.m[3][i];
+  if (now - said >= std::chrono::seconds(2)) {
+    said = now;
+    if (c.frames)
+      REXLOG_INFO("BF shake: {} root frames ({} moving), ticks a frame 0/1/2/3+ {}/{}/{}/{}; moving unblended {} (held {}, "
+                  "jump {}, no step {}); back and forth drawn {} ({:.0f} mm), game {} ({:.0f} mm), game ticks {} ({:.0f} "
+                  "mm); drawn stalls {} doubles {}; game stalls {} doubles {}",
+                  c.frames, c.moving, c.n[0], c.n[1], c.n[2], c.n[3], c.unblended, c.held, c.jumps, c.nostep,
+                  c.shown_rev, c.shown_rev_mm, c.game_rev, c.game_rev_mm, c.tick_rev, c.tick_rev_mm, c.stall, c.dbl,
+                  c.gstall, c.gdbl);
+    if (const int64_t bf = g_shake_bone_frames.exchange(0))
+      REXLOG_INFO("BF shake: bones {} frames against their root: back and forth {} ({:.0f} mm), over 5 cm in a frame {}",
+                  bf, g_shake_bone_rev.exchange(0), g_shake_bone_rev_mm.exchange(0), g_shake_bone_snap.exchange(0));
+    c = ShakeCounts{};
+    if (tracks.size() > 512) tracks.clear();
+  }
+  return true;
 }
 #endif
 }  // namespace
@@ -1992,6 +2207,8 @@ double TickBlendPhase() { return std::clamp(g_phase.load(std::memory_order_relax
 // The phase everything in this frame is placed with: TickBlendPhase taken once, right after the client's update. The
 // live one moves at VdSwap on the render thread, in the middle of the main thread's frame at times, and the trees, the
 // skeletons on the worker threads and the camera must agree.
+// The client updates finished so far (the main thread's frames): the one running now is this count.
+uint64_t ClientUpdates() { return g_updates.load(std::memory_order_relaxed); }
 double FramePhase() {
   const double f = g_frame_phase.load(std::memory_order_relaxed);
   return f >= 0 ? f : TickBlendPhase();
@@ -2066,6 +2283,27 @@ void DevSkeleton(PPCContext& ctx, const uint8_t* base, const Xf* root_xf) {
 REX_EXTERN(__imp__sub_826D41B8);
 REX_HOOK_RAW(sub_826D41B8) {
   const uint32_t root = ctx.r9.u32;
+#if defined(BF_DEV_TOOLS) && defined(_WIN32)
+  // BF_DEV_SHAKE_FINDPOS with bf_smooth_motion off: the game's own root (no blend of ours in it), a remote one moving
+  // over 3 cm since its last update.
+  if (!REXCVAR_GET(bf_smooth_motion) && root && bf1943::InMatch() && std::getenv("BF_DEV_SHAKE_FINDPOS")) {
+    static std::mutex m;
+    static std::unordered_map<uint32_t, std::array<float, 3>> last;
+    const Xf x = LoadXf(base + root);
+    const uint32_t bones = ctx.r10.u32 ? Load32(base + ctx.r10.u32 + 4) : 0;
+    const uint32_t key = bones ? bones + ctx.r4.u32 * 64 : root;
+    const uint32_t soldier = bf1943::LocalSoldierEntity();
+    bool go = false;
+    if (!(soldier && root >= soldier && root < soldier + 0x4000)) {
+      std::lock_guard lock(m);
+      auto& l = last[key];
+      const double d = std::hypot(double(x.m[3][0]) - l[0], double(x.m[3][2]) - l[2]);
+      go = d > 0.03 && d < 1.0;
+      l = {x.m[3][0], x.m[3][1], x.m[3][2]};
+    }
+    if (go) DevFindPos(base, x, root);
+  }
+#endif
   if (!REXCVAR_GET(bf_smooth_motion) || !bf1943::InMatch()) {
     __imp__sub_826D41B8(ctx, base);
     return;
@@ -2095,6 +2333,7 @@ REX_HOOK_RAW(sub_826D41B8) {
 #if defined(BF_DEV_TOOLS)
   Xf find{};
   uint32_t find_scratch = 0;
+  bool shake_find = false;
 #endif
   {
     std::lock_guard lock(g.mutex);
@@ -2173,12 +2412,25 @@ REX_HOOK_RAW(sub_826D41B8) {
       }
     }
 #if defined(BF_DEV_TOOLS)
+    if (DevShake(key, root, ctx.r5.u32, now_xf, copy ? out : now_xf, t, copy != 0, tick, frame)) {
+      t_shake_key = key, t_shake_root = copy ? out : now_xf;
+      // BF_DEV_SHAKE_FIND=<n>: on the n-th skeleton update of a remote root moving over 3 cm a tick, every place in
+      // guest memory that holds its transform, and a watch of who writes or reads them (BF_DEV_FIND_WRITES=1: writes).
+      if (t.step_move > 0.03) shake_find = true, find = now_xf, find_scratch = g.scratch;
+    } else {
+      t_shake_key = 0;
+    }
     DevNear(root, t, plan, copy != 0, frame);
     if (t_own) find = t.cur, find_scratch = g.scratch;
 #endif
   }
 #if defined(BF_DEV_TOOLS) && defined(_WIN32)
   if (t_own) DevRootFind(base, find, root, find_scratch);
+  if (shake_find) {
+    static std::atomic<long> n{0};
+    DevFind(base, find, root, find_scratch, "BF_DEV_SHAKE_FIND", n, "remote soldier root");
+    DevFindPos(base, find, root);
+  }
 #endif
   if (copy) ctx.r9.u64 = copy;
 #if defined(BF_DEV_TOOLS)
@@ -2223,6 +2475,9 @@ REX_HOOK_RAW(sub_826D41B8) {
   __imp__sub_826D41B8(ctx, base);
   t_in_skeleton = false;
   t_own = false;
+#if defined(BF_DEV_TOOLS)
+  t_shake_key = 0;
+#endif
 }
 
 #if defined(BF_DEV_TOOLS)
@@ -2296,9 +2551,9 @@ void DevBone(const uint8_t* base, uint32_t bone, const Pose& game, bool blended,
   for (int r = 0; r < 3; ++r)
     for (int c = 0; c < 3; ++c) view[r] += (pos[c] - cam[c]) * bf1943::g_dev_view_rot[r * 3 + c].load();
   REXLOG_INFO("BF bones: frame {} f {:.3f} blended {} world {:.4f} {:.4f} {:.4f} camera {:.4f} {:.4f} {:.4f} local {:.4f} "
-              "{:.4f} {:.4f} view {:.5f} {:.5f} {:.5f} ({})",
+              "{:.4f} {:.4f} view {:.5f} {:.5f} {:.5f} ({}) tick {} update {}",
               frame, f, blended, pos[0], pos[1], pos[2], cam[0], cam[1], cam[2], game.v[0], game.v[1], game.v[2],
-              view[0], view[1], view[2], t_bone_why);
+              view[0], view[1], view[2], t_bone_why, bf1943::ClientTicks(), g_updates.load(std::memory_order_relaxed));
 }
 #endif
 
@@ -2398,6 +2653,12 @@ REX_HOOK_RAW(sub_826E2220) {
     const Pose p = LoadPose(base, ctx.r3.u32, ctx.r4.u32);
     __imp__sub_826E2220(ctx, base);
     DevBone(base, bone, p, false, 0);
+    return;
+  }
+  if (t_shake_key && t_in_skeleton && !REXCVAR_GET(bf_smooth_bones)) {  // BF_DEV_SHAKE: the bone against its root
+    const uint32_t bone = ctx.r8.u32;
+    __imp__sub_826E2220(ctx, base);
+    DevShakeBone(base, bone);
     return;
   }
 #endif

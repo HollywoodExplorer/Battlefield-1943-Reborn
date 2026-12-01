@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <condition_variable>
 #include <mutex>
 #include <string>
@@ -25,6 +26,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <rex/platform/process.h>
 #include <rex/driver.h>
 #include <rex/driver_context.h>
 #include <rex/driver_registration.h>
@@ -448,6 +450,19 @@ void SDL3InputDriver::State::Pump(const std::shared_ptr<State>& self) {
       }
       self->pump_done.notify_all();
     });
+  }
+  // Battlefield 1943 Reborn patch (29 Nov 2026, perf-0486): the read does not wait for the pump. The game reads its
+  // four pads, their capabilities and presses many times a frame (InputSystem::GetState pumps for the devices'
+  // revision and again for the state, under the input lock), so the wait above was several round trips to the UI
+  // thread in every frame of the game's thread, up to 4 ms each when the UI thread was not running at that moment (a
+  // busy PC). Reads take the state as the last pump left it, at most one pump in flight, as SDK v0.11 and v0.10 did:
+  // a pad's change shows a frame later at most. BF_AB_PAD_PUMP_WAIT=1 (tests): wait as before.
+  static const bool wait_for_pump = [] {
+    const auto v = rex::platform::GetEnvironmentValue("BF_AB_PAD_PUMP_WAIT");
+    return v && *v == "1";
+  }();
+  if (!wait_for_pump) {
+    return;
   }
   std::unique_lock lock(pump_mutex);
   if (!pump_done.wait_until(lock, pump_posted + kPumpWait, [&] { return pump_generation >= ticket; })) {

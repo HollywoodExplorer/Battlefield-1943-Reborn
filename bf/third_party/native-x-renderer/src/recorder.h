@@ -79,6 +79,17 @@ class Recorder {
   void Publish();
   // Publishes and waits until it is done.
   void Drain();
+  // win-0486: the drains that had to wait (the recorder had not yet run all it was handed) and their time, since the
+  // last call (the renderer's 600-frame statistics).
+  struct DrainWaits {
+    uint64_t count = 0, all = 0;
+    double ms = 0, max_ms = 0;
+  };
+  DrainWaits TakeDrainWaits() {
+    const auto take = [](std::atomic<uint64_t>& v) { return v.exchange(0, std::memory_order_relaxed); };
+    const uint64_t waits = take(drain_waits_), all = take(drains_), ns = take(drain_wait_ns_), max = take(drain_wait_max_ns_);
+    return DrainWaits{waits, all, double(ns) / 1e6, double(max) / 1e6};
+  }
 
  private:
   static constexpr size_t kAlign = 16;
@@ -123,6 +134,8 @@ class Recorder {
   uint64_t run_ = 0;
   std::atomic<uint64_t> executed_{0};
   std::atomic<bool> drain_waiting_{false};
+  // win-0486: Drain's statistics (relaxed: any thread may drain, the render thread reads them).
+  std::atomic<uint64_t> drains_{0}, drain_waits_{0}, drain_wait_ns_{0}, drain_wait_max_ns_{0};
   std::atomic<bool> running_{false};  // D229: a call is running on the thread
 
   std::mutex free_mutex_;

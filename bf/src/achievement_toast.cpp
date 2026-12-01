@@ -24,6 +24,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/filesystem/xdbf.h>
 
+#include "lang.h"
 #include "launcher_kit.h"
 #include "reborn_achievements.h"
 #include "theme_chime.h"
@@ -640,9 +641,9 @@ void AchievementToast::OnDraw(ImGuiIO& io) {
   // The words: ACHIEVEMENT UNLOCKED, its name in the game's headline font, what it is for and its gamerscore.
   const float tx = i1.x + S(14), tw = b.x - S(14) - tx;
   d->PushClipRect(ImVec2(tx, a.y), ImVec2(b.x - S(10), b.y), true);
-  kit::Spaced(d, f.typed, S(8.5f), ImVec2(tx, a.y + S(10)), kit::kStamp, "ACHIEVEMENT UNLOCKED", S(2));
-  std::string upper = toast.title;
-  for (char& c : upper) c = char(std::toupper(static_cast<unsigned char>(c)));
+  kit::Spaced(d, f.typed, S(8.5f), ImVec2(tx, a.y + S(10)), kit::kStamp, TR("ACHIEVEMENT UNLOCKED"), S(2));
+  // The name and what it is for in the player's language (Reborn's own translated; the game's come back as they are).
+  const std::string upper = lang::Upper(TR(toast.title));
   float cap = S(17);
   const bool headline = kit::GameFontReady(kit::GameFont::kHeadline);
   if (static bool said = false; !said && t > 1.0f) {
@@ -659,9 +660,18 @@ void AchievementToast::OnDraw(ImGuiIO& io) {
   }
   const std::string g = fmt::format("  \xC2\xB7  {} G", toast.gamerscore);
   const float gw = kit::TextWidth(f.ui_bold, S(11), g);
-  std::string desc = toast.description;
-  while (!desc.empty() && kit::TextWidth(f.ui, S(11), desc) > tw - gw) desc.pop_back();
-  if (desc.size() < toast.description.size() && desc.size() > 3) desc = desc.substr(0, desc.size() - 3) + "...";
+  const std::string full_desc = TR(toast.description);
+  std::string desc = full_desc;
+  // Whole UTF-8 characters off the end (a Japanese description never loses half a character).
+  auto pop_char = [](std::string& s) {
+    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();
+    if (!s.empty()) s.pop_back();
+  };
+  while (!desc.empty() && kit::TextWidth(f.ui, S(11), desc) > tw - gw) pop_char(desc);
+  if (desc.size() < full_desc.size() && desc.size() > 3) {
+    for (int i = 0; i < 3; ++i) pop_char(desc);
+    desc += "...";
+  }
   d->AddText(f.ui, S(11), ImVec2(tx, a.y + S(53)), kit::kInkFaint, desc.c_str());
   d->AddText(f.ui_bold, S(11), ImVec2(tx + kit::TextWidth(f.ui, S(11), desc), a.y + S(53)), kit::kInk, g.c_str());
   d->PopClipRect();

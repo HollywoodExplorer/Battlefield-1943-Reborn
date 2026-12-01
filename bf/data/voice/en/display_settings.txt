@@ -1,0 +1,1 @@
+Alright, recruit. This is where you set up your display. First, set the resolution to match your screen. Then pick your monitor's refresh rate. Keep in mind, refresh rate and frame rate are two separate settings. Refresh rate is how fast your monitor updates, and frame rate is how fast the game runs. Make sure both are set the way you want them.

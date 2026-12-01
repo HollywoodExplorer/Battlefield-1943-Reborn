@@ -59,6 +59,7 @@
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
+#include "guest_resident.h"
 
 REXCVAR_DECLARE(bool, server);
 
@@ -126,7 +127,7 @@ void ForEachGuestRange(const uint8_t* base, Fn&& fn) {
     ranges.push_back({std::max<uint64_t>(s, lo) - lo, std::min<uint64_t>(e, hi) - lo});
   }
   std::fclose(maps);
-  for (const auto& [s, e] : ranges) give(s, e);
+  for (const auto& [s, e] : ranges) bf1943::ForEachResidentRun(base, s, e, give);  // only pages in memory (guest_resident.h)
 #endif
 }
 

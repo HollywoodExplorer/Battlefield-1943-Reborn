@@ -7,12 +7,14 @@
 // detect chose). The rows themselves are King Kong's (RowsOf). The mockup (runs\ui-designs, build2.py a1_settings)
 // is 1920 x 1080; sizes here are its at 720 lines, on the Stage.
 
-  static constexpr const char* kTabSubs[kTabCount] = {"WINDOW, RESOLUTION, FRAME RATE", "PRESETS, UPSCALING, IMAGE",
-                                                      "VOLUME, VOICE CHAT", "KEYBOARD AND MOUSE, OR CONTROLLER",  // by device since 16 Nov
-                                                      "NAME, CAMERA, HUD",
+  static constexpr const char* kTabSubs[kTabCount] = {N_("WINDOW, RESOLUTION, FRAME RATE"),
+                                                      N_("PRESETS, UPSCALING, IMAGE"),
+                                                      N_("VOLUME, VOICE CHAT"),
+                                                      N_("KEYBOARD AND MOUSE, OR CONTROLLER"),  // by device since 16 Nov
+                                                      N_("NAME, CAMERA, HUD"),
                                                       // the sniper scope only in a build with it (scope_pip.h)
-                                                      "FOV, LIGHTING, HUD SCALE",
-                                                      "LOGS FOR REPORTS"};
+                                                      N_("FOV, LIGHTING, HUD SCALE"),
+                                                      N_("LOGS FOR REPORTS")};
 
   // Back where the settings were opened from: the pause (a match running), else the menu (Home before the game runs).
   void BackFromSettings() {
@@ -78,11 +80,14 @@
     float top = pa.y + st(6);
     if (sub_ != kSubNone) {  // a page under Controls: its name over its rows
       kit::Spaced(d, f.typed, st(10), ImVec2(pa.x + st(18), pa.y + st(14)), kit::kInkSection,
-                  sub_ == kSubRemap ? "CONTROLS \xC2\xB7 BUTTON REMAPPING" : "CONTROLS \xC2\xB7 REMAP", st(2));
+                  sub_ == kSubRemap ? TR("CONTROLS \xC2\xB7 BUTTON REMAPPING") : TR("CONTROLS \xC2\xB7 REMAP"), st(2));
       top = pa.y + st(32);
     }
     const float list_bottom = pb.y - st(6), rh = st(33), sh = st(28), strip_h = st(58);
-    auto is_strip = [](const SettingRow& r) { return r.name == "Graphics preset" && !r.options.empty(); };
+    // (The row's name in English or already translated where the row was made: either is the preset strip.)
+    auto is_strip = [](const SettingRow& r) {
+      return (r.name == "Graphics preset" || r.name == TR("Graphics preset")) && !r.options.empty();
+    };
     auto extra_h = [&](const SettingRow& r) { return r.preview == 1 ? st(132) : r.preview == 2 ? st(112) : 0.0f; };  // a picture over the row (0.4.2)
     std::vector<float> ys(size_t(count), 0.0f);
     float total = 0;
@@ -113,7 +118,7 @@
       const float h = is_strip(it) ? strip_h : rh;
       if (it.section != section) {
         section = it.section;
-        kit::Spaced(d, f.typed, st(10), ImVec2(tx0, y_row - sh + st(9)), kit::kInkSection, Upper(section), st(2));
+        kit::Spaced(d, f.typed, st(10), ImVec2(tx0, y_row - sh + st(9)), kit::kInkSection, Upper(TR(section)), st(2));
         d->AddLine(ImVec2(tx0, y_row - st(3)), ImVec2(tx1, y_row - st(3)), kit::kRule, 1.0f);
         // The columns' names over the section, from its first binding (the "Keys for" or "Buttons for" row of a
         // vehicle kind comes before them, 18 Nov 2026).
@@ -128,15 +133,15 @@
         }
         five = first_five != nullptr;
         if (first && first->pad_glyphs) {  // the controller's column (its one box)
-          kit::Spaced(d, f.typed, st(8), ImVec2(tx1 - st(130), y_row - sh + st(9)), kit::kInkSection, "CONTROLLER", st(2));
+          kit::Spaced(d, f.typed, st(8), ImVec2(tx1 - st(130), y_row - sh + st(9)), kit::kInkSection, TR("CONTROLLER"), st(2));
         } else if (first) {  // the bindings' columns: two keys, two mouse buttons
           const float bw = st(66), gap = st(6), pair = st(14);
           const float mouse_x = tx1 - 2 * bw - gap, keys_x = mouse_x - pair - 2 * bw - gap;
           if (first_five)
             kit::Spaced(d, f.typed, st(7), ImVec2(keys_x - 2 * pair - bw, y_row - sh + st(10)), kit::kInkSection,
-                        first_five->slot_header.empty() ? "CONTROLLER" : first_five->slot_header.c_str(), st(1.2f));
-          kit::Spaced(d, f.typed, st(8), ImVec2(keys_x, y_row - sh + st(9)), kit::kInkSection, "KEYBOARD", st(2));
-          kit::Spaced(d, f.typed, st(8), ImVec2(mouse_x, y_row - sh + st(9)), kit::kInkSection, "MOUSE", st(2));
+                        first_five->slot_header.empty() ? TR("CONTROLLER") : TR(first_five->slot_header.c_str()), st(1.2f));
+          kit::Spaced(d, f.typed, st(8), ImVec2(keys_x, y_row - sh + st(9)), kit::kInkSection, TR("KEYBOARD"), st(2));
+          kit::Spaced(d, f.typed, st(8), ImVec2(mouse_x, y_row - sh + st(9)), kit::kInkSection, TR("MOUSE"), st(2));
         }
       }
       if (y + h < top || y_row > list_bottom) continue;
@@ -151,7 +156,7 @@
         // preset in use; the framed one with the A prompt is the highlight.
         std::vector<int> shown;
         for (int o = 0; o < int(it.options.size()); ++o)
-          if (it.options[size_t(o)] != "Custom") shown.push_back(o);
+          if (it.options[size_t(o)] != "Custom" && it.options[size_t(o)] != TR("Custom")) shown.push_back(o);
         const int shown_n = int(shown.size());
         const bool can = !it.disabled && it.choose && shown_n > 0;
         auto at_of = [&](int option) {  // an option's place among the shown ones, or -1
@@ -166,7 +171,7 @@
           preset_cursor_ = at_of(it.index) >= 0 ? it.index : shown.front();
           if (at_of(it.index) < 0)
             for (int o : shown)
-              if (it.options[size_t(o)] == last_preset) preset_cursor_ = o;
+              if (it.options[size_t(o)] == last_preset || it.options[size_t(o)] == TR(last_preset)) preset_cursor_ = o;
         }
         if (sel && can && (in.left || in.right)) {
           preset_cursor_ = shown[size_t(std::clamp(at_of(preset_cursor_) + (in.left ? -1 : 1), 0, shown_n - 1))];
@@ -184,7 +189,7 @@
           const bool cur = sel && can && preset_cursor_ == o;
           d->AddRectFilled(b0, b1, on ? kit::kStrip : cur ? kit::kPaperLight : kit::kPaperDim);
           d->AddRect(b0, b1, cur ? kit::kStamp : on ? kit::kStrip : kit::kBorder, 0, 0, cur ? st(2.5f) : 1.0f);
-          const std::string& label = it.options[size_t(o)];
+          const std::string label = TR(it.options[size_t(o)]);
           const float lw = kit::TextWidth(f.ui_bold, st(13.75f), label);
           // The prompt on the highlighted one while it is not the preset in use: A (Enter), then its name.
           const float gh = st(17);
@@ -253,9 +258,9 @@
           sprite("xhair_58.png", c1, k, false, false, false, full);
           for (int q = 0; q < 4; ++q) sprite("xhair_105.png", c2, k, true, (q & 1) != 0, (q & 2) != 0, full);  // a plane's sight: four quarters
           sprite("xhair_58.png", c2, k, false, false, false, full);
-          label(0, "ON FOOT", true), label(1, "TURRET", true), label(2, "PLANE", true);
+          label(0, TR("ON FOOT"), true), label(1, TR("TURRET"), true), label(2, TR("PLANE"), true);
         } else {
-          static const char* kNames[3] = {"SMALL", "MEDIUM", "LARGE"};
+          static const char* kNames[3] = {N_("SMALL"), N_("MEDIUM"), N_("LARGE")};
           for (int k = 0; k < 3; ++k) {
             const bool on = it.index == k;
             const float size = 0.27f * (0.75f + 0.25f * float(k));
@@ -265,12 +270,13 @@
               d->AddCircle(c, st(30) * size / 0.27f, on ? white : dim, 40, 1.0f);
             d->AddTriangleFilled(ImVec2(c.x, c.y - st(5)), ImVec2(c.x - st(3.5f), c.y + st(4)), ImVec2(c.x + st(3.5f), c.y + st(4)),
                                  on ? IM_COL32(122, 196, 70, 255) : dim);
-            label(k, kNames[k], on);
+            label(k, TR(kNames[k]), on);
           }
         }
       }
+      const std::string name = TR(it.name);  // (the same text when the row was made translated)
       if (it.slots.size() == 5) d->PushClipRect(ImVec2(tx0, y), ImVec2(tx1 - 5 * st(66) - 4 * st(6) - 2 * st(14) - st(8), y + rh), true);
-      d->AddText(f.ui, size, ImVec2(tx0, ty), ink, it.name.c_str());
+      d->AddText(f.ui, size, ImVec2(tx0, ty), ink, name.c_str());
       if (it.slots.size() == 5) d->PopClipRect();
       if (!it.slots.empty()) {
         // A binding: its four slots as boxes (13 Nov 2026). A click on one, or A on the one left and right are on,
@@ -290,9 +296,9 @@
           if (it.pad_glyphs && !waiting && !it.slots[size_t(k)].empty() &&
               PadSlotGlyph(d, it.slots[size_t(k)], ImVec2((b0.x + b1.x) * 0.5f, (b0.y + b1.y) * 0.5f), (b1.y - b0.y) * 0.72f) > 0) {
           } else {
-            const std::string label = waiting ? (it.pad_glyphs && capture_.rfind("axis:", 0) == 0 ? "MOVE A STICK..."
-                                                 : capture_.rfind("flight:", 0) == 0          ? "MOVE..."
-                                                                                              : "PRESS...")
+            const std::string label = waiting ? (it.pad_glyphs && capture_.rfind("axis:", 0) == 0 ? TR("MOVE A STICK...")
+                                                 : capture_.rfind("flight:", 0) == 0          ? TR("MOVE...")
+                                                                                              : TR("PRESS..."))
                                       : it.slots[size_t(k)].empty() ? "-" : it.slots[size_t(k)];
             const bool clash = !waiting && ((it.slot_clash >> k) & 1u);
             const float lw = kit::TextWidth(f.ui_bold, st(12), label);
@@ -315,12 +321,12 @@
         continue;
       }
       std::string shown = it.slider ? (it.format ? it.format(it.val) : std::to_string(it.val))
-                          : it.options.empty() ? it.value
-                                               : it.options[size_t(std::clamp(it.index, 0, int(it.options.size()) - 1))];
+                          : it.options.empty() ? TR(it.value)
+                                               : TR(it.options[size_t(std::clamp(it.index, 0, int(it.options.size()) - 1))]);
       const bool changeable = !it.disabled && (it.choose || it.slider);
       // A value too long for the row (a sound device's name, audio_devices.h) is cut short with "...", clear of the
       // row's name; the help card has it whole.
-      const float room = tx1 - tx0 - kit::TextWidth(f.ui, size, it.name) - st(24);
+      const float room = tx1 - tx0 - kit::TextWidth(f.ui, size, name) - st(24);
       const std::string pre = sel && changeable ? "<   " : "", post = sel && changeable ? "   >" : "";
       if (!it.slider && kit::TextWidth(f.ui_bold, size, pre + shown + post) > room) {
         while (shown.size() > 1 && kit::TextWidth(f.ui_bold, size, pre + shown + "..." + post) > room) {
@@ -334,8 +340,9 @@
       const float vw = kit::TextWidth(f.ui_bold, size, shown), vx = tx1 - vw;
       d->AddText(f.ui_bold, size, ImVec2(vx, ty), sel ? kit::kCream : changeable ? kit::kInk : kit::kInkFaint, shown.c_str());
       if (Pending(it)) {  // changed, taken at the next start
-        const float tw = kit::SpacedWidth(f.typed, st(8.75f), "NEXT START", st(1.5f));
-        kit::Spaced(d, f.typed, st(8.75f), ImVec2(vx - st(14) - tw, y + rh * 0.5f - st(4)), sel ? kit::kCream : kit::kStamp, "NEXT START",
+        const std::string next_start = TR("NEXT START");
+        const float tw = kit::SpacedWidth(f.typed, st(8.75f), next_start, st(1.5f));
+        kit::Spaced(d, f.typed, st(8.75f), ImVec2(vx - st(14) - tw, y + rh * 0.5f - st(4)), sel ? kit::kCream : kit::kStamp, next_start,
                     st(1.5f));
       }
       const float t0 = x0 + (x1 - x0) * 0.48f, tyc = y + rh * 0.5f;
@@ -390,9 +397,9 @@
       const SettingRow& it = rows[size_t(row_)];
       const float wrap = hb.x - ha.x - st(36);
       float y = ha.y + st(18);
-      kit::Spaced(d, f.typed, st(10), ImVec2(ha.x + st(18), y), kit::kInkSection, Upper(it.name), st(2));
+      kit::Spaced(d, f.typed, st(10), ImVec2(ha.x + st(18), y), kit::kInkSection, Upper(TR(it.name)), st(2));
       y += st(20) + help_top_;  // a device's picture under the name (Controls, game_menu_controls.inc)
-      y += kit::Wrapped(d, f.ui, st(13.25f), ImVec2(ha.x + st(18), y), kit::kInk, it.help, wrap) + st(14);
+      y += kit::Wrapped(d, f.ui, st(13.25f), ImVec2(ha.x + st(18), y), kit::kInk, TR(it.help), wrap) + st(14);
       auto note_box = [&](const std::string& t) {  // a boxed note with the red tab
         const float nh = kit::WrappedHeight(f.ui, st(12), t, wrap - st(28)) + st(20);
         const ImVec2 n0(ha.x + st(18), y), n1(hb.x - st(18), y + nh);
@@ -401,15 +408,15 @@
         kit::Wrapped(d, f.ui, st(12), ImVec2(n0.x + st(14), n0.y + st(10)), kit::kInk, t, wrap - st(28));
         y = n1.y + st(12);
       };
-      if (!it.note.empty()) note_box(it.note);
+      if (!it.note.empty()) note_box(TR(it.note));
       if (graphics) {
         const auto& presets = GraphicsPresets();
         kit::Spaced(d, f.typed, st(10), ImVec2(ha.x + st(18), y), kit::kInkSection,
-                    preset >= 0 ? "PRESET: " + Upper(presets[size_t(preset)].name) : "PRESET: CUSTOM", st(2));
+                    preset >= 0 ? TRF("PRESET: {}", Upper(TR(presets[size_t(preset)].name))) : std::string(TR("PRESET: CUSTOM")), st(2));
         y += st(20);
         if (preset < 0 && !last_preset.empty())
-          note_box(fmt::format("A changed row made the preset Custom. {} puts the {} preset back.",
-                               device_ == Device::kKeyboard ? KeyFor(kit::Button::kX) : "X", last_preset));
+          note_box(TRF("A changed row made the preset Custom. {} puts the {} preset back.",
+                       device_ == Device::kKeyboard ? KeyFor(kit::Button::kX) : "X", TR(last_preset)));
       }
     }
   }
@@ -430,7 +437,7 @@
     const std::vector<SettingRow> page = ControlsRows();
     row_ = 0, scroll_ = 0;
     for (size_t i = 0; i < page.size(); ++i)
-      if (page[i].name == back_to) row_ = int(i);
+      if (page[i].name == back_to || page[i].name == TR(back_to)) row_ = int(i);
     return true;
   }
 
@@ -459,15 +466,15 @@
     if (!controls) ctl_device_ = -1, ctl_fresh_ = true;
     const bool choice = controls && ctl_device_ < 0;
     const int device_page = controls ? ctl_device_ : -1;
-    static const char* kDevicePage[2] = {"KEYBOARD & MOUSE", "CONTROLLER"};
+    static const char* kDevicePage[2] = {N_("KEYBOARD & MOUSE"), N_("CONTROLLER")};
     kit::Spaced(d, f.typed, st(10.5f), st.P(48, 91), restart ? kit::kStamp : kit::kKhakiDim,
-                restart            ? "SETTINGS MARKED NEXT START TAKE EFFECT WHEN THE GAME STARTS AGAIN"
-                : device_page >= 0 ? "SETTINGS \xC2\xB7 CONTROLS \xC2\xB7 BACK GOES TO THE CHOICE"
-                : choice           ? "EVERYTHING APPLIES IN GAME \xC2\xB7 PICK WHAT YOU PLAY WITH"
-                                   : "EVERYTHING APPLIES IN GAME \xC2\xB7 SOME AT THE NEXT START",
+                restart            ? TR("SETTINGS MARKED NEXT START TAKE EFFECT WHEN THE GAME STARTS AGAIN")
+                : device_page >= 0 ? TR("SETTINGS \xC2\xB7 CONTROLS \xC2\xB7 BACK GOES TO THE CHOICE")
+                : choice           ? TR("EVERYTHING APPLIES IN GAME \xC2\xB7 PICK WHAT YOU PLAY WITH")
+                                   : TR("EVERYTHING APPLIES IN GAME \xC2\xB7 SOME AT THE NEXT START"),
                 st(2));
     kit::GameText(d, kit::GameFont::kHeadline, st(40), st.P(48, 105), kit::kCream,
-                  device_page >= 0 ? kDevicePage[device_page] : "SETTINGS");
+                  device_page >= 0 ? TR(kDevicePage[device_page]) : TR("SETTINGS"));
     // Graphics changes wait for Apply on this page, and Controls has its two pages as buttons (game_menu.cpp, at
     // Cvar): both only while this page draws.
     struct PageFlags {
@@ -483,18 +490,18 @@
     const std::string last_preset = settings_.Get("graphics_preset", "");
     const bool preset_back = graphics && CurrentGraphicsPreset() < 0 && !last_preset.empty();
     // ---- the prompts (first: a click on one is that button's press for the rest of the frame)
-    std::vector<Cue> cues = {{kit::Button::kA, graphics && on_preset_strip_ ? "USE THIS PRESET"
-                                               : choice                       ? "OPEN"
-                                               : device_page == 0 && ctl_bind_row_ ? "BIND"
-                                                                              : "CHANGE"},
-                             {kit::Button::kLB, "SECTION"},
-                             {kit::Button::kRB, "SECTION"}};
-    if (preset_back) cues.push_back({kit::Button::kX, "BACK TO " + Upper(last_preset)});
+    std::vector<Cue> cues = {{kit::Button::kA, graphics && on_preset_strip_ ? TR("USE THIS PRESET")
+                                               : choice                       ? TR("OPEN")
+                                               : device_page == 0 && ctl_bind_row_ ? TR("BIND")
+                                                                              : TR("CHANGE")},
+                             {kit::Button::kLB, TR("SECTION")},
+                             {kit::Button::kRB, TR("SECTION")}};
+    if (preset_back) cues.push_back({kit::Button::kX, TRF("BACK TO {}", Upper(TR(last_preset)))});
     // (No prompts for the page's own buttons, 13 Nov 2026: "Remove the extra buttons on the bottom bar". A
     // controller's Y and X still press them: Apply and Restore defaults on Graphics, Remap gamepad and Keybinds on
     // Controls.)
-    if (restart) cues.push_back({kit::Button::kStart, "RESTART TO APPLY", "P", true});
-    cues.push_back({kit::Button::kB, "BACK"});
+    if (restart) cues.push_back({kit::Button::kStart, TR("RESTART TO APPLY"), "P", true});
+    cues.push_back({kit::Button::kB, TR("BACK")});
     Prompts(d, st, st.P(48, 662), cues, in, 15);
     MenuFoot(d, st);
     if (restart && in.start) {
@@ -524,8 +531,8 @@
       for (int t = 0; t < kTabCount; ++t) {
         const std::vector<std::string> lines =
             caption_lines(t == kTabControls && device_page >= 0
-                              ? (device_page == 0 ? "CONTROLS \xC2\xB7 KEYBOARD AND MOUSE" : "CONTROLS \xC2\xB7 CONTROLLER")
-                              : kTabSubs[t]);
+                              ? (device_page == 0 ? TR("CONTROLS \xC2\xB7 KEYBOARD AND MOUSE") : TR("CONTROLS \xC2\xB7 CONTROLLER"))
+                              : TR(kTabSubs[t]));
         // A little shorter with seven (Diagnostics, 26 Nov 2026): the PC's card still fits under them.
         const float h = st(kTabCount > 6 ? 47 : 53) + st(10) * float(lines.size() - 1);
         const ImVec2 a(ra.x, y), b(rb.x, y + h);
@@ -540,7 +547,7 @@
         }
         d->AddRectFilled(ImVec2(a.x, b.y - 1), ImVec2(b.x, b.y), IM_COL32(241, 234, 211, 20));
         kit::GameText(d, kit::GameFont::kHeadlineMedium, st(15), ImVec2(a.x + st(20), a.y + st(10)),
-                      sel ? kit::kInk : over ? kit::kCream : kit::kKhaki, kTabNames[t]);
+                      sel ? kit::kInk : over ? kit::kCream : kit::kKhaki, TR(kTabNames[t]));
         for (size_t l = 0; l < lines.size(); ++l)
           kit::Spaced(d, f.typed, cap, ImVec2(a.x + st(20), a.y + st(34) + st(10) * float(l)),
                       sel ? kit::kInkSection : over ? kit::kKhaki : kit::kKhakiDim, lines[l], track);
@@ -553,15 +560,21 @@
       if (controls) {  // Controls: the two devices, the one used last marked (game_menu_controls.inc)
         ControlsDevicesCard(d, st, ra, rb, py);
       } else {
-        kit::Spaced(d, f.typed, st(9.5f), ImVec2(ra.x + st(20), py), kit::kKhakiDim, "YOUR PC \xC2\xB7 AUTO DETECT", st(2));
+        {  // shrunk to the rail (a longer translation, lang.h)
+          const std::string cap_text = TR("YOUR PC \xC2\xB7 AUTO DETECT");
+          float cs = st(9.5f), ct = st(2);
+          if (const float w = kit::SpacedWidth(f.typed, cs, cap_text, ct), room = rb.x - ra.x - st(40); w > room)
+            cs *= room / w, ct *= room / w;
+          kit::Spaced(d, f.typed, cs, ImVec2(ra.x + st(20), py), kit::kKhakiDim, cap_text, ct);
+        }
         rex::ui::Window* window = window_ ? window_() : nullptr;
         const int monitor = std::atoi(settings_.Get("monitor", "0").c_str());
         const DisplayMode desktop = DesktopDisplayMode(monitor, window);
         const std::string gpu = ShortGpuName(settings_.Get("nis_support_gpu", ""));
         const double slowness = GpuSlowness();
-        const std::string chosen = settings_.Get("auto_detect_gpu", "").empty() ? "Not run yet"
-                                   : slowness > 0 ? std::string(kTierPresets[TierOf(slowness)])
-                                                  : std::string(kTierPresets[2]) + " (not timed yet)";
+        const std::string chosen = settings_.Get("auto_detect_gpu", "").empty() ? std::string(TR("Not run yet"))
+                                   : slowness > 0 ? std::string(TR(kTierPresets[TierOf(slowness)]))
+                                                  : TRF("{} (not timed yet)", TR(kTierPresets[2]));
         auto pc_row = [&](float yy, const char* k, const std::string& v) {
           d->AddText(f.ui, st(11.5f), ImVec2(ra.x + st(20), yy), kit::kKhakiText, k);
           float size = st(11.5f);
@@ -571,11 +584,11 @@
           d->AddText(f.ui_bold, size, ImVec2(rb.x - st(20) - vw, yy + (st(11.5f) - size) * 0.7f), kit::kKhaki, v.c_str());
           d->AddRectFilled(ImVec2(ra.x + st(20), yy + st(21)), ImVec2(rb.x - st(20), yy + st(22)), IM_COL32(241, 234, 211, 20));
         };
-        pc_row(py + st(18), "Graphics card", gpu.empty() ? "Not known yet" : gpu);
-        pc_row(py + st(45), "Display",
+        pc_row(py + st(18), TR("Graphics card"), gpu.empty() ? TR("Not known yet") : gpu);
+        pc_row(py + st(45), TR("Display"),
                desktop.width > 0 ? fmt::format("{} \xC3\x97 {} \xC2\xB7 {} Hz", desktop.width, desktop.height, int(std::lround(desktop.refresh)))
-                                 : "Not known");
-        pc_row(py + st(72), "Preset chosen for you", chosen);
+                                 : TR("Not known"));
+        pc_row(py + st(72), TR("Preset chosen for you"), chosen);
       }  // the PC's card
     }
     // ---- the rows and the help card, with the page's own buttons: dark, as the prompts under the page
@@ -597,8 +610,8 @@
       pb.y -= h + st(8);
       const size_t waiting = gfx_pending_.size();
       apply = dark_button(ImVec2(pa.x, pb.y + st(8)), ImVec2(pa.x + w, pb.y + st(8) + h),
-                          waiting ? fmt::format("APPLY SETTINGS ({})", waiting) : std::string("APPLY SETTINGS"), waiting > 0);
-      defaults = dark_button(ImVec2(pa.x + w + gap, pb.y + st(8)), ImVec2(pb.x, pb.y + st(8) + h), "RESTORE DEFAULTS", false);
+                          waiting ? TRF("APPLY SETTINGS ({})", waiting) : std::string(TR("APPLY SETTINGS")), waiting > 0);
+      defaults = dark_button(ImVec2(pa.x + w + gap, pb.y + st(8)), ImVec2(pb.x, pb.y + st(8) + h), TR("RESTORE DEFAULTS"), false);
     }
     const ImVec2 ha = st.P(928, 167), hb = st.P(1232, 640);
     if (choice) {

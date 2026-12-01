@@ -1124,6 +1124,60 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
       }
     }
     if (std::find(skip.begin(), skip.end(), vs_hash) != skip.end()) return false;
+    // NXR_AB_SKIP_VS=<hash>[,<hash>...] (a diagnosis aid, 0.4.8.6 horizon-0486): the draws with those vertex shaders
+    // left out in every other period of NXR_AB_PERIOD presented frames (default 60), as NXR_AB_OFF does for passes.
+    {
+      static const std::vector<uint64_t> ab_skip = [] {
+        std::vector<uint64_t> out;
+        if (const char* v = std::getenv("NXR_AB_SKIP_VS")) {
+          for (const char* q = v; *q;) {
+            char* e = nullptr;
+            uint64_t h = std::strtoull(q, &e, 16);
+            if (e == q) break;
+            out.push_back(h);
+            q = *e == ',' ? e + 1 : e;
+          }
+        }
+        return out;
+      }();
+      static const uint64_t ab_period = [] {
+        const char* n = std::getenv("NXR_AB_PERIOD");
+        return uint64_t(n && *n ? std::max(1, std::atoi(n)) : 60);
+      }();
+      if (!ab_skip.empty() && (device_->frames_presented() / ab_period) % 2 == 1 &&
+          std::find(ab_skip.begin(), ab_skip.end(), vs_hash) != ab_skip.end())
+        return false;
+      // NXR_AB_SKIP_DYN=1: the same for every draw whose vertex shader indexes its float constants by register
+      // (c[a0 + n]: the skinned models' bone palettes); each such shader logged once (at most 64).
+      static const bool ab_dyn = [] {
+        const char* v = std::getenv("NXR_AB_SKIP_DYN");
+        return v && *v == '1';
+      }();
+      if (ab_dyn && vertex_shader->GetConstantRegisterMap().float_dynamic_addressing) {
+        static std::set<uint64_t> said;
+        if (said.size() < 64 && said.insert(vs_hash).second)
+          REXLOG_INFO("[native_x_renderer] dynamic constants VS {:016X} (PS {:016X}), {} vertices", vs_hash,
+                      pixel_shader ? pixel_shader->GetUcodeDataHash() : 0, primitives.guest_draw_vertex_count);
+        if ((device_->frames_presented() / ab_period) % 2 == 1) return false;
+      }
+      // NXR_AB_BITS_DYN=1 (the same, to name the shader in one run): the phase (presented frames / NXR_AB_PERIOD) % 12
+      // = 2 b + v leaves out the dynamically indexed draws whose vertex shader hash has bit b equal to v (b 0 to 5). A
+      // band from one shader then shows in only one phase of each pair: its six low hash bits. Each such shader logged
+      // once with its hash's low bits (at most 256).
+      static const bool ab_bits = [] {
+        const char* v = std::getenv("NXR_AB_BITS_DYN");
+        return v && *v == '1';
+      }();
+      if (ab_bits && vertex_shader->GetConstantRegisterMap().float_dynamic_addressing) {
+        static std::set<uint64_t> said;
+        if (said.size() < 256 && said.insert(vs_hash).second)
+          REXLOG_INFO("[native_x_renderer] bits dyn VS {:016X} low bits {:02X} (PS {:016X}), {} vertices", vs_hash,
+                      uint32_t(vs_hash & 63), pixel_shader ? pixel_shader->GetUcodeDataHash() : 0,
+                      primitives.guest_draw_vertex_count);
+        const uint64_t phase = (device_->frames_presented() / ab_period) % 12;
+        if (((vs_hash >> (phase / 2)) & 1) == (phase & 1)) return false;
+      }
+    }
     // NXR_SKIP_PS=<hash>[,<hash>...]: the same by pixel shader.
     static const std::vector<uint64_t> skip_ps = [] {
       std::vector<uint64_t> out;
@@ -1353,6 +1407,30 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
                  guest_primitive_type == xenos::PrimitiveType::kPointList);
   }
   vertex_modification.vertex.vertex_kill_and = 0;
+  // 0.4.8.6, the black band at the horizon (side session horizon-0486): a skinned model's vertex shader sometimes
+  // gives a position that is not a number (or infinite). NVIDIA's rasterizer drops a triangle with such a vertex;
+  // AMD's (RADV, and Windows under Proton alike) drew it to the middle of the screen and beyond: screen-aligned dark
+  // slabs over the sky and the far sea, a corner on the crosshair, behind the near partition, on the ROG Ally. Such a
+  // vertex is put at (0, 0, 0, 1) and its triangles clipped away by one more clip distance (SpirvShaderTranslator
+  // Modification::vertex::nan_clip), as NVIDIA's do. Not for points and rectangle lists (their own vertex paths).
+  // NXR_NAN_CLIP=0 (a diagnosis aid): off; NXR_AB_NAN_CLIP=1: off in every other period of NXR_AB_PERIOD frames
+  // (default 60).
+  {
+    static const int nan_clip_mode = [] {
+      if (const char* v = std::getenv("NXR_NAN_CLIP"); v && *v == '0') return 0;
+      if (const char* v = std::getenv("NXR_AB_NAN_CLIP"); v && *v == '1') return 2;
+      return 1;
+    }();
+    static const uint64_t ab_period = [] {
+      const char* n = std::getenv("NXR_AB_PERIOD");
+      return uint64_t(n && *n ? std::max(1, std::atoi(n)) : 60);
+    }();
+    bool nan_clip = nan_clip_mode != 0 && shaders_->features().clip_distance &&
+                    primitives.host_vertex_shader_type == rg::Shader::HostVertexShaderType::kVertex &&
+                    guest_primitive_type != xenos::PrimitiveType::kPointList;
+    if (nan_clip_mode == 2 && (device_->frames_presented() / ab_period) % 2 == 1) nan_clip = false;
+    vertex_modification.vertex.nan_clip = nan_clip ? 1 : 0;
+  }
   // Translated on a worker thread (D34): until then the draw is skipped.
   bool translating = false;
   IShader* host_vertex_shader = FindHostShader(*vertex_shader, vertex_modification.value, translating);
@@ -1603,6 +1681,27 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
                             target.op == BLEND_OPERATION_ADD && target.src_alpha == BLEND_FACTOR_ONE &&
                             target.dst_alpha == BLEND_FACTOR_ZERO && target.op_alpha == BLEND_OPERATION_ADD);
     if (!target.blend_enable) target.src = target.dst = target.op = target.src_alpha = target.dst_alpha = target.op_alpha = 0;
+  }
+  // NXR_ID_MASK_DYN=1 (a diagnosis aid, 0.4.8.6 horizon-0486: which skinned model draws the black band): a draw whose
+  // vertex shader indexes its constants by register writes only the colour channels whose bit of its shader's hash
+  // is 0 (bit 0 red, 1 green, 2 blue, 3 alpha): on frames whose (number / 6) is even the hash's bits 0-3, on the
+  // others bits 4-7. Where such a draw is the last to write, the scene before the sky (NXR_STAGE_DUMP's presky) keeps
+  // the clear (76 grey, alpha 0) in its masked channels. Each such shader logged once with its low byte (at most 256).
+  {
+    static const bool id_mask = [] {
+      const char* v = std::getenv("NXR_ID_MASK_DYN");
+      return v && *v == '1';
+    }();
+    if (id_mask && vertex_shader->GetConstantRegisterMap().float_dynamic_addressing) {
+      const uint64_t vs = vertex_shader->GetUcodeDataHash();
+      static std::set<uint64_t> said;
+      if (said.size() < 256 && said.insert(vs).second)
+        REXLOG_INFO("[native_x_renderer] id mask VS {:016X} low byte {:02X} (PS {:016X}), {} vertices", vs,
+                    uint32_t(vs & 0xFF), pixel_shader ? pixel_shader->GetUcodeDataHash() : 0,
+                    primitives.guest_draw_vertex_count);
+      const uint32_t bits = uint32_t(vs >> ((device_->frames_presented() / 6) % 2 ? 4 : 0)) & 0xF;
+      for (uint32_t i = 0; i < render_target_count; ++i) state.targets[i].write_mask &= uint8_t(~bits & 0xF);
+    }
   }
   // Alpha to coverage on host targets with one sample (D69). With the game's MSAA it covers a fraction of
   // each pixel's samples equal to the alpha, and the resolve blends them with what is behind; the shader's

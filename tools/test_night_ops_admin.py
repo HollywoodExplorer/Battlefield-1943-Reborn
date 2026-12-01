@@ -43,10 +43,10 @@ class Host:
         return []
 
 
-def world(night, weather_system=False):
+def world(night, weather_system=False, day_night=False):
     host = Host()
     w = gmhost.World(host)
-    args = types.SimpleNamespace(night=night, day_night=False, time=16.0, day_minutes=0, cloud_cover=0.35,
+    args = types.SimpleNamespace(night=night, day_night=day_night, time=16.0, day_minutes=0, cloud_cover=0.35,
                                  cloud_rate=0.33, weather=0.0, fog=0.0, ground_fog=0.0, wind=0.3, cloud_height=450,
                                  match_file='', admins='', admin_key=KEY, weather_system=weather_system)
     w.configure(args)
@@ -161,8 +161,10 @@ answer(w, host, ask(change=dict(now(w), rate=0.8, wind=0.7, cloud_height=777.0),
 check('cloud rate, wind, cloud height set', near(w.rate, 0.8) and near(w.wind, 0.7) and near(w.cloud_height, 777))
 check('they hold nothing of the build', w.held == {'weather'}, w.held)
 
-# --- a regular server with its Weather switch off (D254, 28 Nov 2026): no rain or fog, also after an admin's change
-o, ohost = world(False)
+# --- a regular server with its Weather switch off (D254, 28 Nov 2026): no rain or fog, also after an admin's change.
+# (Since 1 Dec 2026 one with neither day and night nor the weather system is Classic and takes no change at all:
+# tools/test_classic_lock.py; this one has day and night, a customised world.)
+o, ohost = world(False, day_night=True)
 answer(o, ohost, ask(change=dict(now(o), hour=8.0, cover=0.9, weather=0.5, fog=0.2, ground_fog=0.3)))
 check('Weather off: an admin\'s rain and fog are not taken, the rest is', o.hour == 8.0 and near(o.cover, 0.9) and
       o.weather == 0 and o.fog == 0 and o.ground_fog == 0, now(o))

@@ -21,6 +21,7 @@
 #include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/logging.h>
 
+#include "lang.h"
 #include "seat_info.h"
 
 // Each vehicle's set, its defaults the infantry's (the SDK's keybind_* in mnk_input_driver.cpp: keep them the same).
@@ -157,12 +158,14 @@ std::string DriverBind(std::string_view name, const std::string& own) {
 }
 }  // namespace
 
+// The names and labels below are English (logged, and kept in the settings rows): the menus translate them (TR) where
+// they draw them.
 const char* BindSetName(int set) {
   switch (set) {
-    case kBindGround: return "Ground vehicles";
-    case kBindAir: return "Air vehicles";
-    case kBindBoat: return "Boats";
-    default: return "Infantry";
+    case kBindGround: return N_("Ground vehicles");
+    case kBindAir: return N_("Air vehicles");
+    case kBindBoat: return N_("Boats");
+    default: return N_("Infantry");
   }
 }
 
@@ -223,42 +226,42 @@ std::string ActiveBind(std::string_view infantry_cvar) {
 }
 
 const char* BindLabel(int set, std::string_view infantry_cvar, const char* label) {
-  if (infantry_cvar == kFreeLookBind) return "Free-Look";
+  if (infantry_cvar == kFreeLookBind) return N_("Free-Look");
   const std::string_view a = ActionOf(infantry_cvar);
   if (set == kBindAir) {  // the game's plane layout (its Controls page, runs help3 and helpveh1)
-    if (a == "lstick_up") return "Throttle";
-    if (a == "lstick_down") return "Free look (hold; the left bumper)";
-    if (a == "lstick_left") return "Yaw left (rudder)";
-    if (a == "lstick_right") return "Yaw right (rudder)";
-    if (a == "rstick_up") return "Pitch: stick up (climbs, Invert flight Normal)";
-    if (a == "rstick_down") return "Pitch: stick down (dives, Invert flight Normal)";
-    if (a == "rstick_left") return "Roll left";
-    if (a == "rstick_right") return "Roll right";
-    if (a == "left_trigger" || a == "right_shoulder") return "Drop bombs";
+    if (a == "lstick_up") return N_("Throttle");
+    if (a == "lstick_down") return N_("Free look (hold; the left bumper)");
+    if (a == "lstick_left") return N_("Yaw left (rudder)");
+    if (a == "lstick_right") return N_("Yaw right (rudder)");
+    if (a == "rstick_up") return N_("Pitch: stick up (climbs, Invert flight Normal)");
+    if (a == "rstick_down") return N_("Pitch: stick down (dives, Invert flight Normal)");
+    if (a == "rstick_left") return N_("Roll left");
+    if (a == "rstick_right") return N_("Roll right");
+    if (a == "left_trigger" || a == "right_shoulder") return N_("Drop bombs");
     // The game's own (its sticks turn the view while held); Free-Look, the mouse's, has its own row (18 Nov 2026).
-    if (a == "left_shoulder") return "Game free look (hold)";
-    if (a == "right_trigger") return "Fire";
+    if (a == "left_shoulder") return N_("Game free look (hold)");
+    if (a == "right_trigger") return N_("Fire");
   } else if (set == kBindGround || set == kBindBoat) {  // land and sea (the same page)
-    if (a == "lstick_up") return "Throttle";
-    if (a == "lstick_down") return "Brake, reverse";
-    if (a == "lstick_left") return "Turn left";
-    if (a == "lstick_right") return "Turn right";
-    if (a == "left_trigger") return "Second weapon (gun seats: zoom)";  // input_settings.cpp ThrottleSeat
-    if (a == "right_shoulder") return "Second weapon";
-    if (a == "left_shoulder") return "Brake";
-    if (a == "right_trigger") return "Fire";
-    if (a == "rstick_up") return "Look, turret up (mouse camera off)";
-    if (a == "rstick_down") return "Look, turret down (mouse camera off)";
-    if (a == "rstick_left") return "Look, turret left (mouse camera off)";
-    if (a == "rstick_right") return "Look, turret right (mouse camera off)";
+    if (a == "lstick_up") return N_("Throttle");
+    if (a == "lstick_down") return N_("Brake, reverse");
+    if (a == "lstick_left") return N_("Turn left");
+    if (a == "lstick_right") return N_("Turn right");
+    if (a == "left_trigger") return N_("Second weapon (gun seats: zoom)");  // input_settings.cpp ThrottleSeat
+    if (a == "right_shoulder") return N_("Second weapon");
+    if (a == "left_shoulder") return N_("Brake");
+    if (a == "right_trigger") return N_("Fire");
+    if (a == "rstick_up") return N_("Look, turret up (mouse camera off)");
+    if (a == "rstick_down") return N_("Look, turret down (mouse camera off)");
+    if (a == "rstick_left") return N_("Look, turret left (mouse camera off)");
+    if (a == "rstick_right") return N_("Look, turret right (mouse camera off)");
   }
   if (set != kBindInfantry) {
-    if (a == "a") return "Change seat";
-    if (a == "b") return "Exit";
-    if (a == "x" || a == "y") return a == "x" ? "X button" : "Y button";
-    if (a == "lstick_press") return "Left stick press";
-    if (a == "rstick_press") return "Right stick press";
-    if (a == "dpad_up") return "Camera (D-pad up)";
+    if (a == "a") return N_("Change seat");
+    if (a == "b") return N_("Exit");
+    if (a == "x" || a == "y") return a == "x" ? N_("X button") : N_("Y button");
+    if (a == "lstick_press") return N_("Left stick press");
+    if (a == "rstick_press") return N_("Right stick press");
+    if (a == "dpad_up") return N_("Camera (D-pad up)");
   }
   return label;
 }
@@ -266,17 +269,17 @@ const char* BindLabel(int set, std::string_view infantry_cvar, const char* label
 const char* PadLabel(int set, std::string_view b, const char* label) {
   if (set == kBindInfantry || set < 0 || set >= kBindSetCount) return label;
   // The game's Controls page (runs help3 and helpveh1): vehicles and boats, and planes.
-  if (b == "lt") return "Throttle";
-  if (b == "rt") return "Fire";
-  if (b == "lb") return set == kBindAir ? "Free look (hold)" : "Brake";
-  if (b == "rb") return set == kBindAir ? "Drop bombs" : "Secondary fire";
-  if (b == "a") return "Change seat";
-  if (b == "b") return "Exit";
-  if (b == "x") return "X button";
-  if (b == "y") return "Y button";
-  if (b == "ls") return "Left stick press";
-  if (b == "rs") return "Right stick press";
-  if (b == "up") return "Toggle camera (D-pad up)";
+  if (b == "lt") return N_("Throttle");
+  if (b == "rt") return N_("Fire");
+  if (b == "lb") return set == kBindAir ? N_("Free look (hold)") : N_("Brake");
+  if (b == "rb") return set == kBindAir ? N_("Drop bombs") : N_("Secondary fire");
+  if (b == "a") return N_("Change seat");
+  if (b == "b") return N_("Exit");
+  if (b == "x") return N_("X button");
+  if (b == "y") return N_("Y button");
+  if (b == "ls") return N_("Left stick press");
+  if (b == "rs") return N_("Right stick press");
+  if (b == "up") return N_("Toggle camera (D-pad up)");
   return label;
 }
 
@@ -292,10 +295,12 @@ std::string AxisCvar(int set, std::string_view axis) {
 
 const char* AxisLabel(int set, int axis) {
   static constexpr const char* kLabels[kBindSetCount][4] = {
-      {"Move left and right", "Move forward and back", "Look left and right", "Look up and down"},
-      {"Turn left and right", "Left stick up and down", "Look, turret left and right", "Look, turret up and down"},
-      {"Yaw (rudder)", "Left stick up and down", "Roll", "Pitch"},
-      {"Turn left and right", "Left stick up and down", "Look, turret left and right", "Look, turret up and down"}};
+      {N_("Move left and right"), N_("Move forward and back"), N_("Look left and right"), N_("Look up and down")},
+      {N_("Turn left and right"), N_("Left stick up and down"), N_("Look, turret left and right"),
+       N_("Look, turret up and down")},
+      {N_("Yaw (rudder)"), N_("Left stick up and down"), N_("Roll"), N_("Pitch")},
+      {N_("Turn left and right"), N_("Left stick up and down"), N_("Look, turret left and right"),
+       N_("Look, turret up and down")}};
   if (set < 0 || set >= kBindSetCount || axis < 0 || axis > 3) return "";
   return kLabels[set][axis];
 }

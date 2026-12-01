@@ -195,6 +195,11 @@ class PipelineCache {
   // one's time to compiled is known within a frame whether or not a draw asks for it again.
   void PollPending();
 
+  // win-0486: a pipeline's first use (Ready: its static variables, its shader resource binding, the texture and
+  // sampler variables found by name) and the binding sets made (FindSet), since the start: their count and time.
+  const internal::CreationTime& ready_total() const { return ready_total_; }
+  const internal::CreationTime& set_total() const { return set_total_; }
+
   internal::CreationTime TakeTime() {
     internal::CreationTime time = time_;
     time_ = {};
@@ -211,6 +216,7 @@ class PipelineCache {
   bool binding_cache_ = false;  // D111
   uint32_t binding_set_count_ = 0, set_variables_ = 0;
   internal::CreationTime time_;
+  internal::CreationTime ready_total_, set_total_;  // win-0486
   std::vector<Pipeline*> pending_;  // created, not yet compiled or failed (PollPending)
   std::unordered_map<PipelineState, std::unique_ptr<Pipeline>, PipelineStateHash> pipelines_;
 };

@@ -19,14 +19,24 @@ inline bool DoesCoverageDependOnAlpha(::rex::xenos::reg::RB_COLORCONTROL rb_colo
   return ::rex::gpu::draw_state::IsCoverageAlphaDependent(rb_colorcontrol);
 }
 
-// The bfnative driver's settings, which exist while the renderer draws (it draws only while the driver runs).
+// The bfnative driver's settings, which exist while its command processor runs. When the title terminates, the
+// driver stops (bfnative_graphics() then returns null) while the renderer's thread may still be in a draw it was
+// handed: an empty viewport then, which DrawPath skips (ally-0486, 30 Nov 2026: a SIGSEGV on quit, 1 run in 9 on the
+// ROG Ally and 2 in ~30 for horizon-0486, "IGraphicsSystem::xenos_settings (this=0x0)" from DrawInternal in a core
+// dump; on Linux Steam stops a game with SIGTERM, so a player's quit from Steam could end in a crash report).
 inline void GetHostViewportInfo(const ::rex::xenos::RegisterFile& regs, uint32_t draw_resolution_scale_x,
                                 uint32_t draw_resolution_scale_y, bool origin_bottom_left, uint32_t x_max,
                                 uint32_t y_max, bool allow_reverse_z,
                                 ::rex::xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
                                 bool convert_z_to_float24, bool full_float24_in_0_to_1,
                                 bool pixel_shader_writes_depth, ViewportInfo& viewport_info_out) {
-  ::rex::gpu::draw_state::GetHostViewport(*::rex::system::bfnative_graphics()->xenos_settings(), regs,
+  ::rex::system::IGraphicsSystem* graphics = ::rex::system::bfnative_graphics();
+  const ::rex::gpu::XenosSettings* settings = graphics ? graphics->xenos_settings() : nullptr;
+  if (!settings) {
+    viewport_info_out = ViewportInfo{};
+    return;
+  }
+  ::rex::gpu::draw_state::GetHostViewport(*settings, regs,
                                           draw_resolution_scale_x, draw_resolution_scale_y, origin_bottom_left,
                                           x_max, y_max, allow_reverse_z, normalized_depth_control,
                                           convert_z_to_float24, full_float24_in_0_to_1, pixel_shader_writes_depth,

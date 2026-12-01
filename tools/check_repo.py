@@ -33,14 +33,27 @@ def main():
         # Reborn's own achievement pictures: drawn by tools/make_reborn_achievements.py (no game art).
         elif re.fullmatch(r'bf/data/achievements/\d+\.png', lower):
             pass
-        # The server type page's four card pictures (27 Nov 2026): stills from TekRantGaming's own 0.4.8 trailer
+        # The server type page's card pictures (27 Nov 2026; reborn_night.jpg, the lighthouse, 1 Dec 2026): stills from TekRantGaming's own 0.4.8 trailer
         # footage, his recordings (no game art files, nothing generated).
         elif lower in ('bf/data/modes/all.jpg', 'bf/data/modes/classic.jpg', 'bf/data/modes/night_ops.jpg',
-                       'bf/data/modes/daybreak.jpg'):
+                       'bf/data/modes/daybreak.jpg', 'bf/data/modes/reborn_night.jpg'):
             pass
+        # "Two ways to play" (game_menu_briefing.inc, 1 Dec 2026): the same spot of Guadalcanal on a Classic, a Night
+        # Ops, a Daybreak server and in the storm, captured from our own test runs (no game files); shown only after the
+        # player's game files are in.
+        elif lower in ('bf/data/briefing/spot_classic.jpg', 'bf/data/briefing/spot_night.jpg',
+                       'bf/data/briefing/spot_dawn.jpg', 'bf/data/briefing/spot_storm.jpg'):
+            pass
+        # Its voice-over: TekRantGaming's own text-to-speech recording (24 kHz mono PCM, about 4 MB), this file only.
+        elif lower == 'bf/data/briefing/two_ways_to_play.wav':
+            continue
         # Microsoft's WebView2 SDK for the news window's video (TekRantGaming, 16 Nov 2026: "Allow it in git"): its
         # header (over 1 MB) and the loader DLL Microsoft signs, these two files only.
         elif lower in ('bf/third_party/webview2/include/webview2.h', 'bf/third_party/webview2/x64/webview2loader.dll'):
+            continue
+        # Noto Sans JP (SIL OFL 1.1, Google's noto-cjk; bf/fonts/NotoSansJP-OFL.txt), our menus' Japanese (lang-0486,
+        # 1 Dec 2026, TekRantGaming's "Download and ship"): about 4.5 MB each, these two files only.
+        elif lower in ('bf/fonts/notosansjp-bold.otf', 'bf/fonts/notosansjp-medium.otf'):
             continue
         elif lower.endswith(FORBIDDEN_EXT) or lower.startswith(tuple(d.lower() for d in FORBIDDEN_DIRS)):
             bad.append(name)

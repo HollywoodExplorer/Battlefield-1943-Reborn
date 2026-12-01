@@ -326,13 +326,16 @@ inline TagProblem CheckTag(const std::string& tag, const std::string& name = std
 }
 
 // The player's words for a problem (the launcher's name page; the backend's "why" codes are the same).
+#ifndef N_
+#define N_(s) s  // lang.h: marks text for the translation table; the menus translate it where they draw it
+#endif
 inline const char* TagProblemText(TagProblem p) {
   switch (p) {
     case TagProblem::kLength:
-    case TagProblem::kChars: return "A clan tag needs 2 to 4 letters or numbers, or leave it blank.";
-    case TagProblem::kReserved: return "That tag is kept for the game's developers and bots. Choose another one.";
-    case TagProblem::kProfanity: return "That clan tag is not allowed. Choose another one.";
-    case TagProblem::kWithName: return "That clan tag and your name together are not allowed.";
+    case TagProblem::kChars: return N_("A clan tag needs 2 to 4 letters or numbers, or leave it blank.");
+    case TagProblem::kReserved: return N_("That tag is kept for the game's developers and bots. Choose another one.");
+    case TagProblem::kProfanity: return N_("That clan tag is not allowed. Choose another one.");
+    case TagProblem::kWithName: return N_("That clan tag and your name together are not allowed.");
     default: return "";
   }
 }

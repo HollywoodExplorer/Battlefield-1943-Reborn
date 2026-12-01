@@ -58,17 +58,17 @@
     kit::PaperArt(d, a, b);
     const float x = a.x + st(20), x1 = b.x - st(20), wrap = x1 - x;
     float y = a.y + st(18);
-    const std::string server = sv ? sv->name : joining_.empty() ? "This server" : joining_;
-    std::string eyebrow = "FIELD REPORT \xC2\xB7 " + Upper(server.substr(0, 30));
+    const std::string server = sv ? sv->name : joining_.empty() ? TR("This server") : joining_;
+    std::string eyebrow = TRF("FIELD REPORT \xC2\xB7 {}", Upper(server.substr(0, 30)));
     eyebrow += fmt::format(" \xC2\xB7 {}HZ", sv ? sv->Tick() : TickRate());  // 0.4.2: the match's tick rate after its name
-    if (sv) eyebrow += sv->official ? " \xC2\xB7 REBORN" : " \xC2\xB7 COMMUNITY";
+    if (sv) eyebrow += std::string(" \xC2\xB7 ") + (sv->official ? TR("REBORN") : TR("COMMUNITY"));
     kit::Spaced(d, f.typed, st(10), ImVec2(x, y), kit::kInkSection, eyebrow, st(2));
     y += st(22);
     kit::GameText(d, kit::GameFont::kHeadline, st(24), ImVec2(x, y), kit::kInk, Upper(map));
     y += st(24) + st(8);
     std::string line;
-    if (sv) line = fmt::format("{} / {} PLAYERS \xC2\xB7 ", sv->players, sv->max_players);
-    line += fmt::format("{} MIN IN THE FIELD", minutes);
+    if (sv) line = TRF("{} / {} PLAYERS", sv->players, sv->max_players) + " \xC2\xB7 ";
+    line += TRF("{} MIN IN THE FIELD", minutes);
     kit::Spaced(d, f.typed, st(9.5f), ImVec2(x, y), kit::kInkSection, line, st(1.5f));
     y += st(22);
     auto rule = [&](const char* head) {
@@ -78,36 +78,37 @@
       y += st(18);
     };
     // The squad (comms.h: the game's own squad number, read with the pad).
-    rule("YOUR SQUAD");
+    rule(TR("YOUR SQUAD"));
     const int squad = comms::Squad();
-    d->AddText(f.ui_bold, st(13.75f), ImVec2(x, y), kit::kInk, squad > 0 ? fmt::format("Squad {}", squad).c_str() : "Not in a squad");
+    d->AddText(f.ui_bold, st(13.75f), ImVec2(x, y), kit::kInk, squad > 0 ? TRF("Squad {}", squad).c_str() : TR("Not in a squad"));
     d->AddText(f.ui, st(12), ImVec2(x, y + st(17)), kit::kInkFaint,
-               squad > 0 ? "My Squad leaves it; your squad mates are spawn points." : "My Squad finds an open one: spawn on your squad mates.");
+               squad > 0 ? TR("My Squad leaves it; your squad mates are spawn points.")
+                         : TR("My Squad finds an open one: spawn on your squad mates."));
     y += st(36);
     // The comms: the voice mode and its key, the text chat's keys.
-    rule("COMMS");
+    rule(TR("COMMS"));
     {
       const std::string voice = Cvar("bf_voice_mode");
       const std::string ptt = Cvar("keybind_push_to_talk");
-      const std::string vt = voice == "push" ? fmt::format("VOICE: PUSH TO TALK, HOLD {}", Upper(ptt.empty() ? "B" : ptt))
-                             : voice == "open" ? "VOICE: OPEN MIC" : "VOICE OFF";
+      const std::string vt = voice == "push" ? TRF("VOICE: PUSH TO TALK, HOLD {}", Upper(ptt.empty() ? "B" : ptt))
+                             : voice == "open" ? TR("VOICE: OPEN MIC") : TR("VOICE OFF");
       float cx = x;
       cx += Chip(d, st, ImVec2(cx, y), st(18), vt, voice == "off" ? kit::kPaperDim : kit::kStrip, voice == "off" ? kit::kInkFaint : kit::kStripText,
                  voice == "off") + st(6);
       if (Truthy(Cvar("bf_text_chat"))) {
-        const std::pair<std::string, const char*> keys[] = {{Cvar("keybind_chat_all"), "ALL"}, {Cvar("keybind_chat_team"), "TEAM"},
-                                                            {Cvar("keybind_chat_squad"), "SQUAD"}};
+        const std::pair<std::string, const char*> keys[] = {{Cvar("keybind_chat_all"), N_("ALL")}, {Cvar("keybind_chat_team"), N_("TEAM")},
+                                                            {Cvar("keybind_chat_squad"), N_("SQUAD")}};
         for (const auto& [k, name] : keys) {
-          const std::string t = Upper(k.empty() ? "?" : k) + " " + name;
+          const std::string t = Upper(k.empty() ? "?" : k) + " " + TR(name);
           if (cx + ChipWidth(st, t) > x1) break;
           cx += Chip(d, st, ImVec2(cx, y), st(18), t, kit::kPaper, kit::kInk, true) + st(6);
         }
       } else {
-        Chip(d, st, ImVec2(cx, y), st(18), "TEXT CHAT OFF", kit::kPaperDim, kit::kInkFaint, true);
+        Chip(d, st, ImVec2(cx, y), st(18), TR("TEXT CHAT OFF"), kit::kPaperDim, kit::kInkFaint, true);
       }
       if (!comms::Connected()) {
         y += st(24);
-        kit::Spaced(d, f.typed, st(8.75f), ImVec2(x, y), kit::kStamp, "THE SERVER'S CHAT RELAY HAS NOT ANSWERED YET", st(1.5f));
+        kit::Spaced(d, f.typed, st(8.75f), ImVec2(x, y), kit::kStamp, TR("THE SERVER'S CHAT RELAY HAS NOT ANSWERED YET"), st(1.5f));
         y += st(4);
       }
       y += st(28);
@@ -116,12 +117,15 @@
     {
       const std::vector<comms::ChatLine> lines = comms::RecentChat(4);
       if (lines.empty()) {
-        kit::Spaced(d, f.typed, st(9.5f), ImVec2(x, y), kit::kInkSection, "NO CHAT YET THIS MATCH", st(1.5f));
+        kit::Spaced(d, f.typed, st(9.5f), ImVec2(x, y), kit::kInkSection, TR("NO CHAT YET THIS MATCH"), st(1.5f));
         y += st(18);
       }
       for (const comms::ChatLine& l : lines) {
         const ImU32 col = l.notice ? kit::kInkSection : l.channel == comms::kSquad ? kit::kGreenDark : l.channel == comms::kTeam ? IM_COL32(30, 70, 150, 255) : kit::kInk;
-        const std::string head = l.notice ? "" : std::string(l.channel == comms::kSquad ? "[Squad] " : l.channel == comms::kTeam ? "[Team] " : "") + l.name + ": ";
+        const std::string tag = l.channel == comms::kSquad ? std::string(TR("[Squad]")) + " "
+                                : l.channel == comms::kTeam ? std::string(TR("[Team]")) + " "
+                                                            : std::string();
+        const std::string head = l.notice ? "" : tag + l.name + ": ";
         const float hw = kit::TextWidth(f.ui_bold, st(12), head);
         d->AddText(f.ui_bold, st(12), ImVec2(x, y), col, head.c_str());
         d->AddText(f.ui, st(12), ImVec2(x + hw, y), kit::kInk, l.text.c_str(), nullptr, wrap - hw);
@@ -132,15 +136,17 @@
     if (pm_hosting_ && pm_joining_) {
       const bf1943::PrivateMatchStatus& pm = pm_status_;
       y += st(4);
-      rule(fmt::format("HOSTED ON THIS PC \xC2\xB7 {} {}", pm.players, pm.players == 1 ? "PLAYER" : "PLAYERS").c_str());
-      const std::string reach = pm.reachable == "true"    ? "Friends outside your home can reach it."
-                                : pm.reachable == "false" ? fmt::format("Friends outside your home cannot reach it yet: open UDP {} on your router.", pm.port)
-                                                          : fmt::format("Friends on the internet need UDP {} open on your router.", pm.port);
-      y += kit::Wrapped(d, f.ui, st(12), ImVec2(x, y), kit::kInk, reach + " They join with Direct connect in the server browser.", wrap) + st(8);
+      rule((pm.players == 1 ? TRF("HOSTED ON THIS PC \xC2\xB7 {} PLAYER", pm.players)
+                            : TRF("HOSTED ON THIS PC \xC2\xB7 {} PLAYERS", pm.players)).c_str());
+      const std::string reach = pm.reachable == "true"    ? std::string(TR("Friends outside your home can reach it."))
+                                : pm.reachable == "false" ? TRF("Friends outside your home cannot reach it yet: open UDP {} on your router.", pm.port)
+                                                          : TRF("Friends on the internet need UDP {} open on your router.", pm.port);
+      y += kit::Wrapped(d, f.ui, st(12), ImVec2(x, y), kit::kInk, reach + " " + TR("They join with Direct connect in the server browser."),
+                        wrap) + st(8);
       const bool copied = ImGui::GetTime() - pm_copied_at_ < 3;
       const float gw = kit::Glyph(d, PromptStyle(), kit::Button::kY, KeyFor(kit::Button::kY), ImVec2(x, y + st(10)), st(20));
       kit::Spaced(d, f.ui_bold, st(10.25f), ImVec2(x + gw + st(8), y + st(4)), copied ? kit::kGreenDark : kit::kInk,
-                  copied ? "ADDRESS COPIED: SEND IT TO YOUR FRIENDS" : "COPY THE ADDRESS FOR FRIENDS", st(1.2f));
+                  copied ? TR("ADDRESS COPIED: SEND IT TO YOUR FRIENDS") : TR("COPY THE ADDRESS FOR FRIENDS"), st(1.2f));
       if (in.y) CopyPrivateAddress();
     }
   }
@@ -244,13 +250,15 @@
     const ServerInfo* sv = JoinedServer(keep);
     const std::string map = joining_map_.empty() ? "Wake Island" : joining_map_;
     const int minutes = match_began_ > 0 ? int((ImGui::GetTime() - match_began_) / 60) : 0;
-    const bool edit = MenuChrome(d, io, rst, fmt::format("MATCH RUNNING \xC2\xB7 {} MIN IN THE FIELD", minutes), true, false);
-    kit::Spaced(d, f.typed, st(10.5f), lst.P(48, 105), kit::kKhakiDim, fmt::format("IN THE FIELD \xC2\xB7 {} \xC2\xB7 {} MIN", Upper(map), minutes), st(2));
-    kit::GameText(d, kit::GameFont::kHeadline, st(44), lst.P(48, 118), kit::kCream, "MENU");
+    const bool edit = MenuChrome(d, io, rst, TRF("MATCH RUNNING \xC2\xB7 {} MIN IN THE FIELD", minutes), true, false);
+    kit::Spaced(d, f.typed, st(10.5f), lst.P(48, 105), kit::kKhakiDim, TRF("IN THE FIELD \xC2\xB7 {} \xC2\xB7 {} MIN", Upper(map), minutes), st(2));
+    kit::GameText(d, kit::GameFont::kHeadline, st(44), lst.P(48, 118), kit::kCream, TR("MENU"));
     d->AddRectFilled(lst.P(48, 190), lst.P(90, 194), kit::kStamp);
     // The prompts first: a click on one is that button's press for the rest of the frame.
     Prompts(d, lst, lst.P(48, 662),
-            {{kit::Button::kA, "SELECT"}, {kit::Button::kB, pause_confirm_ >= 0 ? "BACK" : "RESUME"}, {kit::Button::kRB, "PAGE"}}, in, 15);
+            {{kit::Button::kA, TR("SELECT")}, {kit::Button::kB, pause_confirm_ >= 0 ? TR("BACK") : TR("RESUME")},
+             {kit::Button::kRB, TR("PAGE")}},
+            in, 15);
     MenuFoot(d, rst);
     // ---- the rows
     const bool rows_have_input = pause_confirm_ < 0;
@@ -279,11 +287,11 @@
       const float cap = compact ? st(14) : st(19);
       const bool danger = i == kPauseSuicide;
       kit::GameText(d, kit::GameFont::kHeadlineMedium, cap, ImVec2(a.x + st(52), a.y + (h - cap) * 0.5f),
-                    sel ? (danger ? kit::kRed : kit::kInk) : danger ? kit::kStamp : kit::kKhaki, kPauseRows[i]);
+                    sel ? (danger ? kit::kRed : kit::kInk) : danger ? kit::kStamp : kit::kKhaki, TR(kPauseRows[i]));
       std::string note;
-      if (i == kPauseSuicide) note = "RESPAWN AT A FLAG";
-      else if (i == kPauseSquad) note = comms::Squad() > 0 ? fmt::format("SQUAD {}", comms::Squad()) : "NO SQUAD";
-      else if (i == kPauseTeam) note = "TO THE OTHER SIDE";
+      if (i == kPauseSuicide) note = TR("RESPAWN AT A FLAG");
+      else if (i == kPauseSquad) note = comms::Squad() > 0 ? TRF("SQUAD {}", comms::Squad()) : TR("NO SQUAD");
+      else if (i == kPauseTeam) note = TR("TO THE OTHER SIDE");
       if (sel) {
         kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter", ImVec2(b.x - st(18) - st(20), a.y + h * 0.5f), st(20));
       } else if (!note.empty()) {
@@ -313,7 +321,7 @@
       float tx = px0;
       const float gh = st(18);
       tx += kit::Glyph(d, PromptStyle(), kit::Button::kLB, KeyFor(kit::Button::kLB), ImVec2(tx, tab_y + st(10)), gh) + st(12);
-      const char* const names[2] = {"MAP", "FIELD REPORT"};
+      const char* const names[2] = {TR("MAP"), TR("FIELD REPORT")};
       for (int i = 0; i < 2; ++i) {
         const float size = st(19), w = kit::GameTextWidth(kit::GameFont::kHeadlineMedium, size, names[i], st(1));
         const ImVec2 t0(tx, tab_y), t1(tx + w, tab_y + st(22));
@@ -350,9 +358,9 @@
     if (rows_have_input && (edit || in.view) && pause_confirm_ < 0 && page_ == Page::kPause) return BeginAccount(false);
     // ---- the cards: My Squad, and the questions of Exit Game and Suicide
     if (pause_confirm_ == kPauseSquad) {
-      const int r = PauseCard(d, io, st, in, clicked >= 0, "MY SQUAD", "SQUAD UP",
-                              "Join an open squad to spawn on your squad mates, or leave the one you are in.", "FIND AN OPEN SQUAD",
-                              kit::Button::kA, "LEAVE SQUAD", kit::Button::kX);
+      const int r = PauseCard(d, io, st, in, clicked >= 0, TR("MY SQUAD"), TR("SQUAD UP"),
+                              TR("Join an open squad to spawn on your squad mates, or leave the one you are in."),
+                              TR("FIND AN OPEN SQUAD"), kit::Button::kA, TR("LEAVE SQUAD"), kit::Button::kX);
       if (r >= 0 && !(r == 0 && in.back && !in.x)) {  // B alone closes the card; X (or its click) leaves the squad
         const bool find = r == 1;
         REXLOG_INFO("BF pause: {} (the game's own command)", find ? "find an open squad" : "leave the squad");
@@ -363,10 +371,10 @@
       }
       if (in.back) pause_confirm_ = -1;
     } else if (pause_confirm_ == kPauseTeam) {
-      const int r = PauseCard(d, io, st, in, clicked >= 0, "CHANGE TEAM", "SWITCH SIDES?",
-                              "You join the other team. Your soldier dies and you spawn at your new team's base; it "
-                              "counts as a death. A server may refuse it to keep the teams even.",
-                              "YES", kit::Button::kA, "NO", kit::Button::kB);
+      const int r = PauseCard(d, io, st, in, clicked >= 0, TR("CHANGE TEAM"), TR("SWITCH SIDES?"),
+                              TR("You join the other team. Your soldier dies and you spawn at your new team's base; it "
+                                 "counts as a death. A server may refuse it to keep the teams even."),
+                              TR("YES"), kit::Button::kA, TR("NO"), kit::Button::kB);
       if (r == 1) {
         pause_confirm_ = -1;
         ChangeTeamNow();
@@ -376,11 +384,12 @@
       if (r == 0) pause_confirm_ = -1;
     } else if (pause_confirm_ >= 0) {
       const bool exit = pause_confirm_ == kPauseExit;
-      const int r = PauseCard(d, io, st, in, clicked >= 0, exit ? "EXIT GAME" : "REDEPLOY", exit ? "LEAVE THIS MATCH?" : "REDEPLOY NOW?",
-                              exit ? (pm_hosting_ ? "You go back to the main menu, and your custom match ends for everyone in it."
-                                                  : "You go back to the main menu. Your score in this round stays with the server.")
-                                   : "Your soldier leaves the field and you pick a new spawn point. It counts as a death.",
-                              "YES", kit::Button::kA, "NO", kit::Button::kB);
+      const int r = PauseCard(d, io, st, in, clicked >= 0, exit ? TR("EXIT GAME") : TR("REDEPLOY"),
+                              exit ? TR("LEAVE THIS MATCH?") : TR("REDEPLOY NOW?"),
+                              exit ? (pm_hosting_ ? TR("You go back to the main menu, and your custom match ends for everyone in it.")
+                                                  : TR("You go back to the main menu. Your score in this round stays with the server."))
+                                   : TR("Your soldier leaves the field and you pick a new spawn point. It counts as a death."),
+                              TR("YES"), kit::Button::kA, TR("NO"), kit::Button::kB);
       if (r == 1) {
         REXLOG_INFO("BF pause: {} chosen (the game's own command)", exit ? "Exit Game" : "Suicide");
         pause_confirm_ = -1;

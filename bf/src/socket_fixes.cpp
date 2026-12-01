@@ -74,43 +74,43 @@ void DevCountSend(uint32_t ip, uint16_t port) {
 
 }  // namespace
 
-// Ports below 1024 moved on Linux (private_match.h).
+// Ports below 1024 moved on Linux (private_match.h). On Windows only in a developer build with BF_DEV_MOVE_LOW_PORTS=1
+// (tests, 0.4.8.6 horizon-0486: the Windows build under Wine or Proton on Linux, where a user cannot bind them either).
 namespace bf1943 {
 namespace {
 [[maybe_unused]] uint16_t Swap16(uint16_t v) { return uint16_t(v >> 8 | v << 8); }
 [[maybe_unused]] bool LoopbackIp(uint32_t ip) { return reinterpret_cast<const uint8_t*>(&ip)[0] == 127; }
+bool MoveLowPorts() {
+#if defined(_WIN32) && defined(BF_DEV_TOOLS)
+  static const bool on = [] {
+    const char* v = std::getenv("BF_DEV_MOVE_LOW_PORTS");
+    return v && *v == '1';
+  }();
+  return on;
+#elif defined(_WIN32)
+  return false;
+#else
+  return true;
+#endif
+}
 }  // namespace
 uint16_t HostBindPort(uint16_t port) {
-#if defined(_WIN32)
-  return port;
-#else
+  if (!MoveLowPorts()) return port;
   const uint16_t p = Swap16(port);
   return p > 0 && p < 1024 ? Swap16(uint16_t(p + kHostPortShift)) : port;
-#endif
 }
 uint16_t HostSendPort(uint32_t ip, uint16_t port) {
-#if defined(_WIN32)
-  (void)ip;
-  return port;
-#else
+  if (!MoveLowPorts()) return port;
   return LoopbackIp(ip) ? HostBindPort(port) : port;
-#endif
 }
 uint16_t GuestOwnPort(uint16_t port) {
-#if defined(_WIN32)
-  return port;
-#else
+  if (!MoveLowPorts()) return port;
   const uint16_t p = Swap16(port);
   return p > kHostPortShift && p < kHostPortShift + 1024 ? Swap16(uint16_t(p - kHostPortShift)) : port;
-#endif
 }
 uint16_t GuestSourcePort(uint32_t ip, uint16_t port) {
-#if defined(_WIN32)
-  (void)ip;
-  return port;
-#else
+  if (!MoveLowPorts()) return port;
   return LoopbackIp(ip) ? GuestOwnPort(port) : port;
-#endif
 }
 
 // Packets only from where the game sent (TekRantGaming, 11 Nov 2026): a packet reaches the game only from an address

@@ -56,6 +56,10 @@ struct Fonts {
 };
 const Fonts& GetFonts();
 void LoadFonts(ImFontAtlas* atlas, const std::filesystem::path& exe_dir, ImFont* ui, ImFont* ui_bold);
+// A Japanese font merged into `into`, which must be the font just added to the atlas (lang.h): ours, Noto Sans JP
+// (fonts\NotoSansJP-Bold.otf or -Medium.otf), else the PC's own. Nothing when none is found.
+void MergeJapanese(ImFontAtlas* atlas, const std::filesystem::path& exe_dir, ImFont* into, float size, bool bold,
+                   float scale = 0.86f, float drop = 0.06f);
 // Every font in the atlas rasterized at the display's own pixel density (Windows display scaling), once a frame
 // before any of our text is drawn. Without it, text drawn straight into a draw list (all of our menus) was made at
 // the window's logical size and stretched by the scaling: at 250% a caption was a 10 pixel glyph drawn 25 high.
@@ -101,6 +105,7 @@ void StepBar(ImDrawList* d, ImVec2 right_top, float u, int step, int of);
 // The EARLY PLAYTEST / ALPHA · SUBJECT TO CHANGE stamp, centred at `centre`. `scale` 1 is the launcher's.
 void Stamp(ImDrawList* d, ImVec2 centre, float u, float degrees, float scale = 1, bool backed = false);
 bool WatermarkOn();  // bf_playtest_watermark
+bool StatsNoticeOn();  // bf_playtest_stats_notice
 
 // ---- button glyphs
 enum class Button { kA, kB, kX, kY, kLB, kRB, kLT, kRT, kStart, kBack, kDpad, kDpadUp, kLS, kRS, kKey };

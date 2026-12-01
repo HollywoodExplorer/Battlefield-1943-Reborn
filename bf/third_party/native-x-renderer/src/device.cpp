@@ -2,6 +2,7 @@
 
 #include "device.h"
 #include "xess.h"
+#include "cpu_cores.h"
 
 #include "diag.h"
 #include "queries.h"
@@ -10,6 +11,8 @@
 #include <rex/logging.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <atomic>
 #include <stdexcept>
 #include <chrono>
@@ -18,12 +21,15 @@
 #include <thread>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "EngineFactoryVk.h"
+#include "GraphicsAccessories.hpp"
 #include "CommandQueue.h"
 #include "Fence.h"
 #include "NativeWindow.h"
@@ -62,9 +68,53 @@ REXCVAR_DEFINE_INT32(native_x_renderer_dynamic_heap_mb, 256, "NativeXRenderer",
 REXCVAR_DEFINE_INT32(native_x_renderer_compile_threads, 0, "NativeXRenderer",
                      "Threads compiling pipelines (D135): 0 = the hardware's threads less two, from 4 to 16, below "
                      "normal priority so the game's own threads come first");
+REXCVAR_DEFINE_INT32(native_x_renderer_compile_threads_apu, 6, "NativeXRenderer",
+                     "Threads compiling pipelines at most on a power-limited APU (D257: the GPU is integrated and the "
+                     "system has a battery: handhelds, laptops on their own graphics), when compile_threads is 0; "
+                     "0 = no cap (D135's count everywhere)");
 
 namespace native_x_renderer {
 namespace {
+using namespace Diligent;
+// D257: the system runs on a battery of its own (a handheld, a laptop): a controller's or a mouse's battery does not
+// count (Linux: power_supply scope "Device"; Windows: GetSystemPowerStatus reports the system's only).
+bool SystemHasBattery() {
+#ifdef _WIN32
+  SYSTEM_POWER_STATUS status{};
+  return GetSystemPowerStatus(&status) && status.BatteryFlag != 128 && status.BatteryFlag != 255;
+#elif defined(__linux__)
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator("/sys/class/power_supply", ec)) {
+    auto read = [&](const char* name) {
+      std::ifstream file(entry.path() / name);
+      std::string value;
+      std::getline(file, value);
+      return value;
+    };
+    if (read("type") == "Battery" && read("scope") != "Device") return true;
+  }
+  return false;
+#else
+  return false;
+#endif
+}
+// D257: the GPU the device will be made on is integrated (vulkan_device's, or DiligentCore's own choice: a discrete
+// GPU before an integrated one) and the system has a battery.
+bool PowerLimitedApu(IEngineFactoryVk* factory, int32_t vulkan_device) {
+  if (!factory || !SystemHasBattery()) return false;
+  Uint32 count = 0;
+  factory->EnumerateAdapters(Version{1, 0}, count, nullptr);
+  std::vector<GraphicsAdapterInfo> adapters(count);
+  if (count) factory->EnumerateAdapters(Version{1, 0}, count, adapters.data());
+  if (vulkan_device >= 0 && uint32_t(vulkan_device) < count)
+    return adapters[size_t(vulkan_device)].Type == ADAPTER_TYPE_INTEGRATED;
+  bool integrated = false;
+  for (const GraphicsAdapterInfo& adapter : adapters) {
+    if (adapter.Type == ADAPTER_TYPE_DISCRETE) return false;
+    integrated = integrated || adapter.Type == ADAPTER_TYPE_INTEGRATED;
+  }
+  return integrated;
+}
 // D135: the compilation threads, at normal priority while the stored pipelines are made at start (the game waits on
 // them behind its setup screen: below normal there, a warm start took 3 to 5 s against 1.7 s), below normal after.
 std::mutex g_compile_threads_mutex;
@@ -245,9 +295,23 @@ void DILIGENT_CALL_TYPE OnDiligentMessage(DEBUG_MESSAGE_SEVERITY severity, const
   const char* text = message ? message : "";
   const char* where = function ? function : "";
   switch (severity) {
-    case DEBUG_MESSAGE_SEVERITY_INFO:
-      REXLOG_INFO("[native_x_renderer] DiligentCore: {}", text);
+    case DEBUG_MESSAGE_SEVERITY_INFO: {
+      // perf-0486 (29 Nov 2026): an information message that repeats is logged its first 5 times, then at each power of
+      // two with its count. With MSAA, "Texture '...' is currently bound as render target and will be unset" came twice
+      // a frame for the whole match (issues 85 and 110: 90 of a report's last 260 lines), each line through the log's
+      // anonymizer (nine regular expressions) on a PC that was short of CPU already.
+      static std::mutex mutex;
+      static std::unordered_map<std::string, uint64_t> seen;
+      uint64_t n = 0;
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (seen.size() < 512) n = ++seen[std::string(text, strnlen(text, 96))];
+      }
+      if (n == 0 || n <= 5 || (n & (n - 1)) == 0)
+        REXLOG_INFO("[native_x_renderer] DiligentCore: {}{}", text,
+                    n > 5 ? fmt::format(" ({} times so far)", n) : std::string());
       break;
+    }
     case DEBUG_MESSAGE_SEVERITY_WARNING:
       REXLOG_WARN("[native_x_renderer] DiligentCore: {} ({})", text, where);
       break;
@@ -343,12 +407,21 @@ bool Device::Create(void* native_window, bool half_precision) {
   // D135 (was D128's six on 16 threads): all but two hardware threads, below normal priority. A first start compiles
   // every stored pipeline behind the game's setup screen (Battlefield 1943: 1,688, 49 s on six threads with the
   // driver's cache cold); in play the game's threads come first, and a burst of new pipelines still has the idle cores.
+  // win-0486: counted from the processors this process may run on (AvailableProcessors), not the whole PC's.
   const int32_t wanted_threads = REXCVAR_GET(native_x_renderer_compile_threads);
-  const uint32_t compile_threads =
-      wanted_threads > 0 ? uint32_t(wanted_threads)
-                         : std::clamp(std::thread::hardware_concurrency() > 2 ? std::thread::hardware_concurrency() - 2
-                                                                              : 4u,
-                                      4u, 16u);
+  const uint32_t processors = AvailableProcessors();
+  uint32_t compile_threads =
+      wanted_threads > 0 ? uint32_t(wanted_threads) : std::clamp(processors > 2 ? processors - 2 : 4u, 4u, 16u);
+  // D257 (ally-0486): on a power-limited APU (the GPU it draws on is integrated and the system runs on a battery: a
+  // Steam Deck, a ROG Ally, a laptop on its own graphics) the automatic count is capped: there the compiling threads
+  // share one power budget with the GPU and the game's own threads. Desktops and discrete GPUs keep D135's count.
+  const int32_t apu_cap = REXCVAR_GET(native_x_renderer_compile_threads_apu);
+  const char* apu_note = "";
+  if (wanted_threads <= 0 && apu_cap > 0 && uint32_t(apu_cap) < compile_threads &&
+      PowerLimitedApu(factory, rex::cvar::Query<int32_t>("vulkan_device"))) {
+    compile_threads = uint32_t(apu_cap);
+    apu_note = "; D257: an integrated GPU on battery-powered hardware";
+  }
   ThreadPoolCreateInfo pool_info;
   pool_info.NumThreads = compile_threads;
   pool_info.OnThreadStarted = [](Uint32) { RegisterCompileThread(); };
@@ -359,7 +432,7 @@ bool Device::Create(void* native_window, bool half_precision) {
   }
   create_info.pAsyncShaderCompilationThreadPool = compile_pool;
   create_info.NumAsyncShaderCompilationThreads = compile_threads;
-  REXLOG_INFO("[native_x_renderer] pipelines compile on {} threads (D135)", compile_threads);
+  REXLOG_INFO("[native_x_renderer] pipelines compile on {} threads (D135{})", compile_threads, apu_note);
   // Every draw maps its constant buffers from the dynamic heap (system, bool/loop and fetch constants:
   // 1.4 KB, plus the float constants its shaders use), with several frames in flight.
   create_info.DynamicHeapSize = uint32_t(std::clamp(REXCVAR_GET(native_x_renderer_dynamic_heap_mb), 8, 1024)) << 20;
@@ -1525,6 +1598,15 @@ uint32_t MaxStorageBufferRange(IRenderDevice* device) {
   return properties.limits.maxStorageBufferRange;
 }
 
+// The device's shaderClipDistance (DiligentCore enables it where supported: diligent_patches/0013).
+bool ClipDistanceSupported(IRenderDevice* device) {
+  RefCntAutoPtr<IRenderDeviceVk> device_vk(device, IID_RenderDeviceVk);
+  if (!device_vk) return false;
+  VkPhysicalDeviceFeatures features{};
+  vkGetPhysicalDeviceFeatures(device_vk->GetVkPhysicalDevice(), &features);
+  return features.shaderClipDistance == VK_TRUE;
+}
+
 void Device::StartMarkers() {
   RefCntAutoPtr<IRenderDeviceVk> device_vk(device_, IID_RenderDeviceVk);
   if (!device_vk || !vkCmdWriteBufferMarkerAMD) {
@@ -1845,18 +1927,24 @@ double Device::Present(double* submit_ms) {
   return WaitForFramesInFlight();
 }
 
-// NXR_FRAME_DUMP=<dir>,<seconds>,<frames>[,<step>]: from that many seconds after the first present, that many presented
+// NXR_FRAME_DUMP=<dir>,<seconds>,<frames>[,<step>[,<every>]]: from that many seconds after the first present, that many presented
 // frames in a row written to <dir>\<n>.bgra (n from 0): two 32-bit words, the width and height, then BGRA rows of
 // every <step>th pixel of every <step>th row (2 by default). For checks frame by frame (a one frame flash); each frame
-// waits for the GPU to finish, so the frame rate falls while it runs.
-void Device::DumpFrame() {
-  struct Config {
-    std::string dir;
-    double seconds = -1;
-    int frames = 0, step = 2;
-  };
-  static const Config config = [] {
-    Config c;
+// waits for the GPU to finish, so the frame rate falls while it runs. <seconds> "rain": from when the rain's trace
+// (sky.cpp TraceRain, NXR_RAIN_TRACE) sees the streaks as before 0.4.8.6 going up for 1.5 s (g_frame_dump_now).
+// <every> (default 1): one presented frame in that many, for watching a long run (the horizon's black band, 0.4.8.6).
+std::atomic<bool> g_frame_dump_now{false};
+namespace {
+struct FrameDumpConfig {
+  std::string dir;
+  double seconds = -1;
+  int frames = 0, step = 2, every = 1;
+  bool on_rain = false;
+  bool stages = false;  // NXR_STAGE_DUMP=1
+};
+const FrameDumpConfig& DumpConfig() {
+  static const FrameDumpConfig config = [] {
+    FrameDumpConfig c;
     const char* v = std::getenv("NXR_FRAME_DUMP");
     if (!v || !*v) return c;
     std::string text = v;
@@ -1869,17 +1957,156 @@ void Device::DumpFrame() {
     }
     if (parts.size() < 3) return c;
     c.dir = parts[0];
-    c.seconds = std::atof(parts[1].c_str());
+    c.on_rain = parts[1] == "rain";
+    c.seconds = c.on_rain ? 0.0 : std::atof(parts[1].c_str());
     c.frames = std::atoi(parts[2].c_str());
     if (parts.size() > 3) c.step = std::max(1, std::atoi(parts[3].c_str()));
+    if (parts.size() > 4) c.every = std::max(1, std::atoi(parts[4].c_str()));
+    const char* s = std::getenv("NXR_STAGE_DUMP");
+    c.stages = s && *s == '1' && !c.on_rain;
     return c;
   }();
-  if (config.seconds < 0 || config.frames <= 0) return;
+  return config;
+}
+std::chrono::steady_clock::time_point DumpStart() {
   static const auto start = std::chrono::steady_clock::now();
+  return start;
+}
+float HalfToFloat(uint16_t h) {
+  const uint32_t sign = uint32_t(h >> 15) << 31, exp = (h >> 10) & 31, man = h & 1023;
+  if (exp == 0) {
+    const float f = float(man) / 1024.0f / 16384.0f;
+    return sign ? -f : f;
+  }
+  uint32_t bits = exp == 31 ? (sign | 0x7F800000u | (man << 13)) : (sign | ((exp + 112) << 23) | (man << 13));
+  float f;
+  std::memcpy(&f, &bits, 4);
+  return f;
+}
+float SmallFloat(uint32_t v, uint32_t man_bits) {  // R11G11B10F's 11 or 10 bit floats (no sign)
+  const uint32_t exp = v >> man_bits, man = v & ((1u << man_bits) - 1);
+  if (exp == 0) return float(man) / float(1u << man_bits) / 16384.0f;
+  if (exp == 31) return man ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
+  return std::ldexp(1.0f + float(man) / float(1u << man_bits), int(exp) - 15);
+}
+// A texel of a dump as BGRA 8 bits: a float format clamped to 0..1 (no tone map), and the stage dump's markers: NaN
+// magenta, infinity cyan, a negative colour yellow.
+void TexelToBgra(Diligent::TEXTURE_FORMAT format, const uint8_t* px, uint8_t* out) {
+  using namespace Diligent;
+  float c[4] = {0, 0, 0, 1};
+  switch (format) {
+    case TEX_FORMAT_RGBA8_UNORM:
+    case TEX_FORMAT_RGBA8_UNORM_SRGB:
+      out[0] = px[2], out[1] = px[1], out[2] = px[0], out[3] = px[3];
+      return;
+    case TEX_FORMAT_BGRA8_UNORM:
+    case TEX_FORMAT_BGRA8_UNORM_SRGB:
+      out[0] = px[0], out[1] = px[1], out[2] = px[2], out[3] = px[3];
+      return;
+    case TEX_FORMAT_RGBA16_FLOAT: {
+      uint16_t h[4];
+      std::memcpy(h, px, 8);
+      for (int i = 0; i < 4; ++i) c[i] = HalfToFloat(h[i]);
+      break;
+    }
+    case TEX_FORMAT_RGBA32_FLOAT:
+      std::memcpy(c, px, 16);
+      break;
+    case TEX_FORMAT_R11G11B10_FLOAT: {
+      uint32_t v;
+      std::memcpy(&v, px, 4);
+      c[0] = SmallFloat(v & 0x7FF, 6), c[1] = SmallFloat((v >> 11) & 0x7FF, 6), c[2] = SmallFloat(v >> 22, 5);
+      break;
+    }
+    case TEX_FORMAT_RGB10A2_UNORM: {
+      uint32_t v;
+      std::memcpy(&v, px, 4);
+      c[0] = float(v & 1023) / 1023.0f, c[1] = float((v >> 10) & 1023) / 1023.0f, c[2] = float((v >> 20) & 1023) / 1023.0f;
+      c[3] = float(v >> 30) / 3.0f;
+      break;
+    }
+    default:
+      out[0] = 255, out[1] = 0, out[2] = 255, out[3] = 255;  // (a format not handled: all magenta)
+      return;
+  }
+  bool nan = false, inf = false, neg = false;
+  for (int i = 0; i < 3; ++i) nan |= std::isnan(c[i]), inf |= std::isinf(c[i]), neg |= c[i] < 0.0f;
+  if (nan) c[0] = 1, c[1] = 0, c[2] = 1;
+  else if (inf) c[0] = 0, c[1] = 1, c[2] = 1;
+  else if (neg) c[0] = 1, c[1] = 1, c[2] = 0;
+  auto u8 = [](float f) { return uint8_t(std::lround(std::clamp(std::isnan(f) ? 0.0f : f, 0.0f, 1.0f) * 255.0f)); };
+  out[0] = u8(c[2]), out[1] = u8(c[1]), out[2] = u8(c[0]), out[3] = u8(c[3]);
+}
+// <path>: two 32-bit words (width, height), then BGRA rows of every <step>th texel of every <step>th row.
+void WriteDump(const std::string& path, Diligent::TEXTURE_FORMAT format, const Diligent::MappedTextureSubresource& mapped,
+               uint32_t width, uint32_t height, uint32_t step) {
+  const uint32_t bpp = Diligent::GetTextureFormatAttribs(format).GetElementSize();
+  const uint32_t w = width / step, h = height / step;
+  std::vector<uint8_t> out(8 + size_t(w) * h * 4);
+  std::memcpy(out.data(), &w, 4);
+  std::memcpy(out.data() + 4, &h, 4);
+  for (uint32_t y = 0; y < h; ++y) {
+    const uint8_t* row = static_cast<const uint8_t*>(mapped.pData) + size_t(y) * step * mapped.Stride;
+    uint8_t* dst = out.data() + 8 + size_t(y) * w * 4;
+    for (uint32_t x = 0; x < w; ++x) TexelToBgra(format, row + size_t(x) * step * bpp, dst + x * 4);
+  }
+  if (FILE* f = std::fopen(path.c_str(), "wb")) {
+    std::fwrite(out.data(), 1, out.size(), f);
+    std::fclose(f);
+  }
+}
+}  // namespace
+
+// NXR_STAGE_DUMP=1 with NXR_FRAME_DUMP (a diagnosis aid, 0.4.8.6 horizon-0486): on each frame the dump writes, the
+// texture given here (the scene's colour at a moment of the frame, `tag`) copied to a staging texture of its own while
+// the frame is drawn (no wait: the GPU's timing is left alone), written with the frame's own dump as <n>_<tag>.bgra.
+void Device::DumpStage(const char* tag, Diligent::ITexture* texture) {
+  const FrameDumpConfig& config = DumpConfig();
+  if (!config.stages || !texture || config.frames <= 0 || frame_ % uint64_t(config.every) != 0 ||
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - DumpStart()).count() < config.seconds)
+    return;
+  const TextureDesc& desc = texture->GetDesc();
+  if (desc.SampleCount > 1 || desc.Type != RESOURCE_DIM_TEX_2D) return;
+  StageCopy* slot = nullptr;
+  for (StageCopy& s : stages_)
+    if (s.tag == tag) slot = &s;
+  if (!slot) {
+    if (stages_.size() >= 8) return;
+    stages_.push_back({});
+    slot = &stages_.back();
+    slot->tag = tag;
+  }
+  if (!slot->staging || slot->staging->GetDesc().Width != desc.Width || slot->staging->GetDesc().Height != desc.Height ||
+      slot->staging->GetDesc().Format != desc.Format) {
+    TextureDesc staging = desc;
+    staging.Name = "NativeXRenderer stage dump";
+    staging.Usage = USAGE_STAGING;
+    staging.BindFlags = BIND_NONE;
+    staging.CPUAccessFlags = CPU_ACCESS_READ;
+    staging.MiscFlags = MISC_TEXTURE_FLAG_NONE;
+    staging.MipLevels = 1;
+    staging.ArraySize = 1;
+    slot->staging.Release();
+    device_->CreateTexture(staging, nullptr, &slot->staging);
+    if (!slot->staging) return;
+  }
+  CopyTextureAttribs copy(texture, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, slot->staging,
+                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  recorder_.context()->CopyTexture(copy);
+  slot->frame = frame_;
+}
+
+void Device::DumpFrame() {
+  const FrameDumpConfig& config = DumpConfig();
+  if (config.seconds < 0 || config.frames <= 0) return;
+  const auto start = DumpStart();
   static int dumped = 0;
-  if (dumped >= config.frames ||
+  static uint64_t seen = 0;
+  if (dumped >= config.frames || (config.on_rain && !g_frame_dump_now.load(std::memory_order_relaxed)) ||
       std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < config.seconds)
     return;
+  // With the stage dumps: the frames whose number (before this present) the stages took (DumpStage).
+  if (config.stages ? (frame_ - 1) % uint64_t(config.every) != 0 : seen++ % uint64_t(config.every) != 0) return;
   ITextureView* view = swap_chain_->GetCurrentBackBufferRTV();
   ITexture* back = view ? view->GetTexture() : nullptr;
   if (!back) return;
@@ -1903,31 +2130,24 @@ void Device::DumpFrame() {
   MappedTextureSubresource mapped;
   context_->MapTextureSubresource(dump_staging_, 0, 0, MAP_READ, MAP_FLAG_NONE, nullptr, mapped);
   if (mapped.pData) {
-    const uint32_t step = uint32_t(config.step);
-    const uint32_t w = desc.Width / step, h = desc.Height / step;
-    std::vector<uint8_t> out(8 + size_t(w) * h * 4);
-    std::memcpy(out.data(), &w, 4);
-    std::memcpy(out.data() + 4, &h, 4);
-    const bool rgba = desc.Format == TEX_FORMAT_RGBA8_UNORM || desc.Format == TEX_FORMAT_RGBA8_UNORM_SRGB;
-    for (uint32_t y = 0; y < h; ++y) {
-      const uint8_t* row = static_cast<const uint8_t*>(mapped.pData) + size_t(y) * step * mapped.Stride;
-      uint8_t* dst = out.data() + 8 + size_t(y) * w * 4;
-      for (uint32_t x = 0; x < w; ++x) {
-        const uint8_t* px = row + size_t(x) * step * 4;
-        dst[x * 4 + 0] = rgba ? px[2] : px[0];
-        dst[x * 4 + 1] = px[1];
-        dst[x * 4 + 2] = rgba ? px[0] : px[2];
-        dst[x * 4 + 3] = px[3];
-      }
-    }
     REXLOG_INFO("[native_x_renderer] frame dump {} (present {})", dumped, frame_ + 1);
-    const std::string path = config.dir + "/" + std::to_string(dumped) + ".bgra";
-    if (FILE* f = std::fopen(path.c_str(), "wb")) {
-      std::fwrite(out.data(), 1, out.size(), f);
-      std::fclose(f);
-    }
+    WriteDump(config.dir + "/" + std::to_string(dumped) + ".bgra", desc.Format, mapped, desc.Width, desc.Height,
+              uint32_t(config.step));
   }
   context_->UnmapTextureSubresource(dump_staging_, 0, 0);
+  // This frame's stages (taken while it was drawn), with the same number.
+  for (StageCopy& s : stages_) {
+    if (!s.staging || s.frame != frame_ - 1) continue;
+    MappedTextureSubresource sm;
+    context_->MapTextureSubresource(s.staging, 0, 0, MAP_READ, MAP_FLAG_NONE, nullptr, sm);
+    if (sm.pData) {
+      const TextureDesc& sd = s.staging->GetDesc();
+      WriteDump(config.dir + "/" + std::to_string(dumped) + "_" + s.tag + ".bgra", sd.Format, sm, sd.Width, sd.Height,
+                uint32_t(config.step));
+    }
+    context_->UnmapTextureSubresource(s.staging, 0, 0);
+    s.frame = ~0ull;
+  }
   if (++dumped == config.frames) REXLOG_INFO("[native_x_renderer] frame dump: {} frames in {}", dumped, config.dir);
 }
 

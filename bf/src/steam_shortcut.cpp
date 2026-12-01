@@ -26,6 +26,7 @@
 #include <rex/logging.h>
 
 #include "http.h"
+#include "lang.h"
 
 namespace bf1943::steam {
 namespace {
@@ -564,7 +565,7 @@ Result AddShortcut(const Location& where, const std::vector<ArtPiece>& art) {
   Result r;
   const fs::path exe = ThisExe();
   if (exe.empty()) {
-    r.error = "The port's own file wasn't found.";
+    r.error = TR("The port's own file wasn't found.");
     return r;
   }
   const std::string quoted_exe = "\"" + Utf8(exe) + "\"";
@@ -581,7 +582,7 @@ Result AddShortcut(const Location& where, const std::vector<ArtPiece>& art) {
     std::vector<Node> root;
     if (!existed) root.push_back(Node{kMap, "shortcuts"});
     else if (!ParseVdf(old, root)) {
-      r.error = "Steam's list of non Steam games couldn't be read, so it was left as it is.";
+      r.error = TR("Steam's list of non Steam games couldn't be read, so it was left as it is.");
       return r;
     }
     Node* list = Field(root, "shortcuts");
@@ -639,7 +640,7 @@ Result AddShortcut(const Location& where, const std::vector<ArtPiece>& art) {
     std::vector<uint8_t> out;
     WriteMap(root, out);
     if (!WriteAtomically(vdf, out)) {
-      r.error = "Steam's list of non Steam games couldn't be saved.";
+      r.error = TR("Steam's list of non Steam games couldn't be saved.");
       return r;
     }
     // The game reads controllers itself, so Steam Input stays off for it.

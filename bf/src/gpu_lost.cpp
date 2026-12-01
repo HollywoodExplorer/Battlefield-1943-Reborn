@@ -18,6 +18,8 @@
 
 #include <native_x_renderer/native_x_renderer.h>
 
+#include "lang.h"
+
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -27,12 +29,22 @@
 namespace bf1943 {
 namespace {
 
-constexpr const char* kTitle = "Battlefield 1943 Reborn: graphics driver reset";
+// In the player's language (TR where the box is shown).
+constexpr const char* kTitle = N_("Battlefield 1943 Reborn: graphics driver reset");
 constexpr const char* kText =
-    "Your graphics driver stopped responding and reset the graphics card, so the game can no longer draw anything "
-    "(the picture froze).\n\n"
-    "Battlefield 1943 Reborn closes now. Start it again to keep playing.\n\n"
-    "If this keeps happening, update or reinstall your graphics driver.";
+    N_("Your graphics driver stopped responding and reset the graphics card, so the game can no longer draw anything "
+       "(the picture froze).\n\n"
+       "Battlefield 1943 Reborn closes now. Start it again to keep playing.\n\n"
+       "If this keeps happening, update or reinstall your graphics driver.");
+
+#if defined(_WIN32)
+// UTF-8 (a translation's accents, Japanese) as UTF-16: MessageBoxA would read it in the PC's code page.
+std::wstring Wide(const char* utf8) {
+  std::wstring w(size_t(MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0)), L'\0');
+  if (!w.empty()) MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w.data(), int(w.size()));
+  return w;
+}
+#endif
 
 bool Scripted() {
   const char* v = std::getenv("BF_DEV_SCRIPTED");
@@ -54,9 +66,10 @@ void WatchGpuDeviceLoss(std::function<void(std::function<void()>)> in_ui, std::f
     in_ui([box, close] {
       if (box) {
 #if defined(_WIN32)
-        MessageBoxA(nullptr, kText, kTitle, MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+        MessageBoxW(nullptr, Wide(TR(kText)).c_str(), Wide(TR(kTitle)).c_str(),
+                    MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
 #else
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kTitle, kText, nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, TR(kTitle), TR(kText), nullptr);
 #endif
       }
       REXLOG_INFO("BF GPU: closing after the lost device");

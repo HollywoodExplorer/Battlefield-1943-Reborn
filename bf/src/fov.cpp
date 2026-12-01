@@ -218,6 +218,7 @@ namespace bf1943 {
 extern std::atomic<uint32_t> g_dev_view;  // dev_matscan.cpp: the rendered view, for BF_DEV_VIEWLOG
 extern std::atomic<uint32_t> g_dev_view_calls;
 void DevViewSample(uint8_t* base, uint32_t view);
+uint64_t ClientUpdates();  // tick_blend.cpp
 }
 #endif
 REX_HOOK_RAW(sub_82583248) {
@@ -239,6 +240,26 @@ REX_HOOK_RAW(sub_82583248) {
     bf1943::g_dev_view.store(ctx.r3.u32, std::memory_order_relaxed);
     bf1943::g_dev_view_calls.fetch_add(1, std::memory_order_relaxed);
     bf1943::DevViewSample(base, ctx.r3.u32);
+    // BF_DEV_VIEWLINES=<n>: the first n such views logged with the client update they belong to (tick_blend.cpp's
+    // BF_DEV_BONELOG lines name it too), so a first person bone is put in its own update's camera offline.
+    static const int view_lines = [] {
+      const char* v = std::getenv("BF_DEV_VIEWLINES");
+      return v && *v ? std::atoi(v) : 0;
+    }();
+    static std::atomic<int> logged{0};
+    if (view_lines > 0 && logged.load(std::memory_order_relaxed) < view_lines) {
+      logged.fetch_add(1, std::memory_order_relaxed);
+      auto be = [base](uint32_t at) {
+        const uint32_t u = uint32_t(base[at]) << 24 | uint32_t(base[at + 1]) << 16 | uint32_t(base[at + 2]) << 8 | base[at + 3];
+        float f;
+        std::memcpy(&f, &u, 4);
+        return f;
+      };
+      const uint32_t a = ctx.r3.u32 + 0x40;
+      REXLOG_INFO("BF view: update {} pos {:.5f} {:.5f} {:.5f} rows {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f}",
+                  bf1943::ClientUpdates(), be(a + 48), be(a + 52), be(a + 56), be(a), be(a + 4), be(a + 8), be(a + 16),
+                  be(a + 20), be(a + 24), be(a + 32), be(a + 36), be(a + 40));
+    }
   }
 #endif
   if (uint32_t(ctx.lr) == kCameraFovCaller) {
@@ -563,7 +584,10 @@ void SkinMatchSample(bool night_ops, int time_limit, float time_left) {
                 night_ops ? "a Night Ops server" : "not Night Ops", m.late ? ", joined late" : "");
   }
   m.last = now;
-  if (!night_ops) m.night_ops = false;
+  // Reborn Operations (1 Dec 2026): its host switches a round's time as the next level loads, and an answer or two from
+  // just before can still say the last round's (a Daybreak round before a Night Ops one). The first 10 s of a match
+  // never count against it; a whole match is minutes long. (A Night Ops round of Reborn Operations counts.)
+  if (!night_ops && now - m.since > std::chrono::seconds(10)) m.night_ops = false;
 }
 // auto_join.cpp: the next level is loading or in.
 void SkinMatchNewLevel() {

@@ -1072,6 +1072,39 @@ class ServerSide(asyncio.DatagramProtocol):
         asyncio.get_running_loop().call_soon(read_again, self.transport)
 
 
+def event_times(text_):
+    """Reborn Operations' times from a list ("night,dawn"; daybreak, night_ops and day said too), each once, in order;
+    both when none is known."""
+    out = []
+    for t in str(text_).replace(';', ',').split(','):
+        t = t.strip().lower()
+        t = 'night' if t in ('night', 'night_ops', 'nightops') else 'dawn' if t in ('dawn', 'daybreak', 'day') else ''
+        if t and t not in out:
+            out.append(t)
+    return out or ['night', 'dawn']
+
+
+# Classic (TekRantGaming, 1 Dec 2026: "if they select classic, it should have pretty much locked into that preset. They
+# can customize it. The second they customize it, it shouldn't be classed as classic anymore ... if the settings have
+# been modified, they just get listed as a reborn operations server"). A Classic server's world is the original game's:
+# these values (what every player's game draws as the 2009 look: no day and night, no weather system), and an admin's
+# F9 cannot change it. A server with day and night, the weather system or --custom-world (the manager's "Customise the
+# world") is a customised one: its world is the host's, and the backend lists it as Reborn Operations (custom_world).
+# With neither day and night nor the weather system on, the other values show nothing in players' games (no sky, no
+# rain or fog), so such a server is Classic and its world is put back to these.
+CLASSIC_WORLD = {'day_night': False, 'hour': 16.0, 'day_minutes': 0.0, 'cover': 0.35, 'rate': 0.33, 'weather': 0.0,
+                 'fog': 0.0, 'ground_fog': 0.0, 'wind': 0.3, 'cloud_height': 450.0}
+
+
+def custom_world(args):
+    """A host's command line: True when its world is customised (listed as Reborn Operations), False when Classic. An
+    event server (Reborn Operations, an old Night Ops or Daybreak) is neither: it says its event itself."""
+    if getattr(args, 'event', '') == 'reborn_ops' or getattr(args, 'night', False) or getattr(args, 'daybreak', False):
+        return False
+    return bool(getattr(args, 'custom_world', False) or getattr(args, 'day_night', False) or
+                getattr(args, 'weather_system', False))
+
+
 class World:
     """The match's world: its clock and weather, asked for by every player's game (bf/src/world_sync.cpp), which then
     draws the same hour and the same sky; an admin's game may change them while the server runs. 14 Nov 2026: "cloud
@@ -1093,12 +1126,27 @@ class World:
         self.wind = 0.3
         self.cloud_height = 450.0
         self.weather_system = False  # D254: configure() sets it
+        # Classic (1 Dec 2026, CLASSIC_WORLD): the original game's world, locked (an admin's change refused); custom: the
+        # host's own world, listed as Reborn Operations. An event server is neither. configure() sets them.
+        self.classic = self.custom = False
+        self.refused_at = -100.0  # the last refused change said in the log (one line in ten seconds)
         self.seconds = self.evolve = 0.0
         self.at = time.monotonic()
         self.admins, self.key = set(), ''
         self.ground_fog_height, self.ground_fog_sparse = 0.5, 0.7  # the surface fog's depth (m) and sparseness
         self.night_ops = False
         self.daybreak = False  # 26 Nov 2026: the second event (DAYBREAK_*); never both, Night Ops first
+        # Reborn Operations (TekRantGaming, 1 Dec 2026): Night Ops and Daybreak rounds on one server, the server's
+        # rotation dealing each round's map and time (server_rotation.cpp, rotation_deck.h). night_ops and daybreak
+        # are then the round now running, switched from --event-file (rotation_event.txt) as the next level loads.
+        self.reborn_ops = False
+        self.times = []  # its times: 'night', 'dawn'
+        self.event_file, self.event_read = '', 0.0
+        self.event_seq = None  # rotation_event.txt's number last taken (None: not read yet)
+        self.round_map = self.next_time = self.next_map = ''  # the round's map, and the next round's time and map
+        self.stale_round = None  # after a switch: the round number match.txt still shows from the round before
+        self.announce_at, self.announced = 0.0, None  # the round's chat line: when, and for which round
+        self.base_wind = 0.3  # the server's own wind (Night Ops leaves it alone; Daybreak's build drives it)
         self.round, self.progress, self.stage = None, 0.0, -1  # Night Ops: the round's build (match)
         self.held = set()  # Night Ops: what an admin set this round (NIGHT_OPS_HELD), which the build leaves alone
         self.tickets = 0  # each team's tickets at the round's start, from match.txt; 0: the level's own (read_match)
@@ -1215,6 +1263,82 @@ class World:
         return 'Night Ops' if self.night_ops else 'Daybreak' if self.daybreak else ''
 
     @property
+    def round_time(self):
+        """The round now as Reborn Operations says it: 'night', 'dawn' or '' (Classic)."""
+        return 'night' if self.night_ops else 'dawn' if self.daybreak else ''
+
+    def event_fog(self):
+        """The surface fog's depth and sparseness for the event now running: Daybreak's calf deep patches, else the
+        games' own (0.5 m, 0.7). Set at every switch (a night round after a dawn one must not keep the dawn's fog)."""
+        if self.daybreak:
+            self.ground_fog_height = self.DAYBREAK_GROUND_FOG_HEIGHT
+            self.ground_fog_sparse = self.DAYBREAK_GROUND_FOG_SPARSE
+        else:
+            self.ground_fog_height, self.ground_fog_sparse = 0.5, 0.7
+
+    def switch_event(self, time_, round_map, next_time, next_map, first):
+        """Reborn Operations: the server's rotation dealt the next round (rotation_event.txt, written as the next level
+        is asked for). Its time becomes the event: the hour, the stage table from its start, the surface fog, the wind;
+        an admin's settings of the round before end. first: the file's first read (this host just started, perhaps
+        mid-round): the event is taken, and the round's progress from match.txt as ever."""
+        night, dawn = time_ == 'night', time_ == 'dawn'
+        self.round_map, self.next_time, self.next_map = round_map, next_time, next_map
+        if not (night or dawn):
+            return
+        was = self.event_name
+        self.night_ops, self.daybreak = night, dawn
+        self.event_fog()
+        if not dawn:
+            self.wind = self.base_wind  # Night Ops' wind is the server's own (Daybreak's storm drove it)
+        self.held = set()
+        self.night_ops_clock()
+        self.stage = -1
+        if not first:
+            # The next level is loading: match.txt shows the last round until the new one's ticket counters are made
+            # (match_rules.cpp), and its storm must not come back. Its rows are passed over until the round changes.
+            self.stale_round = self.round
+            self.ramp_from = self.round_from = time.monotonic()
+            self.set_night_ops(0.0)
+        self.host.note('world: Reborn Operations: %s on %s%s (%s); next %s' % (
+            self.event_name, round_map or '?', ' as the level loads' if not first else '',
+            'was %s' % was if was and was != self.event_name else 'the same time as before' if was else 'the first round',
+            self.next_said() or 'not dealt yet'))
+
+    def next_said(self):
+        name = 'Night Ops' if self.next_time == 'night' else 'Daybreak' if self.next_time == 'dawn' else ''
+        return '%s on %s' % (name, self.next_map) if name and self.next_map else ''
+
+    def read_event(self):
+        """Reborn Operations: the server's rotation_event.txt ("<number> <time> <map> <next time> <next map>", tab
+        separated): a new number is a new round dealt."""
+        if not self.reborn_ops or not self.event_file:
+            return
+        try:
+            with open(self.event_file, encoding='utf-8') as f:
+                parts = f.read().rstrip('\r\n').split('\t')
+            seq = int(parts[0])
+        except (OSError, ValueError, IndexError):
+            return
+        if len(parts) < 5 or seq == self.event_seq:
+            return
+        first = self.event_seq is None
+        self.event_seq = seq
+        self.switch_event(parts[1], parts[2], parts[3], parts[4], first)
+
+    def announce(self):
+        """Reborn Operations: a chat line 15 s into each round (the players' games are in the level by then): the round
+        and the next, so nobody is surprised by the time of the next map."""
+        if not self.reborn_ops or self.announced == self.round or not self.announce_at or time.monotonic() < self.announce_at:
+            return
+        self.announced = self.round
+        text_ = 'Reborn Operations: %s on %s.' % (self.event_name, self.round_map or 'this map')
+        if self.next_said():
+            text_ += ' Next round: %s.' % self.next_said()
+        comms = getattr(self.host, 'comms', None)
+        if comms is not None and hasattr(comms, 'server_chat'):
+            comms.server_chat(text_)
+
+    @property
     def event_held(self):
         return self.DAYBREAK_HELD if self.daybreak else self.NIGHT_OPS_HELD
 
@@ -1222,19 +1346,24 @@ class World:
         clamp = lambda v, lo, hi: max(lo, min(hi, float(v)))
         self.night_ops = bool(getattr(args, 'night', False))
         self.daybreak = bool(getattr(args, 'daybreak', False)) and not self.night_ops
+        # Reborn Operations: its first time until the server's rotation says which round runs (read_event).
+        self.reborn_ops = getattr(args, 'event', '') == 'reborn_ops'
+        self.times = [t for t in event_times(getattr(args, 'times', '') or 'night,dawn')] if self.reborn_ops else []
+        self.event_file = getattr(args, 'event_file', '') or '' if self.reborn_ops else ''
+        self.event_seq, self.stale_round, self.announced, self.announce_at = None, None, None, 0.0
+        self.round_map = self.next_time = self.next_map = ''
+        if self.reborn_ops:
+            self.night_ops, self.daybreak = self.times[0] == 'night', self.times[0] == 'dawn'
         self.day_night = bool(args.day_night)
         self.hour = clamp(args.time, 0, 24) % 24
         self.day_minutes = clamp(args.day_minutes, 0, 1440)
-        self.ground_fog_height, self.ground_fog_sparse = 0.5, 0.7
-        if self.daybreak:
-            self.ground_fog_height = self.DAYBREAK_GROUND_FOG_HEIGHT
-            self.ground_fog_sparse = self.DAYBREAK_GROUND_FOG_SPARSE
+        self.event_fog()
         if self.scheduled:
             self.night_ops_clock()
         self.cover, self.rate = clamp(args.cloud_cover, 0, 1), clamp(args.cloud_rate, 0, 1)
         self.weather = clamp(args.weather, 0, 1)
         self.fog, self.ground_fog = clamp(args.fog, 0, 1), clamp(args.ground_fog, 0, 1)
-        self.wind = clamp(args.wind, 0, 1)
+        self.wind = self.base_wind = clamp(args.wind, 0, 1)
         self.cloud_height = clamp(args.cloud_height, 100, 1500)
         # D254 (the user, 28 Nov 2026): the weather system (the renderer's sky, volumetric clouds, rain and storm in
         # every player's game) only when the server's Weather switch is on, or an event has it. Off, players' games
@@ -1242,6 +1371,13 @@ class World:
         self.weather_system = bool(getattr(args, 'weather_system', False)) or self.scheduled
         if not self.weather_system:
             self.weather = self.fog = self.ground_fog = 0.0
+        # Classic or customised (CLASSIC_WORLD): a Classic server's world is the original game's whatever it was given.
+        self.custom = not self.scheduled and custom_world(args)
+        self.classic = not self.scheduled and not self.custom
+        if self.classic:
+            for key, value in CLASSIC_WORLD.items():
+                setattr(self, key, value)
+            self.base_wind = self.wind
         self.round, self.progress, self.stage = None, 0.0, -1
         self.held = set()
         self.match_file, self.match_read = getattr(args, 'match_file', '') or '', 0.0
@@ -1252,6 +1388,11 @@ class World:
                        if a.strip()}
         self.key = args.admin_key
         self.host.note('world: %s' % self.said())
+        if self.classic:
+            self.host.note("world: Classic: the original game's world, locked (an admin's F9 change is refused); "
+                           'listed as Classic')
+        elif self.custom:
+            self.host.note("world: customised (the host's own world): listed as Reborn Operations")
 
     def said(self):
         return ('day and night %s, %.1f h, a day in %.0f min, clouds %.0f%% at rate %.0f%%, weather %.0f%%, fog %.0f%%, '
@@ -1326,6 +1467,10 @@ class World:
         on Daybreak at sunrise again (TekRantGaming, 26 Nov 2026: back at sunrise every round)."""
         if not self.scheduled:
             return
+        if self.stale_round is not None:  # Reborn Operations: the round before a switch, still in match.txt
+            if round_number == self.stale_round:
+                return
+            self.stale_round, self.round = None, None  # the new level's first round: a fresh start below
         progress = max(0.0, min(1.0, 1.0 - left))
         # tests: the whole build in this many seconds, not the tickets
         test = os.environ.get('BF_DEV_NIGHT_RAMP', '') or os.environ.get('BF_DEV_EVENT_RAMP', '')
@@ -1339,11 +1484,16 @@ class World:
                 self.host.note('world: %s round %s starts %s%s' % (
                     self.event_name, round_number, 'at sunrise' if self.daybreak else 'clear',
                     ', the last round\'s admin settings ended' if self.held else ''))
-            if self.held or self.daybreak:  # an admin's settings last the round: the next is a plain event round
+            # An admin's settings last the round: the next is a plain event round. Reborn Operations: always (its
+            # clock and holds are the round's; a restart of the same level keeps the round's time: the time is the
+            # rotation's pair, never counted from the rounds).
+            if self.held or self.daybreak or self.reborn_ops:
                 self.held = set()
                 self.night_ops_clock()
             self.round, self.stage = round_number, -1
             self.ramp_from = self.round_from = time.monotonic()
+            if self.reborn_ops:
+                self.announce_at = time.monotonic() + 15.0
             self.set_night_ops(0.0 if not test else progress)
             return
         if progress > self.progress + 1e-6:
@@ -1358,7 +1508,11 @@ class World:
         Every server (24 Nov 2026): the third value is each team's tickets at the round's start (automatic tickets
         scaled to the server's size, or the owner's count; match_rules.cpp), for the players' HUD ticket bars."""
         now = time.monotonic()
+        if self.reborn_ops and now - self.event_read >= min(every, 0.5):
+            self.event_read = now
+            self.read_event()  # Reborn Operations: a new round dealt, before its match rows
         if not self.match_file or now - self.match_read < every:
+            self.announce()
             return
         self.match_read = now
         try:
@@ -1373,6 +1527,7 @@ class World:
                 self.match(int(parts[0]), float(parts[1]))
         except (OSError, ValueError):
             pass
+        self.announce()
 
     def advance(self):
         now = time.monotonic()
@@ -1485,7 +1640,14 @@ class World:
             admin = self.admin(name, key, addr)
             if flags & 8 and admin:  # Night Ops: "Back to Night Ops" (24 Nov 2026); Daybreak's the same
                 self.night_ops_back(name)
-            if flags & 1 and admin and len(data) >= at + 33 and self.scheduled:
+            if flags & 1 and admin and self.classic:
+                # Classic (1 Dec 2026): the original game's world stays; the answer's flag 128 tells the panel why.
+                if time.monotonic() - self.refused_at > 10:
+                    self.refused_at = time.monotonic()
+                    self.host.note("world: %s asked to change the world of a Classic server: refused (Classic keeps the "
+                                   "original game's; the host can customise it, and the server is then listed as Reborn "
+                                   "Operations)" % (name or 'an admin'))
+            elif flags & 1 and admin and len(data) >= at + 33 and self.scheduled:
                 self.night_ops_set(name, data, at)
             elif flags & 1 and admin and len(data) >= at + 33:
                 day_night = data[at] != 0
@@ -1519,11 +1681,13 @@ class World:
             # 26 Nov 2026 Daybreak too), and an admin's settings hold some of its build this round (the panel's "Back
             # to Night Ops"). Flag 16 (26 Nov 2026): the event is Daybreak (the panel's "Back to Daybreak"; a game from
             # before says Night Ops). Flags 32 and 64 (D254, 28 Nov 2026; a game from before reads neither): 64, this
-            # host says whether the weather system is on; 32, it is.
+            # host says whether the weather system is on; 32, it is. Flag 128 (1 Dec 2026; a game from before reads
+            # none): a Classic server, its world the original game's and locked (an admin's change is refused).
             reply = b'BF43WRLR' + bytes([1, (1 if self.day_night else 0) | (2 if admin else 0) |
                                          (4 if self.scheduled else 0) | (8 if self.held else 0) |
                                          (16 if self.daybreak else 0) |
-                                         (32 if self.weather_system else 0) | 64]) + struct.pack(
+                                         (32 if self.weather_system else 0) | 64 |
+                                         (128 if self.classic else 0)]) + struct.pack(
                 '>8f2d', self.hour, self.day_minutes, self.cover, self.rate, self.weather, self.fog, self.ground_fog,
                 self.wind, self.seconds, self.evolve) + struct.pack('>f', self.cloud_height)
             # Then as the game's own host sends them (gm_host.cpp, 19 Nov 2026; a game from before reads none): the
@@ -1915,15 +2079,22 @@ class BotShare:
         import base64
         import zlib
         path = os.path.join(self.folder, 'outbox', name)
-        try:
+
+        def pack():
+            # On a thread of its own (30 Nov 2026): this loop passes every player's game packets, and a level's grid
+            # (5 MB) took 250 ms to compress, every player's packets held that long at each hand-off.
             with open(path, 'rb') as f:
                 data = f.read(self.BIGGEST + 1)
+            if len(data) > self.BIGGEST:
+                return len(data), None
+            return len(data), base64.b64encode(zlib.compress(data, 6)).decode()
+        try:
+            size, b64 = await asyncio.to_thread(pack)
         except OSError:
             return True
-        if len(data) > self.BIGGEST:
+        if b64 is None:
             self.refused(path, name, 'too big')
             return True
-        b64 = base64.b64encode(zlib.compress(data, 6)).decode()
         ident = os.urandom(8).hex()
         parts = max(1, -(-len(b64) // self.CHUNK))
         future = asyncio.get_running_loop().create_future()
@@ -1943,7 +2114,7 @@ class BotShare:
                 os.remove(path)
             except OSError:
                 pass
-            self.note('bot data: %s handed to the shared set (%d KB)' % (name, len(data) // 1024))
+            self.note('bot data: %s handed to the shared set (%d KB)' % (name, size // 1024))
         else:
             self.refused(path, name, str(m.get('why', ''))[:200])
         return True
@@ -1996,20 +2167,36 @@ class BotShare:
         if len(got) < parts:
             return
         try:
-            z = zlib.decompressobj()
-            data = z.decompress(base64.b64decode(''.join(got[i] for i in range(parts)), validate=True), self.BIGGEST)
-        except (ValueError, zlib.error, KeyError):
-            data = b''
-        why = botdata.check_file(s['m'], name, data)
+            joined = ''.join(got[i] for i in range(parts))
+        except KeyError:
+            joined = ''
+        del s['got'][name]
+        # Decoded, checked and written on a thread of its own (30 Nov 2026): this loop passes every player's game
+        # packets. Parts of the next files go on arriving meanwhile.
+        asyncio.get_running_loop().create_task(self.file_done(s, name, joined))
+
+    async def file_done(self, s, name, joined):
+        import base64
+        import zlib
+        import botdata
+
+        def decode():
+            try:
+                data = zlib.decompressobj().decompress(base64.b64decode(joined, validate=True), self.BIGGEST)
+            except (ValueError, zlib.error):
+                data = b''
+            return data, botdata.check_file(s['m'], name, data)
+        data, why = await asyncio.to_thread(decode)
+        if self.incoming is not s:
+            return  # refused meanwhile, or a newer set came
         if why:
             self.incoming = None
             self.note('bot data: set %d refused: %s %s' % (s['version'], name, why))
             return
         s['files'][name] = data
-        del s['got'][name]
         if len(s['files']) == len(s['m']['files']):
-            self.install(s)
             self.incoming = None
+            self.note(await asyncio.to_thread(self.install, s))
 
     def install(self, s):
         import botdata
@@ -2025,8 +2212,8 @@ class BotShare:
             botdata.write_whole(os.path.join(d, n), s['files'][n])
         botdata.write_whole(os.path.join(d, 'manifest.json'), s['manifest'])
         botdata.write_whole(os.path.join(d, 'manifest.sig'), s['sig'])
-        self.note('bot data: set %d installed (%s): the bots use it from their next level' % (
-            s['version'], ', '.join('%s %d KB' % (n, len(b) // 1024) for n, b in sorted(s['files'].items()))))
+        return 'bot data: set %d installed (%s): the bots use it from their next level' % (
+            s['version'], ', '.join('%s %d KB' % (n, len(b) // 1024) for n, b in sorted(s['files'].items())))
 
 
 async def start(address, server, user_id, pid, name, log, public=None, sock=None):
@@ -2091,6 +2278,21 @@ async def serve(args):
                'max_players': args.max_players, 'mode': 'classic', 'description': args.description[:200],
                'maps': [m for m in args.maps.split(',') if m], 'listed': not args.unlisted, 'night': args.night,
                'daybreak': args.daybreak and not args.night, 'region': args.region, 'tick': args.tick}
+        if args.event == 'reborn_ops':
+            # Reborn Operations: one kind in the list; night and daybreak say the round now running (a game from before
+            # still sets the look from them). The first status says the round the server's rotation dealt.
+            times = event_times(args.times)
+            now_time = host.world.round_time if host is not None else times[0]
+            reg.update({'event': 'reborn_ops', 'times': times, 'night': now_time == 'night',
+                        'daybreak': now_time == 'dawn'})
+        # Classic or customised (CLASSIC_WORLD, 1 Dec 2026): a customised world is listed as Reborn Operations. The
+        # backend checks it against the world's two switches, said too (plasma.py world_is_custom).
+        reg.update({'custom_world': custom_world(args), 'day_night': bool(args.day_night),
+                    'weather_system': bool(getattr(args, 'weather_system', False)),
+                    # The world settings an event leaves the host's (1 Dec 2026): a trusted Reborn Operations server
+                    # keeps them as shipped (plasma.py world_preset).
+                    'world': {'cloud_rate': round(float(args.cloud_rate), 4), 'wind': round(float(args.wind), 4),
+                              'cloud_height': round(float(args.cloud_height), 1)}})
         # A host on one address of its own (tests: 127.0.0.2) says where; one on every address (the packages: 0.0.0.0)
         # is found by the backend.
         if args.public or listen[0] not in ('0.0.0.0', '::'):
@@ -2256,9 +2458,21 @@ async def serve(args):
                 rotation = [m for m in args.maps.split(',') if m]
                 upcoming = rotation[(rotation.index(current) + 1) % len(rotation)] if current in rotation else ''
                 bots = bots_playing(args)
-                send({'op': 'status', 'players': host.player_count(), 'bots': bots, 'map': current,
-                      'next_map': upcoming, 'names': host.player_names()})
+                status = {'op': 'status', 'players': host.player_count(), 'bots': bots, 'map': current,
+                          'next_map': upcoming, 'names': host.player_names()}
+                world = host.world
+                if world.reborn_ops:
+                    # Reborn Operations: the round now running and the next, as the server's rotation dealt them.
+                    world.read_event()
+                    status.update({'night': world.night_ops, 'daybreak': world.daybreak, 'round_time': world.round_time,
+                                   'next_time': world.next_time})
+                    if world.next_map:
+                        status['next_map'] = upcoming = world.next_map
+                if world.custom:  # a customised world (CLASSIC_WORLD): listed as Reborn Operations
+                    status['custom_world'] = True
+                send(status)
                 write_status(args, dict(state, players=host.player_count(), bots=bots, map=current, next_map=upcoming,
+                                        round_time=world.round_time, next_time=world.next_time,
                                         names=host.player_names(), roster=host.roster(),
                                         pings={n: v[0] for n, v in host.world.pings.items()}))  # the dashboard
                 for m in stats_lines():  # each player's stats since the last beat (player_stats.py)
@@ -2285,6 +2499,21 @@ async def serve(args):
                         else 'this server answers on the backend\'s own machine; whether players outside reach it '
                              'is not checked from there' if m.get('ok') is None
                         else 'players cannot reach this server', m.get('address', '?')))
+                elif m.get('op') == 'trust':
+                    # A trusted (promoted) host's server (plasma.py refresh_promoted, 1 Dec 2026): listed as trusted
+                    # only while it runs the Classic or Reborn Operations preset. The manager's page shows it.
+                    state['trust_approved'] = m.get('approved') is True
+                    state['trusted'] = m.get('trusted') is True
+                    state['trust_why'] = str(m.get('why', ''))[:160]
+                    write_status(args, state)
+                    if state['trusted']:
+                        host.note('backend: listed as a Trusted Community Server')
+                    elif state['trust_approved']:
+                        host.note('backend: a trusted host, but %s: listed as a normal community server until it runs '
+                                  'the Classic or Reborn Operations preset again' % (state['trust_why'] or
+                                                                                    'it runs no preset'))
+                    else:
+                        host.note('backend: not a Trusted Community Server now')
                 elif m.get('op') == 'join':
                     try:
                         host.expect(m['ticket'], m['pid'], m['name'], m['xuid'], m['xnaddr'], m.get('account', ''))
@@ -2400,8 +2629,23 @@ def main():
     # the storm building with the tickets (World.DAYBREAK_*). Listed for the browser's DAYBREAK chip; --night wins if both are given.
     ap.add_argument('--daybreak', action='store_true',
                     help='a Daybreak server: its world held at 06:10, the storm building with the tickets')
+    # Reborn Operations (TekRantGaming, 1 Dec 2026): Night Ops and Daybreak rounds on one server. The game server's
+    # rotation (its --bf_rotation_times) deals each round's map and time and writes them to --event-file as the next
+    # level loads; the world here follows them. Listed as one kind of server, with the round now and the next.
+    ap.add_argument('--event', default='', choices=['', 'reborn_ops'],
+                    help='reborn_ops: Reborn Operations, Night Ops and Daybreak rounds dealt by the server\'s rotation')
+    ap.add_argument('--times', default='night,dawn',
+                    help='Reborn Operations: its times, separated by commas (night, dawn); one time: that one only')
+    ap.add_argument('--event-file', default='',
+                    help="Reborn Operations: the server's rotation_event.txt (server_rotation.cpp): each round's time")
     # The Weather switch (D254; the user, 28 Nov 2026): the weather system and volumetric clouds only when it is on (or
     # on an event server); off, players' games draw the game's own sky for day and night, graded for the hour.
+    # Customise the world (TekRantGaming, 1 Dec 2026, CLASSIC_WORLD): the server's world is the host's own (its values
+    # below, and admins' F9 changes), and it is listed as Reborn Operations. Without it, day and night or the weather
+    # system do the same; with neither, the server is Classic: the original game's world, locked.
+    ap.add_argument('--custom-world', action='store_true',
+                    help="the server's world is the host's own (listed as Reborn Operations); without it, --day-night or "
+                         "--weather-system, a Classic server: the original game's world, locked")
     ap.add_argument('--weather-system', action='store_true',
                     help="the weather system: players' games draw the renderer's sky, volumetric clouds, rain and storm "
                          "(Night Ops and Daybreak always have it); without it, the game's own sky, graded for the hour")

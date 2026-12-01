@@ -67,6 +67,14 @@ class SPIRVShaderTranslator : public ShaderTranslator {
       Shader::HostVertexShaderType host_vertex_shader_type : Shader::kHostVertexShaderTypeBitCount;
       /** Domain host vertex shader types only. */
       u32 tessellation_mode : 2;
+      /**
+       * Battlefield 1943 Reborn (0.4.8.6): a position that is not a number, infinite or beyond 1e20 in any component
+       * is replaced by (0, 0, 0, 1), and one more clip distance, 1 for other vertices and -kNanClipDistance for such
+       * a one, clips a triangle that has one down to its good edge (none of it is drawn): as NVIDIA's rasterizer
+       * drops such a triangle, where AMD's drew it to the middle of the screen and beyond (the black band at the
+       * horizon).
+       */
+      u32 nan_clip : 1;
     } vertex;
     struct PixelShaderModification {
       u32 interpolator_mask : xenos::kMaxInterpolators;
@@ -91,7 +99,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     }
 
     u32 GetVertexClipDistanceCount() const {
-      return vertex.user_clip_plane_cull ? 0 : vertex.user_clip_plane_count;
+      return (vertex.user_clip_plane_cull ? 0 : vertex.user_clip_plane_count) + vertex.nan_clip;
     }
     u32 GetVertexCullDistanceCount() const {
       return (vertex.user_clip_plane_cull ? vertex.user_clip_plane_count : 0) +
@@ -399,6 +407,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   // softer filter in every component (whatever weights the game sums them with, they add up to one): the penumbra
   // widens with the blockers' distance. UINT32_MAX: off.
   void SetSoftShadowFetchConstant(u32 fetch_constant) { soft_shadow_fetch_constant_ = fetch_constant; }
+  // Modification::vertex::nan_clip: the largest coordinate a good position may have (kNanClipLargest by default).
+  void SetNanClipLargest(float largest) { nan_clip_largest_ = largest; }
 
   u64 GetDefaultVertexShaderModification(u32 dynamic_addressable_register_count,
                                          Shader::HostVertexShaderType host_vertex_shader_type =
@@ -1018,6 +1028,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   // point fetches wrote last (UINT32_MAX: none), and the bindings they used; their coordinates without the
   // offset (u, v, layer) are in var_main_soft_shadow_coordinates_.
   u32 soft_shadow_fetch_constant_ = UINT32_MAX;
+  float nan_clip_largest_ = kNanClipLargest;
   u32 soft_shadow_register_ = UINT32_MAX;
   // The components of that register the taps wrote: the compare is replaced only when all four were.
   u32 soft_shadow_tap_mask_ = 0;
@@ -1240,6 +1251,9 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   spv::Id var_main_rectangle_per_vertex_;
   /** One per user clip plane plus one cull distance for vertex killing. */
   static constexpr size_t kMaxRectanglePerVertexDistances = 8;
+  // Modification::vertex::nan_clip: a bad vertex's clip distance (negated) and the largest good coordinate.
+  static constexpr float kNanClipDistance = 1.0e6f;
+  static constexpr float kNanClipLargest = 1.0e20f;
   /**
    * float[3] per clip and cull distance, VS rectangle list fallback only. Kept separate from
    * float[3][count] so the ArrayStride decorated gl_PerVertex member type stays out of Function

@@ -28,6 +28,19 @@ stage() {
   echo "== the server tree ($T)"
   local S="$APPDIR/usr/bin"
   [ -x "$S/bf1943" ] || { echo "no built program at $S (build_linux.sh and build_appimage.sh first)" >&2; exit 1; }
+  # The program must be this version's exactly, as tools/make_packages.ps1 checks the Windows one (30 Nov 2026: nothing
+  # checked it, so an AppDir left from another build would ship under this version.txt): the release build's CMake
+  # cache, or else the version as a string in the program.
+  local cache="$BASE/src/bf/out/build/linux-amd64-release/CMakeCache.txt" built
+  if [ -f "$cache" ]; then
+    built="$(sed -n 's/^BF_VERSION:STRING=//p' "$cache")"
+    [ "$built" = "$VERSION" ] || { echo "the build is version '$built', not $VERSION: build it with that version first" >&2; exit 1; }
+  else
+    LC_ALL=C grep -aqP "\Q$VERSION\E\x00" "$S/bf1943" || { echo "the program at $S is not version $VERSION" >&2; exit 1; }
+  fi
+  # The server's Python and scripts from the tree that was built (BF_LINUX_SOURCE), not some other checkout.
+  [ -f "$WT/server/manager.py" ] || { echo "no server/manager.py in $WT: set BF_LINUX_SOURCE to the built tree" >&2; exit 1; }
+  echo "server scripts from $WT"
   rm -rf "$STAGE"; mkdir -p "$T/bin" "$T/server/manager_ui" "$T/lib/desktop"
   # The program, its runtime and the plugin (its null GPU on a server), the fonts and the licences. No shader list
   # and no button pictures: a server draws nothing.

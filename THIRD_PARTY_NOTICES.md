@@ -16,6 +16,7 @@ licence text in the place given here.
 | [DiligentCore](https://github.com/DiligentGraphics/DiligentCore), Diligent Graphics: a submodule, patched when the build is configured | `bf/third_party/native-x-renderer/thirdparty/diligent-core` | Apache 2.0 | its `License.txt` |
 | [miniz](https://github.com/richgel999/miniz) 3.0.2, Rich Geldreich, RAD Game Tools and Valve Software | `bf/third_party/miniz` | MIT | `bf/third_party/miniz/LICENSE` |
 | Oswald, the menus' font | `bf/fonts` | SIL Open Font License 1.1 | `bf/fonts/OFL.txt` |
+| Noto Sans JP (Medium, Bold), the menus' Japanese ([noto-cjk](https://github.com/notofonts/noto-cjk)) | `bf/fonts` | SIL Open Font License 1.1 | `bf/fonts/NotoSansJP-OFL.txt` |
 | Button prompts: Xelu's Free Controllers and Keyboard Prompts (Nicolae Berbece) and Input Prompts (Kenney) | `bf/glyphs` | CC0 | `bf/glyphs/LICENSE.txt` |
 | [vgmstream](https://github.com/vgmstream/vgmstream): the layout of the game's menu music, as `bf/src/game_music.cpp` reads it | | ISC | `bf/licences/vgmstream.txt` |
 | [GHMetalRecomp](https://github.com/ElGuslml/GHMetalRecomp), Gustavo Garcia: the NativeXRenderer profile that Battlefield's (`bf/src/native_x_renderer_bf1943.cpp`) started from | | MIT | `bf/licences/GHMetalRecomp.txt` |

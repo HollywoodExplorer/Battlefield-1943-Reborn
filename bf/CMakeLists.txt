@@ -66,6 +66,7 @@ set(BF1943_SOURCES
     src/game_menu.cpp
     src/account_key.cpp
     src/launcher_kit.cpp
+    src/lang.cpp
     src/achievement_toast.cpp
     src/theme_chime.cpp
     src/reborn_achievements.cpp
@@ -92,6 +93,7 @@ set(BF1943_SOURCES
     src/native_input.cpp
     src/vehicle_binds.cpp
     src/tick_rate.cpp
+    src/net_rate.cpp
     src/flash_mouse.cpp
     src/flash_spawn.cpp
     src/lan_backend.cpp
@@ -107,6 +109,8 @@ set(BF1943_SOURCES
     src/auto_join.cpp
     src/comms.cpp
     src/audio_devices.cpp
+    src/briefing_audio.cpp
+    src/voiceover_audio.cpp
     src/comms_ui.cpp
     src/storm_patterns.cpp
     src/world_sync.cpp
@@ -137,6 +141,7 @@ set(BF1943_SOURCES
     src/vehicle_camera.cpp
     src/vehicle_views.cpp
     src/tick_blend.cpp
+    src/remote_ease.cpp
     src/linux_profiler.cpp
     src/effects.cpp
     src/night_lamps.cpp
@@ -245,6 +250,9 @@ set_source_files_properties(src/game_music.cpp PROPERTIES INCLUDE_DIRECTORIES
     "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src-bf/thirdparty/FFmpeg")
 # The weather's sounds (src/weather_audio.cpp): the same FFmpeg's MP3 decoder and parser.
 set_source_files_properties(src/weather_audio.cpp PROPERTIES INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src-bf/thirdparty/FFmpeg")
+# The first start's narrator (src/voiceover_audio.cpp): the same MP3 decoder, for TekRantGaming's recorded lines.
+set_source_files_properties(src/voiceover_audio.cpp PROPERTIES INCLUDE_DIRECTORIES
     "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src-bf/thirdparty/FFmpeg")
 # The launcher's PNG and JPEG pictures (src/picture_decode.cpp): stb_image from the SDK copy's thirdparty/stb, static.
 set_source_files_properties(src/picture_decode.cpp PROPERTIES INCLUDE_DIRECTORIES

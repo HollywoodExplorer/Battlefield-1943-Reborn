@@ -13,6 +13,7 @@
 #include <rex/system/interfaces/graphics.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/thread.h>
 #include <rex/math.h>
 
 #include <algorithm>
@@ -41,6 +42,19 @@ REXCVAR_DEFINE_BOOL(native_x_renderer_hd_textures, false, "NativeXRenderer",
                     "it has them. Read when a texture loads; off is read every frame");
 REXCVAR_DEFINE_STRING(native_x_renderer_hd_pack, "", "NativeXRenderer",
                       "The HD texture pack's file (\"BFHD\", tools\\hdpack\\make_pack.py), read once");
+// win-0486 (30 Nov 2026): the upscaler's copies (D200: Battlefield 1943's sharper text and HUD icons, its HUD scale
+// High) were made for every texture it takes at its load, whatever the option, and drawn only at High: at a spawn,
+// as the HUD first showed, each font and icon atlas was enlarged on the renderer's thread (three times as large on a
+// 4K screen) and uploaded: two frames of 84-104 ms with the default Original. Now made only while they are drawn; a
+// texture loaded meanwhile gets its copy at its first draw after the option turns them on (the patcher's atlases when
+// the game offers them again: RepatchTextures). false: always made, as before (A/B tests).
+REXCVAR_DEFINE_BOOL(native_x_renderer_upscale_when_shown, true, "NativeXRenderer",
+                    "Make the upscaler's sharper copies only while they are drawn (false: at every load, as before)");
+// win-0486 (30 Nov 2026): the upscaler's enlarging on a worker: the texture is drawn from the game's own picture until
+// its sharper copy is done (a few frames at a spawn), instead of the renderer's thread enlarging it in the draw. false:
+// in the draw, as before (A/B tests).
+REXCVAR_DEFINE_BOOL(native_x_renderer_upscale_async, true, "NativeXRenderer",
+                    "Enlarge the upscaler's sharper copies on a worker (false: on the renderer's thread in the draw)");
 
 namespace native_x_renderer {
 
@@ -125,6 +139,11 @@ std::atomic<TextureUpscaleFn> g_texture_upscaler{nullptr};  // D200
 std::atomic<TextureUpscaleRgbaFn> g_texture_upscaler_rgba{nullptr};  // D200
 std::atomic<TextureUpscaleImageFn> g_texture_upscaler_image{nullptr};  // D200
 std::atomic<bool> g_upscaled_on{true};                                 // D200: SetUpscaledTextures
+// win-0486 (30 Nov 2026): whether the upscaler's copies are made now: while they are drawn (SetUpscaledTextures on:
+// the game's HUD scale High), or always with native_x_renderer_upscale_when_shown off (as before).
+bool UpscaleNow() {
+  return g_upscaled_on.load(std::memory_order_relaxed) || !REXCVAR_GET(native_x_renderer_upscale_when_shown);
+}
 std::atomic<uint32_t> g_repatch_count{0};                // D160: RepatchTextures calls
 // PrepareTexturePictures: its list, and how many lists were given (a new one is served at the next draw).
 std::mutex g_prepare_mutex;
@@ -436,6 +455,10 @@ class GuestTextures::HostTexture final : public rg::TextureCache::Texture {
   RefCntAutoPtr<ITexture> hd_patched;
   // D160: to be offered to the patcher again when its data is next found unchanged (it was outdated at the request).
   bool repatch = false;
+  // win-0486: the upscaler's copy was not made at its load (not drawn then): made at a draw once it is (GetView).
+  bool hd_deferred = false;
+  // win-0486: the upscaler's worker results seen when it was last tried (GetView tries again after more arrived).
+  uint32_t hd_retry_gen = 0;
 
  private:
   RefCntAutoPtr<ITexture> texture_;
@@ -455,7 +478,98 @@ GuestTextures::GuestTextures(const rg::RegisterFile& registers, GuestMemory& mem
 
 GuestTextures::~GuestTextures() {
   if (prepare_thread_.joinable()) prepare_thread_.join();  // PrepareTexturePictures' worker
+  {
+    std::lock_guard lock(upscale_mutex_);  // win-0486: the upscaler's worker
+    upscale_stop_ = true;
+  }
+  upscale_cv_.notify_all();
+  if (upscale_thread_.joinable()) upscale_thread_.join();
   DestroyAllTextures(true);
+}
+
+// win-0486: the upscaler's worker (native_x_renderer_upscale_async).
+bool GuestTextures::UpscaleAsync() const { return REXCVAR_GET(native_x_renderer_upscale_async); }
+
+bool GuestTextures::TakeUpscale(uint64_t key, UpscaleResult& out) {
+  std::lock_guard lock(upscale_mutex_);
+  auto it = upscale_done_.find(key);
+  if (it == upscale_done_.end()) return false;
+  out = std::move(it->second);
+  upscale_done_.erase(it);
+  upscale_queued_.erase(key);
+  return true;
+}
+
+void GuestTextures::QueueUpscale(UpscaleJob job) {
+  if (!upscale_queued_.insert(job.key).second) return;  // asked for already
+  {
+    std::lock_guard lock(upscale_mutex_);
+    upscale_jobs_.push_back(std::move(job));
+    if (!upscale_thread_.joinable()) upscale_thread_ = std::thread([this] { UpscaleWorker(); });
+  }
+  upscale_cv_.notify_one();
+}
+
+void GuestTextures::UpscaleWorker() {
+  rex::thread::set_current_thread_name("NXRUpscale");
+  for (;;) {
+    UpscaleJob job;
+    {
+      std::unique_lock lock(upscale_mutex_);
+      upscale_working_ = false;
+      upscale_cv_.wait(lock, [this] { return upscale_stop_ || !upscale_jobs_.empty(); });
+      if (upscale_stop_) return;
+      job = std::move(upscale_jobs_.front());
+      upscale_jobs_.erase(upscale_jobs_.begin());
+      upscale_working_ = true;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    UpscaleResult result;
+    const uint8_t* guest = job.guest.data();
+    switch (job.kind) {
+      case UpscaleJob::kFont:
+        if (TextureUpscaleFn f = g_texture_upscaler.load(std::memory_order_acquire))
+          result.ok = f(job.width, job.height, guest, result.pixels, result.scale);
+        break;
+      case UpscaleJob::kImage:
+        if (TextureUpscaleImageFn f = g_texture_upscaler_image.load(std::memory_order_acquire))
+          result.ok = f(job.width, job.height, job.format, job.tiled, guest, result.pixels, result.scale);
+        break;
+      case UpscaleJob::kRgba:
+        if (TextureUpscaleRgbaFn f = g_texture_upscaler_rgba.load(std::memory_order_acquire))
+          result.ok = f(job.width, job.height, guest, result.pixels, result.scale);
+        break;
+    }
+    if (diag::LinesOn())
+      REXLOG_INFO("[native_x_renderer] upscaler's worker: a {}x{} {} enlarged {} in {:.1f} ms", job.width, job.height,
+                  job.kind == UpscaleJob::kFont ? "font" : job.kind == UpscaleJob::kImage ? "picture" : "atlas",
+                  result.ok ? "" : "(not taken)", diag::MsSince(start));
+    {
+      std::lock_guard lock(upscale_mutex_);
+      upscale_done_[job.key] = std::move(result);
+    }
+    upscale_generation_.fetch_add(1, std::memory_order_acq_rel);
+  }
+}
+
+// On the renderer's thread at each draw's request: once every enlargement asked for is done, the patcher's atlases left
+// without their copy are offered again (RepatchTextures: PatchHd then finds their enlargement waiting).
+void GuestTextures::ServeUpscales() {
+  {
+    // Enlargements never taken (their texture gone before the worker finished): not kept past a few dozen.
+    std::lock_guard lock(upscale_mutex_);
+    if (upscale_done_.size() > 32 && !upscale_working_ && upscale_jobs_.empty()) {
+      upscale_done_.clear();
+      upscale_queued_.clear();
+    }
+  }
+  if (!upscale_patched_waiting_) return;
+  {
+    std::lock_guard lock(upscale_mutex_);
+    if (upscale_working_ || !upscale_jobs_.empty()) return;
+  }
+  upscale_patched_waiting_ = 0;
+  RepatchTextures("the sharper copies, enlarged on a worker");
 }
 
 bool GuestTextures::Initialize() {
@@ -555,6 +669,7 @@ void GuestTextures::RequestTextures(uint32_t used_texture_mask) {
     }
   }
   ServePrepared();
+  ServeUpscales();  // win-0486
   // Marking all 32 written computed every used binding again in every draw (BindingInfoFromFetchConstant, the
   // host format's swizzle): about 5 % of the renderer thread in Kameo's first level (D83).
   const uint32_t* fetch_constants = &GetRegisterFile()[rg::XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0];
@@ -607,6 +722,14 @@ ITextureView* GuestTextures::GetView(uint32_t fetch_constant, xenos::FetchOpDime
   // unsigned view there turned negative values into large positive ones: Kameo's smoke distortion map (8_8, signed)
   // jumped from -0.01 to +1.0 across its zero crossings.
   if (is_signed && texture->signed_view()) return texture->signed_view();
+  // win-0486: a copy not made at its load because it was not drawn then, now that it is (the patcher's own atlases
+  // get theirs when RepatchTextures offers them again).
+  // With the worker (native_x_renderer_upscale_async), tried again only once it has finished another enlargement.
+  if (texture->hd_deferred && !is_signed && g_upscaled_on.load(std::memory_order_relaxed) &&
+      texture->hd_retry_gen != upscale_generation_.load(std::memory_order_acquire)) {
+    texture->hd_deferred = false;
+    if (!texture->hd_patched && !patched_.count(texture)) texture->hd_view = HdView(*texture);
+  }
   if (texture->hd_view && !is_signed &&
       (texture->hd_own ? g_upscaled_on.load(std::memory_order_relaxed) : REXCVAR_GET(native_x_renderer_hd_textures)))
     return texture->hd_view;
@@ -620,16 +743,24 @@ ITextureView* GuestTextures::GetView(uint32_t fetch_constant, xenos::FetchOpDime
 ITextureView* GuestTextures::HdView(HostTexture& host_texture) {
   const auto made_start = std::chrono::steady_clock::now();
   host_texture.hd_own = false;
-  if (TextureUpscaleFn upscale = g_texture_upscaler.load(std::memory_order_acquire)) {
-    if (ITextureView* view = Upscaled(host_texture, upscale)) {
-      host_texture.hd_own = true;
-      return view;
+  host_texture.hd_deferred = false;
+  if (!UpscaleNow()) {
+    // win-0486: not drawn now: the copy is made at a draw once it is (GetView).
+    host_texture.hd_deferred = g_texture_upscaler.load(std::memory_order_acquire) ||
+                               g_texture_upscaler_image.load(std::memory_order_acquire);
+    host_texture.hd_retry_gen = UINT32_MAX;  // tried at its first draw once drawn (whatever the worker did)
+  } else {
+    if (TextureUpscaleFn upscale = g_texture_upscaler.load(std::memory_order_acquire)) {
+      if (ITextureView* view = Upscaled(host_texture, upscale)) {
+        host_texture.hd_own = true;
+        return view;
+      }
     }
-  }
-  if (TextureUpscaleImageFn upscale = g_texture_upscaler_image.load(std::memory_order_acquire)) {
-    if (ITextureView* view = UpscaledImage(host_texture, upscale)) {
-      host_texture.hd_own = true;
-      return view;
+    if (TextureUpscaleImageFn upscale = g_texture_upscaler_image.load(std::memory_order_acquire)) {
+      if (ITextureView* view = UpscaledImage(host_texture, upscale)) {
+        host_texture.hd_own = true;
+        return view;
+      }
     }
   }
   if (!REXCVAR_GET(native_x_renderer_hd_textures)) return nullptr;
@@ -730,7 +861,22 @@ ITextureView* GuestTextures::Upscaled(HostTexture& host_texture, TextureUpscaleF
     RefCntAutoPtr<ITexture> texture;
     std::vector<uint8_t> out;
     uint32_t scale = 0;
-    if (upscale(w, h, guest, out, scale) && scale >= 2 && scale <= 8 &&
+    bool enlarged = false;
+    if (UpscaleAsync()) {  // win-0486: enlarged on the worker; drawn as the game's until it is done
+      UpscaleResult r;
+      if (!TakeUpscale(content, r)) {
+        UpscaleJob job;
+        job.kind = UpscaleJob::kFont, job.key = content, job.width = w, job.height = h;
+        job.guest.assign(guest, guest + host_texture.GetGuestBaseSize());
+        host_texture.hd_deferred = true, host_texture.hd_retry_gen = upscale_generation_.load(std::memory_order_acquire);
+        QueueUpscale(std::move(job));
+        return nullptr;
+      }
+      enlarged = r.ok, out = std::move(r.pixels), scale = r.scale;
+    } else {
+      enlarged = upscale(w, h, guest, out, scale);
+    }
+    if (enlarged && scale >= 2 && scale <= 8 &&
         out.size() == size_t(w) * scale * size_t(h) * scale) {
       TextureDesc desc;
       desc.Name = "NativeXRenderer upscaled texture";
@@ -776,7 +922,23 @@ ITextureView* GuestTextures::UpscaledImage(HostTexture& host_texture, TextureUps
     RefCntAutoPtr<ITexture> texture;
     std::vector<uint8_t> rgba;
     uint32_t scale = 0;
-    if (upscale(w, h, format, bool(key.tiled), guest, rgba, scale) && scale >= 2 && scale <= 8 &&
+    bool enlarged = false;
+    if (UpscaleAsync()) {  // win-0486: enlarged on the worker; drawn as the game's until it is done
+      UpscaleResult r;
+      if (!TakeUpscale(content, r)) {
+        UpscaleJob job;
+        job.kind = UpscaleJob::kImage, job.key = content, job.width = w, job.height = h, job.format = format;
+        job.tiled = bool(key.tiled);
+        job.guest.assign(guest, guest + std::max<uint64_t>(bytes, host_texture.GetGuestBaseSize()));
+        host_texture.hd_deferred = true, host_texture.hd_retry_gen = upscale_generation_.load(std::memory_order_acquire);
+        QueueUpscale(std::move(job));
+        return nullptr;
+      }
+      enlarged = r.ok, rgba = std::move(r.pixels), scale = r.scale;
+    } else {
+      enlarged = upscale(w, h, format, bool(key.tiled), guest, rgba, scale);
+    }
+    if (enlarged && scale >= 2 && scale <= 8 &&
         rgba.size() == size_t(w) * scale * size_t(h) * scale * 4) {
       // The host holds a guest 8_8_8_8 texture's words byte swapped (B, G, R, A) and the draws' swizzle is for that
       // (as for an HD pack's); a DXT texture's as R, G, B, A.
@@ -1279,8 +1441,29 @@ void GuestTextures::PatchHd(HostTexture& host_texture, bool again, uint64_t pict
     scale = e->hd_width / w;
     if (!pack->Read(*e, base) || base.size() < size_t(e->hd_width) * e->hd_height * 4) return none();
   } else if (TextureUpscaleRgbaFn upscale = g_texture_upscaler_rgba.load(std::memory_order_acquire)) {
-    // D200: no picture in the pack: the upscaler's.
-    if (!upscale(w, h, guest, base, scale) || scale < 2 || scale > 8 || base.size() != size_t(w) * scale * h * scale * 4)
+    // D200: no picture in the pack: the upscaler's. win-0486: only while it is drawn (offered again, RepatchTextures,
+    // when the option turns it on).
+    if (!UpscaleNow()) return none();
+    bool enlarged = false;
+    if (UpscaleAsync()) {
+      // win-0486: enlarged on the worker; until then the game's own atlas (with the patcher's pictures at its size) is
+      // drawn, and the atlas is offered again once the worker is done (ServeUpscales).
+      const size_t bytes = std::max<size_t>(size_t(w) * h * 4, host_texture.GetGuestBaseSize());
+      const uint64_t base_key = XXH3_64bits(guest, bytes) ^ (uint64_t(w) << 32) ^ (uint64_t(h) << 16) ^ 0x52474241ull;
+      UpscaleResult r;
+      if (!TakeUpscale(base_key, r)) {
+        UpscaleJob job;
+        job.kind = UpscaleJob::kRgba, job.key = base_key, job.width = w, job.height = h;
+        job.guest.assign(guest, guest + bytes);
+        QueueUpscale(std::move(job));
+        ++upscale_patched_waiting_;
+        return none();
+      }
+      enlarged = r.ok, base = std::move(r.pixels), scale = r.scale;
+    } else {
+      enlarged = upscale(w, h, guest, base, scale);
+    }
+    if (!enlarged || scale < 2 || scale > 8 || base.size() != size_t(w) * scale * h * scale * 4)
       return none();
   } else {
     return none();
@@ -1358,8 +1541,9 @@ void GuestTextures::ServePrepared() {
     variants = g_prepare_variants;
   }
   if (variants.empty() || !g_texture_patcher.load(std::memory_order_acquire)) return;
-  // Only where an HD picture is made (at the game's size the patcher's call is quick on this thread anyway).
-  if (!g_texture_upscaler_rgba.load(std::memory_order_acquire) &&
+  // Only where an HD picture is made (at the game's size the patcher's call is quick on this thread anyway); the
+  // upscaler's only while its copies are drawn (win-0486).
+  if (!(g_texture_upscaler_rgba.load(std::memory_order_acquire) && UpscaleNow()) &&
       !(REXCVAR_GET(native_x_renderer_hd_textures) && HdPackOpen()))
     return;
   std::vector<PrepareJob> jobs;
@@ -1398,7 +1582,7 @@ void GuestTextures::MakePrepared(std::vector<PrepareJob> jobs, std::vector<uint3
                                  std::unordered_set<uint64_t> known) {
   const auto start = std::chrono::steady_clock::now();
   TexturePatchFn patch = g_texture_patcher.load(std::memory_order_acquire);
-  TextureUpscaleRgbaFn upscale = g_texture_upscaler_rgba.load(std::memory_order_acquire);
+  TextureUpscaleRgbaFn upscale = UpscaleNow() ? g_texture_upscaler_rgba.load(std::memory_order_acquire) : nullptr;
   HdPack* pack = REXCVAR_GET(native_x_renderer_hd_textures) ? HdPackOpen() : nullptr;
   size_t offered = 0, made = 0;
   for (const PrepareJob& job : jobs) {
