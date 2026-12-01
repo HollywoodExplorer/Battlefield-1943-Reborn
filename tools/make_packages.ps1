@@ -11,8 +11,9 @@
 #   summed; a running server manager updates itself from the server's zip (Windows) or plain archive (Linux).
 # from the release build (bf\out\build\bf-relwithdebinfo), with the licences of everything in them. No game file goes
 # in: players and hosts bring their own copy, installed once by the first start's setup (or the server's window). Nothing is uploaded: the release itself is made by hand on GitHub (reborn\docs\RELEASES.md).
-# Usage: powershell -File tools\make_packages.ps1 -Version 0.1.0 -OnlineHost <address> (the main backend: the official one, or 127.0.0.1 for local tests)
-param([Parameter(Mandatory = $true)][string]$Version, [string]$Preset = "bf-relwithdebinfo",
+# Usage: powershell -File tools\make_packages.ps1 [-Version 0.1.0] -OnlineHost <address> (the main backend: the official one, or 127.0.0.1 for local tests)
+param([string]$Version = "",  # bf\VERSION's when not given
+      [string]$Preset = "bf-relwithdebinfo",
       [Parameter(Mandatory = $true)][string]$OnlineHost,  # the main backend (the official servers' address or name; no default: 0.1.5 and 0.1.6 went out pointing at 127.0.0.1)
       [switch]$Official,  # also the private official server package (TekRantGaming only; never uploaded)
       [string]$AppImage = "",  # the Linux AppImage this version built (WSL, tools\linux\build_appimage.sh): a release file
@@ -24,6 +25,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root "bf\out\build\$Preset"
 $nxr = Join-Path $root "bf\third_party\native-x-renderer"
 $sdk = Join-Path $root "sdk\src-bf"
+if (-not $Version) { $Version = (Get-Content (Join-Path $root "bf\VERSION") -TotalCount 1).Trim() }
 $out = Join-Path $root "runs\release\$Version"
 if (Test-Path $out) { throw "release folder exists: $out" }
 # The program's own version (CMake's BF_VERSION, what BfVersion() says) must be the release's exactly: the updater

@@ -327,9 +327,16 @@ if(BF_DEV_TOOLS)
     target_include_directories(bf1943 PRIVATE "${BF_SDK_SOURCE_DIR}/thirdparty/renderdoc")
 endif()
 
-# bf1943.exe's file details (src/bf1943_version.rc.in): the release's version, set for a package build
-# (tools/make_packages.ps1 checks it).
-set(BF_VERSION "0.1.11" CACHE STRING "The release version in bf1943.exe's file details (major.minor.patch)")
+# The release's version (BfVersion(), bf1943.exe's file details from src/bf1943_version.rc.in; tools/make_packages.ps1
+# checks it): bf/VERSION's, on every platform. -DBF_VERSION=<version> still overrides it for that build folder; a
+# folder that took the file's version follows the file when it changes.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" BF_VERSION_FILE LIMIT_COUNT 1)
+string(STRIP "${BF_VERSION_FILE}" BF_VERSION_FILE)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+if(NOT DEFINED BF_VERSION OR BF_VERSION STREQUAL "${BF_VERSION_FROM_FILE}" OR BF_VERSION STREQUAL "0.1.11")
+    set(BF_VERSION "${BF_VERSION_FILE}" CACHE STRING "The release version (major.minor.patch[.hotfix]); bf/VERSION's by default" FORCE)
+endif()
+set(BF_VERSION_FROM_FILE "${BF_VERSION_FILE}" CACHE INTERNAL "bf/VERSION when BF_VERSION was last taken from it")
 if(WIN32)
     enable_language(RC)
     string(REGEX MATCH "^([0-9]+)[.]([0-9]+)[.]([0-9]+)" _bf_version_match "${BF_VERSION}")

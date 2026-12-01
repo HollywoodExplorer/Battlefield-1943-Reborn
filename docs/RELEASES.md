@@ -19,7 +19,8 @@ stay as they are, no other file's name may contain them, and the program's own v
 ## Before a release goes up
 
 1. Built from a clean commit with the release preset (RelWithDebInfo) at the release's version
-   (`cmake -DBF_VERSION=<version>`), for Windows and for Linux.
+   (`bf/VERSION`, which every platform's build reads; `cmake -DBF_VERSION=<version>` overrides it), for Windows and
+   for Linux.
 2. `make_packages.ps1` ends with `tools\check_package.ps1`, which refuses the release unless the player zip equals its
    `bf-files.txt`, the file names and `SHA256SUMS.txt` are right for the updaters, the required files are there and
    nothing stale is. No zip holds any game file (the packaging scripts refuse anything that looks like one).

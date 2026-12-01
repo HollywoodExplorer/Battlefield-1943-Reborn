@@ -100,9 +100,9 @@ build_game() {
        -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DBF_DEV_TOOLS="${BF_DEV_TOOLS:-OFF}" "${GAME_FLAGS[@]}") > "$BASE/game-configure.log" 2>&1 ||
       { tail -40 "$BASE/game-configure.log"; exit 1; }
   fi
-  # The release's version (BfVersion(): the pipeline sharing, the updater's comparison), as the Windows package's.
-  # Tracy (the SDK's profiler, on by default; it listens on the network) is never in a player's build.
-  cmake "$B" -DBF_VERSION="${BF_VERSION:-0.1.33-preview}" -DBF_DEV_TOOLS="${BF_DEV_TOOLS:-OFF}" -DBF_NIGHT_OPS="${BF_NIGHT_OPS:-ON}" \
+  # The release's version (BfVersion(): the pipeline sharing, the updater's comparison): bf/VERSION's, unless BF_VERSION
+  # is set. Tracy (the SDK's profiler, on by default; it listens on the network) is never in a player's build.
+  cmake "$B" ${BF_VERSION:+-DBF_VERSION="$BF_VERSION"} -DBF_DEV_TOOLS="${BF_DEV_TOOLS:-OFF}" -DBF_NIGHT_OPS="${BF_NIGHT_OPS:-ON}" \
     -DREXGLUE_ENABLE_TRACY="${BF_TRACY:-OFF}" >> "$BASE/game-configure.log" 2>&1 ||
     { tail -20 "$BASE/game-configure.log"; exit 1; }
   step "game build ($JOBS jobs)"
