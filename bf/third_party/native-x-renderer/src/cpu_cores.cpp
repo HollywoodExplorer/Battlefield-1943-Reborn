@@ -109,6 +109,8 @@ uint32_t AvailableProcessors() {
   DWORD_PTR process = 0, system = 0;
   if (GetProcessAffinityMask(GetCurrentProcess(), &process, &system))
     for (; process; process &= process - 1) ++n;
+#elif defined(__APPLE__)
+  // macOS has no affinity masks: every processor the system has (hardware_concurrency, below).
 #else
   cpu_set_t set;
   if (sched_getaffinity(0, sizeof(set), &set) == 0) n = uint32_t(CPU_COUNT(&set));
