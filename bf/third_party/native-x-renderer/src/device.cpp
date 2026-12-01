@@ -636,6 +636,9 @@ bool Device::CreateSwapChain() {
   swap_chain_desc.DepthBufferFormat = TEX_FORMAT_UNKNOWN;
   swap_chain_desc.BufferCount = 3;
   if (std::getenv("NXR_FRAME_DUMP")) swap_chain_desc.Usage |= SWAP_CHAIN_USAGE_COPY_SOURCE;  // DumpFrame
+#if defined(__APPLE__)
+  swap_chain_desc.Usage |= SWAP_CHAIN_USAGE_COPY_SOURCE;  // TakeShot (F12)
+#endif
 #ifdef _WIN32
   Win32NativeWindow window{static_cast<HWND>(window_)};
 #elif defined(__APPLE__)
@@ -2033,6 +2036,9 @@ double Device::Present(double* submit_ms) {
   }
   try {
     DumpFrame();
+#if defined(__APPLE__)
+    TakeShot();
+#endif
     // V-Sync off: the game paces itself (above). After a swap chain failure, on (issue 26, RebuildSwapChain).
     swap_chain_->Present(vsync_fallback_ ? 1 : 0);
   } catch (const std::exception& e) {
@@ -2266,6 +2272,39 @@ void Device::DumpFrame() {
   }
   if (++dumped == config.frames) REXLOG_INFO("[native_x_renderer] frame dump: {} frames in {}", dumped, config.dir);
 }
+
+#if defined(__APPLE__)
+// F12 on macOS (bf report.cpp TakeScreenshot): the frame being presented, given once to the sink as 8-bit rows (the
+// back buffer read as DumpFrame reads it: one wait for the GPU, on that frame only). Windows copies the window instead.
+using ShotSink = void (*)(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool bgra);
+std::atomic<ShotSink> g_shot_sink{nullptr};
+void Device::TakeShot() {
+  const ShotSink sink = g_shot_sink.exchange(nullptr);
+  if (!sink) return;
+  ITextureView* view = swap_chain_->GetCurrentBackBufferRTV();
+  ITexture* back = view ? view->GetTexture() : nullptr;
+  if (!back) return sink(nullptr, 0, 0, 0, false);
+  const TextureDesc& desc = back->GetDesc();
+  TextureDesc staging = desc;
+  staging.Name = "NativeXRenderer screenshot";
+  staging.Usage = USAGE_STAGING;
+  staging.BindFlags = BIND_NONE;
+  staging.CPUAccessFlags = CPU_ACCESS_READ;
+  staging.MiscFlags = MISC_TEXTURE_FLAG_NONE;
+  RefCntAutoPtr<ITexture> texture;
+  device_->CreateTexture(staging, nullptr, &texture);
+  if (!texture) return sink(nullptr, 0, 0, 0, false);
+  CopyTextureAttribs copy(back, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, texture,
+                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context_->CopyTexture(copy);
+  context_->WaitForIdle();
+  MappedTextureSubresource mapped;
+  context_->MapTextureSubresource(texture, 0, 0, MAP_READ, MAP_FLAG_NONE, nullptr, mapped);
+  const bool bgra = desc.Format == TEX_FORMAT_BGRA8_UNORM || desc.Format == TEX_FORMAT_BGRA8_UNORM_SRGB;
+  sink(static_cast<const uint8_t*>(mapped.pData), desc.Width, desc.Height, uint32_t(mapped.Stride), bgra);
+  if (mapped.pData) context_->UnmapTextureSubresource(texture, 0, 0);
+}
+#endif
 
 double Device::FinishHiddenFrame() {
   context_->EnqueueSignal(frame_fence_, ++frame_);

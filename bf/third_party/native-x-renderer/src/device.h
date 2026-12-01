@@ -119,6 +119,9 @@ class Device {
   double WaitForFramesInFlight();
   // NXR_FRAME_DUMP (a diagnosis aid): the frame about to be presented, written to a file.
   void DumpFrame();
+#if defined(__APPLE__)
+  void TakeShot();  // F12 (g_shot_sink)
+#endif
   Diligent::RefCntAutoPtr<Diligent::ITexture> dump_staging_;
   struct StageCopy {
     std::string tag;

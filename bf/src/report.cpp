@@ -22,6 +22,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -1550,8 +1551,71 @@ BOOL CALLBACK FindOwnWindow(HWND h, LPARAM p) {
 }  // namespace
 #endif
 
+#if defined(_WIN32) || defined(__APPLE__)
+namespace {
+// The shot as a JPEG in <user dir>/screenshots: 1280 wide at most (a box filter), the 20 newest kept. `src` is 32-bit
+// pixels, `pitch` bytes a row, BGRA or RGBA.
+bool SaveShot(const fs::path& user_dir, const uint8_t* src, int w, int h, size_t pitch, bool bgra) {
+  if (!src || w <= 0 || h <= 0) return false;
+  const int step = std::max(1, (w + 1279) / 1280);
+  const int ow = w / step, oh = h / step;
+  const int r = bgra ? 2 : 0, b = bgra ? 0 : 2;
+  std::vector<uint8_t> rgb(size_t(ow) * oh * 3);
+  for (int y = 0; y < oh; ++y)
+    for (int x = 0; x < ow; ++x) {
+      uint32_t sum[3] = {};
+      for (int yy = 0; yy < step; ++yy)
+        for (int xx = 0; xx < step; ++xx) {
+          const uint8_t* p = src + size_t(y * step + yy) * pitch + size_t(x * step + xx) * 4;
+          sum[0] += p[r], sum[1] += p[1], sum[2] += p[b];
+        }
+      uint8_t* o = &rgb[(size_t(y) * ow + x) * 3];
+      for (int k = 0; k < 3; ++k) o[k] = uint8_t(sum[k] / uint32_t(step * step));
+    }
+  std::string jpg;
+  stbi_write_jpg_to_func([](void* ctx, void* data, int size) { static_cast<std::string*>(ctx)->append(static_cast<char*>(data), size_t(size)); },
+                         &jpg, ow, oh, 3, rgb.data(), 85);
+  if (jpg.empty()) return false;
+  std::error_code ec;
+  const fs::path dir = user_dir / "screenshots";
+  fs::create_directories(dir, ec);
+  const fs::path file = dir / ("shot-" + Stamp() + ".jpg");
+  WriteFile(file, jpg);
+  std::vector<std::pair<fs::file_time_type, fs::path>> all;
+  for (const auto& e : fs::directory_iterator(dir, ec))
+    if (e.path().filename().string().rfind("shot-", 0) == 0) all.push_back({e.last_write_time(ec), e.path()});
+  std::sort(all.begin(), all.end());
+  for (size_t i = 0; i + 20 < all.size(); ++i) fs::remove(all[i].second, ec);
+  REXLOG_INFO("BF report: screenshot {} ({} x {}, {} KB)", file.filename().string(), ow, oh, jpg.size() / 1024);
+  return true;
+}
+}  // namespace
+#endif
+
+#if defined(__APPLE__)
+}  // namespace bf1943::report
+namespace native_x_renderer {
+// device.cpp TakeShot: the next presented frame goes once to this function (on the render thread).
+using ShotSink = void (*)(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool bgra);
+extern std::atomic<ShotSink> g_shot_sink;
+}  // namespace native_x_renderer
+namespace bf1943::report {
+namespace {
+fs::path g_shot_dir;
+void ShotTaken(const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t pitch, bool bgra) {
+  if (!SaveShot(g_shot_dir, pixels, int(width), int(height), pitch, bgra))
+    REXLOG_WARN("BF report: the screenshot could not be saved");
+}
+}  // namespace
+#endif
+
 bool TakeScreenshot(const fs::path& user_dir) {
-#if defined(_WIN32)
+#if defined(__APPLE__)
+  // macOS: the renderer copies the frame it presents next (no screen recording permission needed). True once asked.
+  g_shot_dir = user_dir;
+  native_x_renderer::g_shot_sink.store(ShotTaken);
+  return true;
+#elif defined(_WIN32)
   // The game's window as the test harness and bf_list_shot.cpp copy it (PrintWindow sees this renderer's swap chain).
   FindWindowData fw{GetCurrentProcessId(), nullptr, 0};
   EnumWindows(FindOwnWindow, reinterpret_cast<LPARAM>(&fw));
@@ -1567,51 +1631,17 @@ bool TakeScreenshot(const fs::path& user_dir) {
   bi.bmiHeader.biWidth = w, bi.bmiHeader.biHeight = -h, bi.bmiHeader.biPlanes = 1, bi.bmiHeader.biBitCount = 32;
   void* bits = nullptr;
   HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-  std::vector<uint8_t> rgb;
-  int ow = w, oh = h;
+  bool saved = false;
   if (bmp && bits) {
     HGDIOBJ old = SelectObject(mem, bmp);
-    if (PrintWindow(fw.best, mem, 3)) {  // PW_CLIENTONLY | PW_RENDERFULLCONTENT
-      // 1280 wide at most (a box filter), BGRA to RGB.
-      const int step = std::max(1, (w + 1279) / 1280);
-      ow = w / step, oh = h / step;
-      rgb.resize(size_t(ow) * oh * 3);
-      const auto* src = static_cast<const uint8_t*>(bits);
-      for (int y = 0; y < oh; ++y)
-        for (int x = 0; x < ow; ++x) {
-          uint32_t sum[3] = {};
-          for (int yy = 0; yy < step; ++yy)
-            for (int xx = 0; xx < step; ++xx) {
-              const uint8_t* p = src + (size_t(y * step + yy) * w + size_t(x * step + xx)) * 4;
-              sum[0] += p[2], sum[1] += p[1], sum[2] += p[0];
-            }
-          uint8_t* o = &rgb[(size_t(y) * ow + x) * 3];
-          for (int k = 0; k < 3; ++k) o[k] = uint8_t(sum[k] / uint32_t(step * step));
-        }
-    }
+    if (PrintWindow(fw.best, mem, 3))  // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+      saved = SaveShot(user_dir, static_cast<const uint8_t*>(bits), w, h, size_t(w) * 4, true);
     SelectObject(mem, old);
   }
   if (bmp) DeleteObject(bmp);
   DeleteDC(mem);
   ReleaseDC(nullptr, screen);
-  if (rgb.empty()) return false;
-  std::string jpg;
-  stbi_write_jpg_to_func([](void* ctx, void* data, int size) { static_cast<std::string*>(ctx)->append(static_cast<char*>(data), size_t(size)); },
-                         &jpg, ow, oh, 3, rgb.data(), 85);
-  if (jpg.empty()) return false;
-  std::error_code ec;
-  const fs::path dir = user_dir / "screenshots";
-  fs::create_directories(dir, ec);
-  const fs::path file = dir / ("shot-" + Stamp() + ".jpg");
-  WriteFile(file, jpg);
-  // The 20 newest kept.
-  std::vector<std::pair<fs::file_time_type, fs::path>> all;
-  for (const auto& e : fs::directory_iterator(dir, ec))
-    if (e.path().filename().string().rfind("shot-", 0) == 0) all.push_back({e.last_write_time(ec), e.path()});
-  std::sort(all.begin(), all.end());
-  for (size_t i = 0; i + 20 < all.size(); ++i) fs::remove(all[i].second, ec);
-  REXLOG_INFO("BF report: screenshot {} ({} x {}, {} KB)", file.filename().string(), ow, oh, jpg.size() / 1024);
-  return true;
+  return saved;
 #else
   (void)user_dir;
   return false;
