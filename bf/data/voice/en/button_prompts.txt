@@ -1,0 +1,1 @@
+Here you can choose which button prompts you see in the game. We recommend leaving this on Automatic, and the game will match whatever you're playing with. But if you'd rather see PlayStation buttons while using an Xbox controller, you can do that too. And like everything else, you can change this any time from the settings in the main menu.

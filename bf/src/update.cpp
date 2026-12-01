@@ -28,6 +28,7 @@ extern char** environ;
 #include <rex/logging.h>
 
 #include "http.h"
+#include "lang.h"
 #include "update_files.h"
 
 // The releases' feed: the public release repository's releases/latest (0.1.x asked for TekRantGaming/BF1943-Reborn,
@@ -44,16 +45,18 @@ std::filesystem::path ExecutableDir();  // shader_prep.cpp
 namespace bf1943::update {
 namespace {
 
-// Player facing messages (the launcher's update page and its Home row).
-constexpr const char* kCouldNotCheck = "Could not check for updates.";
+// Player facing messages (the launcher's update page and its Home row). Kept in English (logged; the menu compares
+// kUpToDate) and translated (TR) where they are put into g_status.message.
+constexpr const char* kCouldNotCheck = N_("Could not check for updates.");
 constexpr const char* kUpToDate = "Up to date";
-constexpr const char* kFromRecompLauncher = "Updates come from RecompLauncher.";
-constexpr const char* kDownloadFailed = "The download failed. Check your internet connection; it tries again later.";
-constexpr const char* kDamaged = "The download did not pass its check, so nothing was changed.";
+constexpr const char* kFromRecompLauncher = N_("Updates come from RecompLauncher.");
+constexpr const char* kDownloadFailed =
+    N_("The download failed. Check your internet connection; it tries again later.");
+constexpr const char* kDamaged = N_("The download did not pass its check, so nothing was changed.");
 #if defined(_WIN32)
-constexpr const char* kUnpackFailed = "Could not unpack the update.";
-constexpr const char* kNoProgram = "The update did not contain the game's program.";
-constexpr const char* kListDamaged = "The update's file list is damaged, so nothing was changed.";
+constexpr const char* kUnpackFailed = N_("Could not unpack the update.");
+constexpr const char* kNoProgram = N_("The update did not contain the game's program.");
+constexpr const char* kListDamaged = N_("The update's file list is damaged, so nothing was changed.");
 #endif
 
 Status g_status;
@@ -263,19 +266,31 @@ Log LogTo(const char* what) {
   return [what](const std::string& line) { REXLOG_INFO("BF {}: {}", what, line); };
 }
 
-std::string InstallMessage(const InstallResult& r) {
+// `shown`: in the player's language (the update page), else English (the log).
+std::string InstallMessage(const InstallResult& r, bool shown) {
   switch (r.outcome) {
     case Outcome::kOk: return {};
-    case Outcome::kNoSource: return kDamaged;
+    case Outcome::kNoSource: return shown ? TR(kDamaged) : kDamaged;
     case Outcome::kWrite:
+      if (shown)
+        return r.error.empty() ? TRF("Could not write {} into the game's folder, so nothing was changed. If your "
+                                     "antivirus blocked it, allow the game's folder and try again.",
+                                     r.path)
+                               : TRF("Could not write {} ({}) into the game's folder, so nothing was changed. If your "
+                                     "antivirus blocked it, allow the game's folder and try again.",
+                                     r.path, r.error);
       return "Could not write " + r.path + (r.error.empty() ? "" : " (" + r.error + ")") +
              " into the game's folder, so nothing was changed. If your antivirus blocked it, allow the game's folder "
              "and try again.";
     case Outcome::kInUse:
+      if (shown)
+        return TRF("{} is in use by another program, so the update was undone and nothing was changed. Close it and "
+                   "try again.",
+                   r.path);
       return r.path + " is in use by another program, so the update was undone and nothing was changed. Close it and "
                       "try again.";
   }
-  return kDamaged;
+  return shown ? TR(kDamaged) : kDamaged;
 }
 #endif
 
@@ -300,14 +315,14 @@ void Check() {
   // update itself as well. Started any other way, as before.
   if (const char* rl = std::getenv("RECOMPLAUNCHER"); !dev && rl && std::strcmp(rl, "1") == 0) {
     REXLOG_INFO("BF update: started by RecompLauncher, which installs the updates: not looked for here");
-    return SetState(State::kNone, kFromRecompLauncher);
+    return SetState(State::kNone, TR(kFromRecompLauncher));
   }
 #if !defined(_WIN32)
   // The AppImage replaces itself; a program started some other way (a developer's build) has nothing to replace.
   const char* appimage = std::getenv("APPIMAGE");
   if (!appimage || !*appimage) {
     REXLOG_INFO("BF update: not started from an AppImage: updates are not looked for");
-    return SetState(State::kNone, "Not an AppImage");
+    return SetState(State::kNone, TR("Not an AppImage"));
   }
 #endif
   if (!dev) {
@@ -315,12 +330,12 @@ void Check() {
     std::vector<uint8_t> data;
     if (feed.empty() || !HttpGet(feed, data, nullptr, nullptr, 20000)) {
       REXLOG_INFO("BF update: no answer from {}", feed);
-      return SetState(State::kNone, kCouldNotCheck);
+      return SetState(State::kNone, TR(kCouldNotCheck));
     }
     if (!ParseOurs(std::string(data.begin(), data.end()), r)) {
       if (r.version.empty()) {
         REXLOG_WARN("BF update: {} gave no release", feed);
-        return SetState(State::kNone, kCouldNotCheck);
+        return SetState(State::kNone, TR(kCouldNotCheck));
       }
       // King Kong's lesson: a release without this platform's file is no update, not a failed check.
       REXLOG_INFO("BF update: v{} has no {} download: no update", r.version, kAssetTail);
@@ -347,7 +362,7 @@ void Check() {
   if (!FetchFile(r, dev, work / "update.zip", why) || !Unpack(work, root, why)) {
     std::error_code ec;
     fs::remove_all(work / "files", ec);  // a checked zip stays for the next try
-    return SetState(State::kFailed, why);
+    return SetState(State::kFailed, TR(why));
   }
   {
     std::lock_guard lock(g_status.mutex);
@@ -355,13 +370,13 @@ void Check() {
   }
 #else
   const fs::path file = WorkDir("update") / UrlFileName(r.url);
-  if (!FetchFile(r, dev, file, why)) return SetState(State::kFailed, why);
+  if (!FetchFile(r, dev, file, why)) return SetState(State::kFailed, TR(why));
   {
     std::lock_guard lock(g_status.mutex);
     g_ready = file;
   }
 #endif
-  SetState(State::kChecked, "Update ready: version " + r.version);
+  SetState(State::kChecked, TRF("Update ready: version {}", r.version));
 }
 
 void Install() {
@@ -386,7 +401,7 @@ void Install() {
     if (!list) {
       REXLOG_WARN("BF update: {}: {}", kFilesList, error);
       fs::remove_all(work, ec);
-      return SetState(State::kFailed, kListDamaged);
+      return SetState(State::kFailed, TR(kListDamaged));
     }
     std::vector<std::string> plan = MissingOrWrong(exe_dir, *list, keep, UINT64_MAX);
     plan.push_back(kFilesList);
@@ -413,24 +428,23 @@ void Install() {
   }
   if (result.outcome != Outcome::kOk) {
     fs::remove_all(work / "files", ec);  // the checked zip stays for a retry
-    const std::string message = InstallMessage(result);
-    REXLOG_WARN("BF update: {}", message);
-    return SetState(State::kFailed, message);
+    REXLOG_WARN("BF update: {}", InstallMessage(result, false));
+    return SetState(State::kFailed, InstallMessage(result, true));
   }
   fs::remove_all(work, ec);
 #else
   // The AppImage is one file: the checked download copied beside it (same disk, so the rename is one step), made
   // runnable, and renamed over it (allowed while it runs: this program keeps the old one open until it quits).
   const char* appimage = std::getenv("APPIMAGE");
-  if (!appimage || !*appimage) return SetState(State::kFailed, "Updates install themselves in the AppImage only.");
+  if (!appimage || !*appimage) return SetState(State::kFailed, TR("Updates install themselves in the AppImage only."));
   const fs::path target = appimage;
   fs::path tmp = target;
   tmp += ".new";
   if (!fs::copy_file(ready, tmp, fs::copy_options::overwrite_existing, ec)) {
     REXLOG_WARN("BF update: could not write {}: {}", Utf8(tmp), ec.message());
     fs::remove(tmp, ec);
-    return SetState(State::kFailed, "Could not save the update beside the AppImage, so nothing was changed. Is its "
-                                    "folder read only?");
+    return SetState(State::kFailed, TR("Could not save the update beside the AppImage, so nothing was changed. Is "
+                                       "its folder read only?"));
   }
   fs::permissions(tmp, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read |
                            fs::perms::others_exec, ec);
@@ -439,13 +453,14 @@ void Install() {
     REXLOG_WARN("BF update: could not rename {} over {}: {}", Utf8(tmp), Utf8(target), ec.message());
     std::error_code e;
     fs::remove(tmp, e);
-    return SetState(State::kFailed, "Could not replace the AppImage with the new version, so nothing was changed.");
+    return SetState(State::kFailed,
+                    TR("Could not replace the AppImage with the new version, so nothing was changed."));
   }
   fs::remove(ready, ec);
   setenv("BF_UPDATED_TO", version.c_str(), 1);  // a Flatpak's launcher notes the version it now starts (SpawnSelf)
 #endif
   REXLOG_INFO("BF update: v{} installed; restarting", version);
-  SetState(State::kInstalled, "Updated to version " + version + ". Restarting...");
+  SetState(State::kInstalled, TRF("Updated to version {}. Restarting...", version));
 }
 
 // The first start check (update.h; King Kong's FinishUpdate, task 370 E). Windows only: the AppImage is always whole.

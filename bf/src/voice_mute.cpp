@@ -32,6 +32,7 @@
 #include <rex/logging.h>
 
 #include "comms.h"
+#include "lang.h"
 #include "launcher_kit.h"
 #include "scoreboard_ping.h"
 #include "world_sync.h"
@@ -401,7 +402,7 @@ void DrawOverGame(ImGuiIO& io) {
       LayoutTable lt = t.clip;
       lt.bottom = bottom;
       layout.push_back(lt);
-      const char* word = "Ping";
+      const char* word = TR("Ping");
       const float cap = 11.0f * u, cx = right - ping::CellWidth(h) * 0.5f;
       const ImU32 ink = IM_COL32(30, 28, 22, 255);
       if (kit::GameFontReady(kit::GameFont::kListHeader)) {

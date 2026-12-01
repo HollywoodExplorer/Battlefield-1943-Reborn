@@ -18,6 +18,14 @@ its name, its map, its players, its region and its tick rate.
 - Windows 10, 11 or Windows Server, 64 bit. Nothing else to install: the download brings its own Python.
 - Your own copy of Battlefield 1943 for Xbox 360: its package file (the single file in `5841097E\000D0000` on your
   console's storage). It is installed once.
+- Upload: a server sends each player about 11 kB/s (20 updates a second, from 0.4.8.6), so a full 64 player server
+  needs about 6 Mbit/s of upload (32 players: about 3). If your connection's upload is short, set `"update_rate": 10`
+  in `server.json` (the game's own rate, about half the traffic; the other players' movement is less smooth).
+- Processor: the game's simulation runs on one thread, so one fast core per busy server; each bot costs about what a
+  player does. A server whose processor cannot keep its tick rate with its bots gives some up by itself (from 0.4.8.6):
+  when a tick takes over 85% of its time on average, bots leave at their next death, 4 at a time, and come back when
+  there is room again; the log says when (`BF bots: the tick's work ... bots at most now`). The game flag
+  `--bf_bots_tick_budget=0` (BF_SERVER_GAME_ARGS) turns this off.
 
 ## Set it up
 
@@ -38,6 +46,31 @@ servers.bat** ends everything. **Start servers (no window).bat** starts them wit
 starts its servers by itself. The page answers only on the PC itself, unless you set a password for it and allow
 other machines. On the PC itself it opens as it is. Through an SSH tunnel with no password set, sign in with the code
 that `manager.py code` (Linux: `bf1943-server code`) prints on the server.
+
+## Classic or Reborn Operations
+
+Each server is one of two kinds, the **Kind of server** choice in its settings (0.4.8.6):
+
+- **Classic**: the original game as it was in 2009, with the time of day and weather below.
+- **Reborn Operations**: the Reborn experience, its rounds played as **Night Ops** (18:30, a storm building as the
+  tickets fall) and **Daybreak** (06:10, just after sunrise, the same storm). Each round's map and time are dealt by
+  the server: a shuffled deck where every map is played at night and at dawn once before any repeats, never the same
+  map twice in a row and never more than two nights or two dawns in a row. A round nobody played goes back into the
+  deck. The time changes while the next map loads, so every player's game loads into the new round's light. Players
+  are told the round and the next one in the chat 15 seconds into each round, and the browser shows them both.
+  - **Night Ops rounds** and **Daybreak rounds**: untick one for a server of the other only.
+  - **Rotation**: Shuffled (the deck above), Night and dawn in turn (the maps shuffled), or the maps in your own order
+    with night and dawn in turn.
+  - **Coral Sea in its rounds**: off by default, as Coral Sea is air only and bots sit it out. A server never starts
+    on it then.
+
+A server set up as Night Ops or Daybreak before 0.4.8.6 is a Reborn Operations server of that time only: nothing to
+change. In the browser, players choose **Classic** or **Reborn Operations** before the list; on the **Reborn** tab
+the Reborn team's own servers are listed first, then the trusted community servers under their own line.
+
+The deck is kept in the server's `user\rotation_deck.txt`, so a restart carries on with it; each round's pair is in
+`user\rotation_event.txt` (server cvars `bf_rotation_times`, `bf_rotation_style`, `bf_rotation_skip`,
+`bf_rotation_unplayed_back`; `gmhost.py --event reborn_ops --times --event-file`).
 
 ## Time of day and weather
 
@@ -116,6 +149,10 @@ network are refused by the main backend before they reach your servers; your log
 Players' games are always on the newest release (the main backend lets no older one in), so keep your servers on it
 too. The manager looks for a new release by itself, tells the players on your servers with a countdown, installs it
 and starts the servers again. Your `server.json`, your game files and your logs stay.
+
+Until a server has updated, players on the new release cannot join it (from 0.4.8.6): the server browser marks it
+**NEEDS UPDATE**, Quick Play passes it by, and a player who picks it is told it has not updated yet and pointed to the
+official Reborn servers. It can be joined again as soon as it runs the new release.
 
 ## Ports
 

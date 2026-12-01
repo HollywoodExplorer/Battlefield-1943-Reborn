@@ -241,6 +241,48 @@ def outdated(version, platform=''):
     return bool(need) and (not version or is_newer(need, str(version)))
 
 
+# ---- Community servers that have not updated yet (TekRantGaming, 1 Dec 2026: at a release the official servers change
+# with the game, but a community host can take minutes, hours or days to install the new server package; a player on
+# the new game must not join one until it has, and is pointed to the official Reborn servers instead). Only where this
+# backend runs the build check (--check-servers: the official one), whose listed servers' versions are their packages'
+# verified ones; a LAN, private or test backend never blocks. Never an official server or a match hosted from a game
+# (Custom Match). The list's rows say each server's "version" and, for this player, "needs_update": true; "reserve"
+# answers such a server {"op": "server_outdated", "title", "message"} (a game from before this shows the words in its
+# notice pop-up). A server newer than the player's game is not refused here: the version gate sends that player to
+# update.
+SERVER_OUTDATED_TITLE = 'SERVER NOT UPDATED YET'
+SERVER_OUTDATED_TEXT = ("This community server has not updated to the new version yet, so you can't join it. Play on "
+                        "the official Reborn servers instead.")
+
+
+def reported_version(m):
+    """The version a registration says (the game's own host: "version"; a server package: its build report's), or None
+    when it says none (a package from before both)."""
+    if 'version' in m:
+        return str(m.get('version') or '')
+    build = m.get('build')
+    if isinstance(build, dict) and 'version' in build:
+        return str(build.get('version') or '')
+    return None
+
+
+def server_needs_update(g, yours, platform=''):
+    """True when game g is a community server older than the version a player's game of version `yours` plays: that
+    version, or the one players need (the newest release) when the player's game is newer still (a test build)."""
+    if g.get('TYPE') != 'G' or g.get('official') or not yours:
+        return False
+    if str(g.get('description', '')).startswith('[player host]'):  # a match hosted from a game (Custom Match)
+        return False
+    want = str(yours)
+    need = required_version(str(platform or ''))
+    if need and is_newer(want, need):
+        want = need
+    have = g.get('server_version', '')
+    # A server that says no version (a package from before version.txt) or an empty one cannot be told apart from an
+    # old one: out of date.
+    return not have or is_newer(want, have)
+
+
 def read_release(body):
     """A releases feed's answer (GitHub's releases/latest) as (version, platforms with a download)."""
     release = json.loads(body)
@@ -1549,7 +1591,9 @@ class Promoted:
     server still has to pass the build check: one that is hidden or blocked is never listed, promoted or not. A
     promoted server is listed with "official": true (every game puts it on the Reborn tab) and "promoted": true (a game
     since v0.4.7 marks it PROMOTED, never as run by TRG Studios); inside the backend it stays a community server: its
-    players' stats do not count, and the official network broadcasts do not go to it."""
+    players' stats do not count, and the official network broadcasts do not go to it. Since 1 Dec 2026 (0.4.8.6) a
+    promoted server is listed so only while it runs the Classic or Reborn Operations preset (world_preset,
+    Registry.refresh_promoted): customised, it is listed as a normal community server, its host still in the list."""
 
     def __init__(self, path, note):
         self.path, self.note = path, note
@@ -1743,6 +1787,13 @@ class Registry:
                mode: "classic" or "modern", the movement and aiming the server plays (default classic)
                night: true for a Night Ops server (its maps drawn at night in players' games; default false)
                daybreak: true for a Daybreak server (each round from sunrise, a storm building; default false)
+               event: "reborn_ops" for Reborn Operations (Night Ops and Daybreak rounds dealt by its rotation), with
+               "times" (["night", "dawn"] or one of them); night / daybreak then say the round now running, and its
+               "status" keeps them, with "next_time", up to date
+               custom_world, day_night, weather_system (1 Dec 2026): the server's world is customised (the host's own
+               time of day and weather) or Classic (the original game's, locked); see world_is_custom. A customised
+               server is listed as Reborn Operations ("event" "reborn_ops", "custom_world" true), never as Classic;
+               a "status" with custom_world true makes it one from then on (a Custom Match's host changing its world)
                the address: the one the registration came from (a loopback one: this backend's --theater-host);
                "address" [host, port] only from older packages and tests (SERVERS-PLAN.md section 6)
                listed false: not in the list, joined by Direct connect ("find") only
@@ -1857,6 +1908,9 @@ class Registry:
             if args and getattr(args, 'check_servers', '') else None
         # Promoted community servers (Promoted) and network broadcasts (gmhost.sign_network): both need official.key.
         self.promoted = Promoted(args.promoted_file, self.note) if args and getattr(args, 'promoted_file', '') else None
+        # A trusted host's servers listed as normal ones while customised, by (host key, address, port): a return to a
+        # preset is said in the log as trusted again (refresh_promoted).
+        self.trust_paused = {}
         trusted = gmhost.trusted_broadcast_keys(self.key) if self.key else []
         self.network = gmhost.NetworkCheck(trusted)
         self.admin = gmhost.NetworkCheck(trusted, per_minute=30)
@@ -1867,20 +1921,55 @@ class Registry:
 
     def refresh_promoted(self):
         """Each listed community server's promotion, from the promoted list as it is now (said in the log when it
-        changes)."""
+        changes). A trusted host's server is listed as trusted only while it runs one of the two presets, Classic or
+        Reborn Operations (world_preset; TekRantGaming, 1 Dec 2026): customised, it is a normal community server with
+        its approval kept, and on a preset again (a new registration: its host restarts with the new settings) it is
+        trusted again with nothing for us to do. The host is told each change ("trust"), so its manager can show it."""
         if not self.promoted:
             return
         self.promoted.reload()
         for gid, g in list(GAMES.items()):
             if g.get('TYPE') != 'G':
                 continue
-            now = bool(not g.get('official') and g.get('listed', True) and not g.get('hidden')
-                       and self.promoted.has(g.get('host_key', '')))
+            approved = bool(not g.get('official') and g.get('listed', True) and not g.get('hidden')
+                            and self.promoted.has(g.get('host_key', '')))
+            now = approved and bool(g.get('preset'))
+            paused = approved and not now
+            spot = (g.get('host_key', ''), g.get('from', ''), int(g.get('P', 0)))
             if now != bool(g.get('promoted')):
                 g['promoted'] = now
-                self.note('game %s "%s" %s' % (gid, g.get('N', ''), 'promoted: listed with the Reborn servers (host %s)'
-                                               % g.get('host_key', '')[:16] if now else
-                                               'no longer promoted: back with the community servers'))
+                if now and spot in self.trust_paused:
+                    self.trust_paused.pop(spot, None)
+                    self.note('game %s "%s" trusted again: back on the %s preset, listed with the Reborn servers as a '
+                              'Trusted Community Server (host %s)' % (gid, g.get('N', ''),
+                                                                      PRESET_NAMES.get(g.get('preset'), '?'),
+                                                                      g.get('host_key', '')[:16]))
+                elif now:
+                    self.note('game %s "%s" promoted: listed with the Reborn servers (host %s, %s preset)' % (
+                        gid, g.get('N', ''), g.get('host_key', '')[:16], PRESET_NAMES.get(g.get('preset'), '?')))
+                else:
+                    self.note('game %s "%s" no longer promoted: back with the community servers' % (gid, g.get('N', '')))
+            if paused != bool(g.get('trust_paused')):
+                g['trust_paused'] = paused
+                if paused:
+                    self.trust_paused[spot] = time.time()
+                    self.note("game %s \"%s\" is a trusted host's (host %s), but %s: listed as a normal community "
+                              'server until it runs the Classic or Reborn Operations preset again (its approval '
+                              'stays)' % (gid, g.get('N', ''), g.get('host_key', '')[:16],
+                                          g.get('preset_why') or 'it runs no preset'))
+            said = (approved, now, g.get('preset_why', '') if paused else '')
+            if said != g.get('trust_said', (False, False, '')):
+                g['trust_said'] = said
+                host = g.get('gmhost')
+                if isinstance(host, RemoteHost):
+                    try:
+                        host.writer.write((json.dumps({'op': 'trust', 'approved': approved, 'trusted': now,
+                                                       'preset': g.get('preset', ''), 'why': said[2]}) + '\n').encode())
+                    except (ConnectionError, RuntimeError, OSError):
+                        pass
+        if len(self.trust_paused) > 512:  # servers that never came back: the oldest go
+            for spot in sorted(self.trust_paused, key=self.trust_paused.get)[:len(self.trust_paused) - 512]:
+                self.trust_paused.pop(spot, None)
 
     def relay(self, m, peer):
         """A network broadcast from the official manager (gmhost.sign_network): checked, then passed to every
@@ -1906,6 +1995,12 @@ class Registry:
             b['id'], b['kind'], b['scope'], sent['official'], sent['community'], b['text']))
         return {'op': 'network_broadcast', 'ok': True, 'id': b['id'], 'sent': sent}
 
+    def needs_update(self, g, m):
+        """Whether the player asking (list, find, reserve: m says its game's "version" and "platform") may not join
+        game g, a community server that has not updated yet (server_needs_update): only on a backend with the build
+        check, never on a LAN, private or test one."""
+        return bool(self.check) and server_needs_update(g, str(m.get('version', ''))[:24], str(m.get('platform', ''))[:16])
+
     def hosts(self):
         """The community servers registered now, with their host keys (only for the official manager)."""
         self.refresh_promoted()
@@ -1919,6 +2014,8 @@ class Registry:
                          'max_players': g.get('MAX-PLAYERS', 0), 'listed': bool(g.get('listed', True)), 'hidden': g.get('hidden', ''),
                          'promoted': bool(g.get('promoted')),
                          'promoted_key': bool(self.promoted and self.promoted.has(g.get('host_key', ''))),
+                         'preset': g.get('preset', ''), 'trust_paused': bool(g.get('trust_paused')),
+                         'preset_why': g.get('preset_why', ''),
                          'region': g.get('region', '')})
         rows.sort(key=lambda r: (r['host_key'] or '~', r['name'].lower()))
         return rows
@@ -2177,10 +2274,24 @@ class Registry:
                                   'night': m.get('night') is True,  # Night Ops: its maps at night
                                   # Daybreak (26 Nov 2026): from sunrise, a storm building; never both
                                   'daybreak': m.get('daybreak') is True and m.get('night') is not True,
+                                  # Reborn Operations (1 Dec 2026): Night Ops and Daybreak rounds on one server;
+                                  # night / daybreak then say the round now running (its status keeps them).
+                                  'event': 'reborn_ops' if m.get('event') == 'reborn_ops' else '',
+                                  'times': [t for t in ('night', 'dawn') if isinstance(m.get('times'), list) and
+                                            t in m['times']] if m.get('event') == 'reborn_ops' else [],
+                                  'next_time': '',
+                                  # A customised world (world_is_custom): listed as Reborn Operations.
+                                  'custom_world': world_is_custom(m),
+                                  # The preset it runs (world_preset): a trusted host's server is listed as trusted
+                                  # only while it runs one (refresh_promoted).
+                                  'preset': world_preset(m)[0], 'preset_why': world_preset(m)[1],
+                                  'trust_said': None,  # its host is told whether it is trusted (refresh_promoted)
                                   'region': ''.join(c for c in str(m.get('region', '')).lower()
                                                     if c.isalnum() or c == '-')[:16],
                                   'tick': tick_of(m.get('tick')),
-                                  'server_version': ''.join(c for c in str(m.get('version', ''))
+                                  # The game's own host says "version", a server package its build report's
+                                  # (reported_version); '' for a package from before both.
+                                  'server_version': ''.join(c for c in str(reported_version(m) or '')
                                                             if c.isalnum() or c in '.-')[:24],
                                   'description': ''.join(c for c in str(m.get('description', ''))
                                                          if c.isprintable())[:200],
@@ -2199,8 +2310,9 @@ class Registry:
                     if GAMES[gid]['hidden']:
                         reply['hidden'] = GAMES[gid]['hidden']
                     writer.write((json.dumps(reply) + '\n').encode())
-                    self.note('%s registered "%s" at %s:%s as game %s%s%s%s' % (
+                    self.note('%s registered "%s" at %s:%s as game %s%s%s%s%s' % (
                         peer, name, host, port, gid, ' (official)' if official else '',
+                        ' (customised world: listed as Reborn Operations)' if GAMES[gid]['custom_world'] else '',
                         '' if GAMES[gid]['listed'] else ' (not listed)',
                         ': hidden, %s' % GAMES[gid]['hidden'] if GAMES[gid]['hidden'] else
                         ' (host %s)' % host_key[:16] if host_key else ''))
@@ -2251,6 +2363,21 @@ class Registry:
                     STATS.status(gid, GAMES[gid]['AP'])  # the website's hours played (server/stats.py)
                     GAMES[gid]['map'] = m.get('map', GAMES[gid]['map'])
                     GAMES[gid]['next_map'] = str(m.get('next_map', ''))[:32]
+                    if GAMES[gid].get('event') == 'reborn_ops':
+                        # Reborn Operations: the round now running (the row's icon, the look a joining game sets)
+                        # and the next round's time, as the server's rotation dealt them.
+                        if isinstance(m.get('night'), bool) and isinstance(m.get('daybreak'), bool):
+                            GAMES[gid]['night'] = m['night']
+                            GAMES[gid]['daybreak'] = m['daybreak'] and not m['night']
+                        GAMES[gid]['next_time'] = m.get('next_time') if m.get('next_time') in ('night', 'dawn') else ''
+                    # A world customised since (a Custom Match's host changed it): Reborn Operations from now on, never
+                    # back to Classic while it stays registered.
+                    elif not GAMES[gid].get('custom_world') and not GAMES[gid].get('night') and \
+                            not GAMES[gid].get('daybreak') and world_is_custom(m):
+                        GAMES[gid]['custom_world'] = True
+                        GAMES[gid]['preset'], GAMES[gid]['preset_why'] = '', 'its world is customised'
+                        self.note('game %s: its world is customised now: listed as Reborn Operations' % gid)
+                        self.refresh_promoted()
                     names = m.get('names', [])
                     GAMES[gid]['names'] = [str(n)[:15] for n in names][:MOST_PLAYERS] if isinstance(names, list) else []
                 elif op == 'players':
@@ -2430,6 +2557,17 @@ class Registry:
                         writer.write((json.dumps({'op': 'outdated', 'required': need, 'yours': yours}) + '\n').encode())
                         self.note('%s refused game %s: its version %s, players need v%s' %
                                   (peer, m['gid'], 'v' + yours if yours else 'not said (before the gate)', need))
+                    elif self.needs_update(GAMES[m['gid']], m):
+                        # A community server that has not updated to this game's version yet (server_needs_update).
+                        # (No word of the reply may hold "reserved", as above.)
+                        RESERVATIONS.pop(who_asks(m, address), None)
+                        g = GAMES[m['gid']]
+                        writer.write((json.dumps({'op': 'server_outdated', 'title': SERVER_OUTDATED_TITLE,
+                                                  'message': SERVER_OUTDATED_TEXT,
+                                                  'server_version': g.get('server_version', ''), 'yours': yours}) +
+                                      '\n').encode())
+                        self.note('%s refused game %s: the server is v%s, this game v%s (not updated yet)' %
+                                  (peer, m['gid'], g.get('server_version', '') or '? (not said)', yours))
                     else:
                         who = who_asks(m, address)
                         self.note_given_up(queue_sweep())
@@ -2556,14 +2694,14 @@ class Registry:
                     want = (str(m.get('address', '')), int(m.get('port', 18300) or 18300))
                     games = [for_player(g, writer, self.args) for g in GAMES.values() if g.get('TYPE') == 'G']
                     hit = [g for g in games if (g['I'], g['P']) == want]
-                    writer.write((json.dumps({'op': 'found', 'server': listing(hit[0]) if hit else None}) +
-                                  '\n').encode())
+                    writer.write((json.dumps({'op': 'found', 'server': listing(hit[0], self.needs_update(hit[0], m))
+                                              if hit else None}) + '\n').encode())
                 elif op == 'list':
                     self.refresh_promoted()
                     self.note_given_up(queue_sweep())  # each server's waiting players, as the list says them
                     # The address goes to the game (its ping and its join need it); the browser never shows it.
-                    servers = [listing(for_player(g, writer, self.args)) for g in GAMES.values()
-                               if g.get('TYPE') == 'G' and g.get('listed', True)]
+                    servers = fill_first([listing(for_player(g, writer, self.args), self.needs_update(g, m))
+                                          for g in GAMES.values() if g.get('TYPE') == 'G' and g.get('listed', True)])
                     # The players signed in now, for the launcher's Home (PLAYERS ONLINE): every open FESL persona but
                     # the servers' own.
                     hosts = {g.get('HN') for g in GAMES.values()}
@@ -2952,8 +3090,103 @@ def tick_of(value):
     return tick if 10 <= tick <= 240 else 0
 
 
-def listing(g):
-    """A game as the server browser gets it."""
+FILL_FIRST_SHARE = 0.75  # an official server this full lets the next empty one of its kind and region be listed
+
+
+def world_is_custom(m):
+    """Classic or customised (TekRantGaming, 1 Dec 2026: "if the settings have been modified, they just get listed as a
+    reborn operations server"): a server's registration (or status) says its world is customised, or has day and night
+    or the weather system on (gmhost.py CLASSIC_WORLD, gm_host.cpp's Custom Match). Any of the three makes it one, so a
+    host that says "not customised" with either switch on is listed as Reborn Operations all the same. An event server
+    (Reborn Operations, an old Night Ops or Daybreak) is listed by its event instead."""
+    if m.get('event') == 'reborn_ops' or m.get('night') is True or m.get('daybreak') is True:
+        return False
+    return m.get('custom_world') is True or m.get('day_night') is True or m.get('weather_system') is True
+
+
+# The Reborn Operations preset's own world settings (TekRantGaming, 1 Dec 2026): its rounds set the clock, clouds,
+# weather and fog themselves, but cloud height, wind (on night rounds) and cloud change rate are the host's and stay for
+# every round, so a trusted server keeps them as shipped (gmhost.py CLASSIC_WORLD, manager.py REBORN_WORLD).
+REBORN_WORLD = {'cloud_rate': 0.33, 'wind': 0.3, 'cloud_height': 450.0}
+REBORN_WORLD_SLACK = {'cloud_rate': 0.005, 'wind': 0.005, 'cloud_height': 0.5}
+PRESET_NAMES = {'classic': 'Classic', 'reborn_ops': 'Reborn Operations'}
+
+
+def world_preset(m):
+    """Which of the two presets a server's registration says it runs (TekRantGaming, 1 Dec 2026: "trusted community
+    servers need to run the presets only or they lose the flag and go back to a normal community server ... what I
+    mean by presets is the classic and the reborn operations one"): ('classic' or 'reborn_ops', '') or ('', why not).
+    Classic: not customised (world_is_custom; its host puts the original game's world back whatever it was given).
+    Reborn Operations: its event, with cloud height, wind and cloud change rate as shipped (REBORN_WORLD; its times,
+    rotation and Coral Sea are its own options, and an admin's F9 holds only to the round's end, both part of it). A
+    host from before 0.4.8.6 says nothing of its world (no "custom_world"), so it cannot show it runs one: none, until
+    it updates. Server size, tickets and bots are not part of a preset."""
+    if 'custom_world' not in m:
+        return '', 'an older server package, which does not say whether its world is customised'
+    if world_is_custom(m):
+        return '', 'its world is customised'
+    if m.get('event') == 'reborn_ops':
+        world = m.get('world') if isinstance(m.get('world'), dict) else None
+        if world is None:
+            return '', 'its Reborn Operations world settings are not said'
+        changed = []
+        for key, want in REBORN_WORLD.items():
+            try:
+                v = float(world.get(key))
+            except (TypeError, ValueError):
+                v = float('nan')
+            if not abs(v - want) <= REBORN_WORLD_SLACK[key]:  # (NaN never is)
+                changed.append(key.replace('_', ' '))
+        if changed:
+            return '', 'its Reborn Operations world is changed (%s)' % ', '.join(changed)
+        return 'reborn_ops', ''
+    if m.get('night') is True or m.get('daybreak') is True:
+        return '', 'an old Night Ops or Daybreak server, not one of the presets'
+    return 'classic', ''
+
+
+def fill_first(rows):
+    """Fill one server first (1 Dec 2026, with Reborn Operations: players are few and should meet on one server): of
+    the official servers (ours, not trusted community ones) of one kind (Classic or Reborn Operations) and region, an
+    empty one is listed only while none of them with players has room under FILL_FIRST_SHARE; of several empty ones,
+    one. Servers with players in them are always listed; bots are not players. BF_FILL_FIRST=0 lists every server."""
+    if os.environ.get('BF_FILL_FIRST', '1') == '0':
+        return rows
+    groups = {}
+    for r in rows:
+        if r.get('official') and not r.get('promoted') and 'gid' in r:
+            kind = 'reborn' if r.get('event') or r.get('night') or r.get('daybreak') else 'classic'
+            groups.setdefault((kind, r.get('region', '')), []).append(r)
+    hide = set()
+    for group in groups.values():
+        busy = [r for r in group if r.get('players', 0) > 0]
+        room = any(r['players'] < FILL_FIRST_SHARE * max(1, r.get('max_players', 1)) for r in busy)
+        empty = sorted((r for r in group if r.get('players', 0) <= 0), key=lambda r: (r.get('name', ''), r['gid']))
+        keep = [] if room else empty[:1]
+        hide.update(r['gid'] for r in empty if r not in keep)
+    return [r for r in rows if r.get('gid') not in hide] if hide else rows
+
+
+def listing(g, needs_update=False):
+    """A game as the server browser gets it. needs_update: a community server that has not updated to the asking
+    player's version yet (Registry.needs_update); the row says so, and "version" is the server's own ('' not said)."""
+    row = _listing(g)
+    row['version'] = g.get('server_version', '')
+    if needs_update:
+        row['needs_update'] = True
+    return row
+
+
+def _listing(g):
+    row = _listing_row(g)
+    if g.get('custom_world'):
+        # A customised world (world_is_custom): Reborn Operations in every game's browser and Quick Play (a game of
+        # 0.4.8.6 takes "event" alone), "custom_world" saying it is the host's own world, not Night Ops or Daybreak.
+        row.update({'event': 'reborn_ops', 'custom_world': True, 'times': '', 'next_time': ''})
+    return row
+
+
+def _listing_row(g):
     return {'gid': g['GID'], 'name': g['N'], 'address': [g['I'], g['P']], 'map': g.get('map', ''),
             'players': g['AP'], 'bots': g.get('bots', 0), 'max_players': g['MAX-PLAYERS'],
             'mode': g.get('mode', 'classic'),
@@ -2961,6 +3194,8 @@ def listing(g):
             'promoted': bool(g.get('promoted') and not g.get('official')),  # Promoted: on the Reborn tab, marked
             'next_map': g.get('next_map', ''), 'maps': g.get('maps', []), 'night': bool(g.get('night')),
             'daybreak': bool(g.get('daybreak')),
+            # Reborn Operations (1 Dec 2026): the kind, its times and the next round's time ('' on other servers)
+            'event': g.get('event', ''), 'times': ','.join(g.get('times', [])), 'next_time': g.get('next_time', ''),
             'region': g.get('region', ''), 'tick': g.get('tick', 0),
             'queue': len(queue_line(g['GID']))}  # players waiting for a place (0.4.7.4)
 
@@ -2969,8 +3204,9 @@ def public(g):
     """A game's fields without our own bookkeeping."""
     return {k: v for k, v in g.items()
             if k not in ('host', 'gmhost', 'XNKID', 'XNKEY', 'XNADDR', 'map', 'mode', 'night', 'daybreak', 'region', 'tick',
+                         'event', 'times', 'next_time',
                          'server_version', 'local', 'hidden', 'from', 'host_key', 'build_digest', 'promoted',
-                         'status_at', 'bots')}
+                         'status_at', 'bots', 'preset', 'preset_why', 'trust_paused', 'trust_said')}
 
 
 async def http_client(reader, writer, log):

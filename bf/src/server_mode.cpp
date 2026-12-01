@@ -6,8 +6,11 @@
 // exe; only the flag is never passed.
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <thread>
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -16,10 +19,21 @@
 REXCVAR_DEFINE_BOOL(server, false, "BF1943", "Run as a dedicated game server instead of a client");
 
 REX_EXTERN(__imp__sub_82396C48);
+namespace bf1943 {
+void StartTickWatchdogEarly();  // server_rotation.cpp: the tick watchdog from the start (its first tick's own limit)
+}
 REX_HOOK_RAW(sub_82396C48) {
   if (REXCVAR_GET(server)) {
     REXLOG_INFO("BF SERVER starting as a dedicated server");
     ctx.r4.u64 = 1;
+    bf1943::StartTickWatchdogEarly();
+#if defined(BF_DEV_TOOLS)
+    // BF_DEV_SERVER_HANG_BEFORE=1 (tests of the watchdog at the start): the server hangs before its first tick.
+    if (const char* v = std::getenv("BF_DEV_SERVER_HANG_BEFORE"); v && *v == '1') {
+      REXLOG_WARN("BF dev: the server hangs before its first tick (BF_DEV_SERVER_HANG_BEFORE)");
+      for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+    }
+#endif
   }
   __imp__sub_82396C48(ctx, base);
 }

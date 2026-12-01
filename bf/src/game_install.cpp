@@ -26,6 +26,8 @@
 
 #include <rex/logging.h>
 
+#include "lang.h"
+
 namespace bf1943::install {
 namespace {
 namespace fs = std::filesystem;
@@ -51,12 +53,12 @@ class Stfs {
  public:
   bool Open(const fs::path& path, std::string& error) {
     f_.open(path, std::ios::binary);
-    if (!f_) return error = "The file cannot be opened.", false;
+    if (!f_) return error = N_("The file cannot be opened."), false;
     std::vector<uint8_t> h(0xB000);
     f_.read(reinterpret_cast<char*>(h.data()), std::streamsize(h.size()));
-    if (f_.gcount() < 0x1000) return error = "This is not an Xbox 360 package.", false;
+    if (f_.gcount() < 0x1000) return error = N_("This is not an Xbox 360 package."), false;
     if (std::memcmp(h.data(), "CON ", 4) && std::memcmp(h.data(), "LIVE", 4) && std::memcmp(h.data(), "PIRS", 4))
-      return error = "This is not an Xbox 360 package.", false;
+      return error = N_("This is not an Xbox 360 package."), false;
     header_size_ = U32Be(&h[0x340]);
     title_id_ = U32Be(&h[0x360]);
     const uint8_t* vd = &h[0x379];
@@ -174,26 +176,22 @@ Source Inspect(const fs::path& picked) {
   if (p.filename() == "default.xex") p = p.parent_path();
   if (fs::is_directory(p, ec)) {
     if (OtherGame(p)) {  // King Kong Recompiled's game folder, say
-      char b[160];
-      std::snprintf(b, sizeof(b), "That folder holds another game (title %08X), not Battlefield 1943 (5841097E).",
+      s.error = TRF("That folder holds another game (title {:08X}), not Battlefield 1943 (5841097E).",
                     XexTitleId(p / "default.xex"));
-      s.error = b;
       return s;
     }
     if (Installed(p)) return s.ok = s.extracted = true, s.path = p, s.name = "Battlefield 1943", s;
     p = FindPackage(p);
     if (p.empty()) {
-      s.error = "No Battlefield 1943 package in that folder. Select the package file itself (in 5841097E\\000D0000).";
+      s.error = TR("No Battlefield 1943 package in that folder. Select the package file itself (in "
+                   "5841097E\\000D0000).");
       return s;
     }
   }
   Stfs stfs;
-  if (!stfs.Open(p, s.error)) return s;
+  if (!stfs.Open(p, s.error)) return s.error = TR(s.error), s;
   if (stfs.title_id() != kTitleId) {
-    char b[160];
-    std::snprintf(b, sizeof(b), "This package is another game (title %08X), not Battlefield 1943 (5841097E).",
-                  stfs.title_id());
-    s.error = b;
+    s.error = TRF("This package is another game (title {:08X}), not Battlefield 1943 (5841097E).", stfs.title_id());
     return s;
   }
   s.ok = true, s.path = p, s.name = stfs.name();
@@ -201,9 +199,10 @@ Source Inspect(const fs::path& picked) {
 }
 
 bool Extract(const fs::path& package, const fs::path& out, Progress& progress) {
-  auto fail = [&](const std::string& why) {
+  // `why` for the log (English), `shown` for the player (the setup page).
+  auto fail = [&](const std::string& why, const std::string& shown) {
     std::lock_guard lock(progress.mutex);
-    progress.error = why;
+    progress.error = shown;
     progress.failed = true;
     progress.finished = true;
     REXLOG_ERROR("BF install: {}", why);
@@ -211,9 +210,10 @@ bool Extract(const fs::path& package, const fs::path& out, Progress& progress) {
   };
   Stfs s;
   std::string error;
-  if (!s.Open(package, error)) return fail(error);
+  if (!s.Open(package, error)) return fail(error, TR(error));
   std::vector<Stfs::Entry> entries;
-  if (!s.Files(entries) || entries.empty()) return fail("The package's file list cannot be read.");
+  if (!s.Files(entries) || entries.empty())
+    return fail("The package's file list cannot be read.", TR("The package's file list cannot be read."));
   uint64_t total = 0;
   for (const auto& e : entries) total += e.dir ? 0 : e.size;
   progress.total = total;
@@ -244,10 +244,14 @@ bool Extract(const fs::path& package, const fs::path& out, Progress& progress) {
     }
     fs::create_directories(dest.parent_path(), ec);
     std::ofstream o(dest, std::ios::binary | std::ios::trunc);
-    if (!o) return fail("Cannot write " + paths[i].string() + " (is the folder writable and the disk not full?).");
+    if (!o)
+      return fail("Cannot write " + paths[i].string() + " (is the folder writable and the disk not full?).",
+                  TRF("Cannot write {} (is the folder writable and the disk not full?).", paths[i].string()));
     uint32_t n = e.start, left = e.size;
     for (uint32_t b = 0; b < e.blocks && left; ++b) {
-      if (!s.Read(n, block.data())) return fail("The package is cut short (" + paths[i].string() + ").");
+      if (!s.Read(n, block.data()))
+        return fail("The package is cut short (" + paths[i].string() + ").",
+                    TRF("The package is cut short ({}).", paths[i].string()));
       uint8_t want[20], got[20];
       uint32_t next = 0;
       s.Hash(n, want, next);
@@ -258,16 +262,21 @@ bool Extract(const fs::path& package, const fs::path& out, Progress& progress) {
       progress.done += chunk;
       n = e.consecutive ? n + 1 : next;
     }
-    if (!o) return fail("Cannot write " + paths[i].string() + " (is the disk full?).");
+    if (!o)
+      return fail("Cannot write " + paths[i].string() + " (is the disk full?).",
+                  TRF("Cannot write {} (is the disk full?).", paths[i].string()));
   }
   if (bad) {
     fs::remove(part, ec);
     fs::remove(out / "default.xex", ec);
-    return fail("The package is damaged: " + std::to_string(bad) + " blocks do not match their checksums.");
+    return fail("The package is damaged: " + std::to_string(bad) + " blocks do not match their checksums.",
+                TRF("The package is damaged: {} blocks do not match their checksums.", bad));
   }
   if (fs::exists(part, ec)) {
     fs::rename(part, out / "default.xex", ec);
-    if (ec) return fail("Cannot write default.xex (" + ec.message() + ").");
+    if (ec)
+      return fail("Cannot write default.xex (" + ec.message() + ").",
+                  TRF("Cannot write default.xex ({}).", ec.message()));
   }
   REXLOG_INFO("BF install: {} files, {} MB from {} into {}", original.size(), total >> 20, package.filename().string(),
               out.string());

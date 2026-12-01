@@ -256,6 +256,10 @@ REXCVAR_DEFINE_BOOL(native_x_renderer_cloud_checkerboard, false, "NativeXRendere
 REXCVAR_DEFINE_BOOL(native_x_renderer_gpu_sections, false, "NativeXRenderer",
                     "The GPU time of the renderer's own passes (sky, fog, grass, AO, the night pass, ...), logged every "
                     "600 frames (tests: a few duration queries a frame)");
+// perf-0486 (30 Nov 2026): Settings > Diagnostics > Rendering turns the section timers on for every player at Normal;
+// about 27 duration queries a frame. Timing one frame in N gives the same averages.
+REXCVAR_DEFINE_INT32(native_x_renderer_gpu_sections_every, 1, "NativeXRenderer",
+                     "The GPU section times taken in one frame of this many (1 to 64; the logged times are per frame)");
 REXCVAR_DEFINE_BOOL(native_x_renderer_night_lamp_visibility_pass, true, "NativeXRenderer",
                     "Night's lights: each lamp's visibility (for its bloom and lens flare) found once a frame in a small "
                     "pass, not again for every pixel (false: the old per pixel way, for comparisons)");
@@ -559,6 +563,21 @@ std::atomic<float> g_cycle_dark{0.0f};
 float NightLightsAmount() { return g_cycle_dark.load(std::memory_order_relaxed); }
 // The night pass runs (its depths, the effects' layer, the lamps' camera): while the cycle is dark enough for them.
 bool NightPassOn() { return NightLightsAmount() > 0.01f; }
+// NXR_AB_OFF=<part>[,<part>...] with NXR_AB_PERIOD=<frames> (default 60; a diagnosis aid, 0.4.8.6 horizon-0486): the
+// parts named (ao, gi, over, fog, night, grass) left out in every other period of that many presented frames, so one run
+// compares a frame with the part and without it (a frame dump's present number tells which: (present / period) odd is
+// without). For faults whose rate changes from match to match.
+bool AbOff(const char* part) {
+  static const std::pair<std::string, uint64_t> config = [] {
+    const char* v = std::getenv("NXR_AB_OFF");
+    const char* n = std::getenv("NXR_AB_PERIOD");
+    return std::make_pair(std::string(v ? v : ""), uint64_t(n && *n ? std::max(1, std::atoi(n)) : 60));
+  }();
+  if (config.first.empty() || !g_device) return false;
+  const std::string list = "," + config.first + ",";
+  if (list.find("," + std::string(part) + ",") == std::string::npos) return false;
+  return (g_device->frames_presented() / config.second) % 2 == 1;
+}
 bool NightLightsWanted();
 bool BuildNightCamera(NightFrame& f, float to_u, float to_v, const NightSettings& s);
 Gtao g_gtao;           // ambient occlusion at the end of the main view's opaque draws (D132)
@@ -847,6 +866,14 @@ WorldState World() {
     static double shown_seconds = 0.0, shown_evolve = 0.0;
     static bool shown = false;
     if (!shown || std::abs(w.cloud_seconds - shown_seconds) > 5.0 || std::abs(w.cloud_evolve - shown_evolve) > 5.0) {
+      static const bool trace = [] {  // NXR_RAIN_TRACE=1 (tests, sky.cpp TraceRain): each time the clocks are set
+        const char* v = std::getenv("NXR_RAIN_TRACE");
+        return v && *v == '1';
+      }();
+      if (trace && shown)
+        REXLOG_INFO("[native_x_renderer] rain trace: the world's clocks set anew: the drift clock {:+.3f} s, the "
+                    "forming clock {:+.3f} (weather {:.2f}, rate {:.2f})", w.cloud_seconds - shown_seconds,
+                    w.cloud_evolve - shown_evolve, w.weather, w.cloud_rate);
       shown = true, shown_seconds = w.cloud_seconds, shown_evolve = w.cloud_evolve;
     } else {
       shown_seconds += dt * (1.0 + std::clamp((w.cloud_seconds - shown_seconds) * 0.5, -0.2, 0.2));
@@ -1380,6 +1407,9 @@ class SectionTimers {
       labelled_[id] = true;
     }
     if (!REXCVAR_GET(native_x_renderer_gpu_sections) || !device || !context) return;
+    if (const uint64_t every = uint64_t(std::clamp(REXCVAR_GET(native_x_renderer_gpu_sections_every), 1, 64));
+        every > 1 && diag::FrameNow() % every != 0)
+      return;
     Section& sec = sections_[id];
     if (!sec.tried) {
       sec.tried = true;
@@ -1428,8 +1458,10 @@ class SectionTimers {
     for (int i = 0; i < kCount; ++i) {
       Section& sec = sections_[i];
       if (!sec.uses) continue;
+      // Timed in one frame of `every`: per frame over the frames timed.
+      const double timed = double(frames) / double(std::clamp(REXCVAR_GET(native_x_renderer_gpu_sections_every), 1, 64));
       out += fmt::format("{}{} {:.3f} ({})", out.empty() ? "" : ", ", kNames[i],
-                         frames ? sec.total_ms / double(frames) : 0.0, sec.uses);
+                         timed > 0 ? sec.total_ms / timed : 0.0, sec.uses);
       // With BF_AB_EVERY_FRAME: each phase's milliseconds a use (A: phase 0, B: phase 1).
       if (AbEveryFrame())
         out += fmt::format(" [A {:.3f} B {:.3f}]", sec.phase_uses[0] ? sec.phase_ms[0] / double(sec.phase_uses[0]) : 0.0,
@@ -2320,7 +2352,7 @@ void ExecuteDraw(const Command& c) {
         if (part == 3) f.light_count = 0;
       }
       MsaaWrite(t);
-      g_night.Apply(g_device->device(), g_device->context(), t->texture, t->view, f, night);
+      if (!AbOff("night")) g_night.Apply(g_device->device(), g_device->context(), t->texture, t->view, f, night);
       // The player's weapon skin's overlay (its storm's light, its cloud), kept from the scene's end for here.
       if (g_skin_overlay_frame == g_device->frames_presented() && g_skin_overlay.depth_srv && view_w > 0 && view_h > 0) {
         g_skin_overlay_frame = ~0ull;
@@ -2529,6 +2561,29 @@ void ClearDepthStencilRect(HostTarget* target, Blitter::Rect r, bool depth, floa
   if (g_draw) g_draw->TargetsChanged();
 }
 
+// NXR_CLEAR_LOG=1 (a diagnosis aid, 0.4.8.6 horizon-0486: the black band is a rectangle filled before the sky): on
+// every frame whose number is a multiple of 6 (the dumped ones), each clear and each resolve's clear: the rectangle,
+// the guest surface (EDRAM base, pitch, format, size), the host target picked (its guest size; the scene's or not),
+// whole or filled, colour and depth. At most 40000 lines.
+bool ClearLogNow() {
+  static const bool on = [] {
+    const char* v = std::getenv("NXR_CLEAR_LOG");
+    return v && *v == '1';
+  }();
+  static int lines = 0;
+  return on && g_device && g_device->frames_presented() % 6 == 0 && lines++ < 40000;
+}
+void LogClear(const char* what, const GuestSurface& s, const HostTarget* t, const Blitter::Rect& r, bool whole,
+              const float* color, double z, uint32_t flags) {
+  REXLOG_INFO("[native_x_renderer] clear log: frame {} {} {} base {} pitch {} fmt {} {}x{} msaa {} -> target {} {}x{}{} "
+              "rect {},{} {}x{} {} color {:.3f} {:.3f} {:.3f} {:.3f} z {:.4f} flags {:X}",
+              g_device->frames_presented(), what, s.depth ? "depth" : "color", s.edram_base(), s.pitch(), s.format(),
+              s.width, s.height, s.msaa(), fmt::ptr(t), t ? t->guest_width : 0, t ? t->guest_height : 0,
+              t && (t == g_scene_color || t == g_scene_depth) ? " (scene)" : "", r.x, r.y, r.width, r.height,
+              whole ? "whole" : "filled", color ? color[0] : -1.0f, color ? color[1] : -1.0f, color ? color[2] : -1.0f,
+              color ? color[3] : -1.0f, z, flags);
+}
+
 void ExecuteClear(const Command& c) {
   RendererTime time(&g_phase.clears);
   uint32_t flags = c.r[1], stencil = c.r[5];
@@ -2543,11 +2598,21 @@ void ExecuteClear(const Command& c) {
     if (!(flags & (1u << i))) continue;
     HostTarget* target = TargetFor(Tiled(c.surfaces[i]));
     if (!target || !c.has_color) continue;
+    if (ClearLogNow()) {
+      Blitter::Rect r = rect(target);
+      const bool whole = ClipToTarget(*target, r);
+      LogClear("clear", c.surfaces[i], target, rect(target), whole, c.color.data(), c.f1, flags);
+    }
     ClearColorRect(target, rect(target), c.color.data());
   }
   if (flags & 0x30) {
     Binding binding = BindingOf(c) == Binding::kDepthOnly ? Binding::kDepthOnly : Binding::kUnknown;
     HostTarget* target = TargetFor(Tiled(c.surfaces[4]), binding);
+    if (target && ClearLogNow()) {
+      Blitter::Rect r = rect(target);
+      const bool whole = ClipToTarget(*target, r);
+      LogClear("clear", c.surfaces[4], target, rect(target), whole, nullptr, c.f1, flags);
+    }
     if (target) {
       ClearDepthStencilRect(target, rect(target), (flags & 0x10) != 0, float(c.f1), (flags & 0x20) != 0,
                             uint8_t(stencil));
@@ -2575,11 +2640,19 @@ uint32_t ResolveGuestBytes(uint32_t fetch0, uint32_t fetch5, uint32_t format, ui
 void ResolveClears(const Command& c, HostTarget* source, const Blitter::Rect& copied) {
   uint32_t flags = c.r[1];
   if ((flags & 0x100) && c.has_color && source && !source->depth && (flags & 7) < 4) {
+    if (ClearLogNow()) {
+      Blitter::Rect r = copied;
+      LogClear("resolve", c.surfaces[0], source, copied, ClipToTarget(*source, r), c.color.data(), c.f1, flags);
+    }
     ClearColorRect(source, copied, c.color.data());
   }
   if (flags & 0x200) {
     HostTarget* depth = (flags & 7) == 4 ? source : TargetFor(Tiled(c.surfaces[4]));
     if (depth && depth->depth) {
+      if (ClearLogNow()) {
+        Blitter::Rect r = copied;
+        LogClear("resolve", c.surfaces[4], depth, copied, ClipToTarget(*depth, r), nullptr, c.f1, flags);
+      }
       ClearDepthStencilRect(depth, copied, true, float(c.f1), true, uint8_t(c.clear_stencil));
     }
   }
@@ -3042,7 +3115,7 @@ void ApplyOpaqueEffects() {
       MsaaWrite(g_scene_color);
       MsaaWrite(g_scene_depth);
     }
-    if (Timed(SectionTimers::kGrass, [&] {
+    if (!AbOff("grass") && Timed(SectionTimers::kGrass, [&] {
           return g_grass.Apply(g_device->context(), g_terrain, g_scene_color->texture,
                                twins ? g_scene_color->msaa_view : g_scene_color->view, g_scene_depth->texture,
                                twins ? g_scene_depth->msaa_view : g_scene_depth->view, g_device->frames_presented());
@@ -3131,6 +3204,7 @@ void ApplyOpaqueEffects() {
         MsaaWrite(g_scene_color);
         in.color = g_scene_color->texture;
         in.depth_srv = g_scene_depth->srv;
+        g_device->DumpStage("presky", in.color);  // NXR_STAGE_DUMP (horizon-0486)
         if (Timed(SectionTimers::kSky, [&] { in.skip_hidden_clouds = CloudSkipNow(); in.checker_clouds = CloudCheckerNow(); in.old_cloud_density = CloudDensityOldNow(); in.old_cloud_reach = CloudReachOldNow(); in.old_cloud_bands = CloudBandsOldNow(); return g_own_sky.Apply(g_device->context(), in); })) g_draw->TargetsChanged();
       }
       g_last_sky_in = in, g_last_sky_valid = true;
@@ -3211,7 +3285,8 @@ void ApplyOpaqueEffects() {
       in.votes = votes;
       in.offers = offers;
     }
-    const bool ao_applied = Timed(SectionTimers::kGtao, [&] { return g_gtao.Apply(g_device->context(), in); });
+    if (g_scene_color) g_device->DumpStage("preao", g_scene_color->texture);  // NXR_STAGE_DUMP (horizon-0486)
+    const bool ao_applied = !AbOff("ao") && Timed(SectionTimers::kGtao, [&] { return g_gtao.Apply(g_device->context(), in); });
     if (ao_applied && ao_twin) g_scene_color->single_stale = true;
     applied = ao_applied || applied;
   }
@@ -3233,7 +3308,7 @@ void ApplyOpaqueEffects() {
       in.offers = offers;
     }
     in.ao_on = ao_on;  // KK's rule: with the AO on, the GI only adds light
-    applied = Timed(SectionTimers::kSsgi, [&] { return g_ssgi.Apply(g_device->context(), in); }) || applied;
+    applied = (!AbOff("gi") && Timed(SectionTimers::kSsgi, [&] { return g_ssgi.Apply(g_device->context(), in); })) || applied;
   }
   if (applied) g_draw->TargetsChanged();
 }
@@ -3329,6 +3404,7 @@ void ApplyLateSky() {
     MsaaWrite(g_scene_color);
     in.color = g_scene_color->texture;
     in.depth_srv = g_scene_depth->srv;
+    g_device->DumpStage("presky", in.color);  // NXR_STAGE_DUMP (horizon-0486)
     if (Timed(SectionTimers::kSky, [&] { in.skip_hidden_clouds = CloudSkipNow(); in.checker_clouds = CloudCheckerNow(); in.old_cloud_density = CloudDensityOldNow(); in.old_cloud_reach = CloudReachOldNow(); in.old_cloud_bands = CloudBandsOldNow(); return g_own_sky.Apply(g_device->context(), in); })) g_draw->TargetsChanged();
   }
   static bool said = false;
@@ -3679,7 +3755,8 @@ void ApplyFog() {
   // D190: the picture after the sea, if the sea was the last drawn (before the clouds go over it).
   if (g_draw->sea_after_due()) g_draw->TakeSeaAfter();
   // The clouds over what the view holds (planes in them, the ground under them), then the fog over all.
-  const bool over = SkyOn() && Timed(SectionTimers::kCloudsOver, [&] { return g_own_sky.CloudsOver(g_device->context(), g_fog_in); });
+  g_device->DumpStage("prefog", g_fog_in.color);  // NXR_STAGE_DUMP (horizon-0486)
+  const bool over = SkyOn() && !AbOff("over") && Timed(SectionTimers::kCloudsOver, [&] { return g_own_sky.CloudsOver(g_device->context(), g_fog_in); });
   // D252: the planar reflection, the world's draws of this frame drawn again mirrored in the sea, before the fog's
   // pass reads it.
   g_own_sky.planar = nullptr;
@@ -3807,6 +3884,7 @@ void ApplyFog() {
       return v && *v ? std::atoi(v) : 0;
     }();
     g_fog_in.fog_parts_off |= fog_off;
+    g_fog_in.checker_clouds = CloudCheckerNow();  // Fast clouds: the rain shafts' march halved too (ally-0486)
   }
   {  // NXR_GROUND_FOG_HEIGHT=<metres> (a developer's, D231): the ground fog's top, whatever the match says
     static const float height = [] {
@@ -3912,7 +3990,8 @@ void ApplyFog() {
     g_fog_in.rooms = g_night_rooms_frame.data();
     g_fog_in.room_count = uint32_t(g_night_rooms_frame.size());
   }
-  const bool drawn = Timed(SectionTimers::kFog, [&] { return g_own_sky.Fog(g_device->context(), g_fog_in); });
+  const bool drawn = !AbOff("fog") && Timed(SectionTimers::kFog, [&] { return g_own_sky.Fog(g_device->context(), g_fog_in); });
+  g_device->DumpStage("postfog", g_fog_in.color);  // NXR_STAGE_DUMP (horizon-0486)
   {  // NXR_GROUND_FOG_DEBUG=1 (a developer's, D231): what stands in the fog, seen from above, over the top left corner
     static const bool fog_debug = [] {
       const char* v = std::getenv("NXR_GROUND_FOG_DEBUG");
@@ -5302,8 +5381,8 @@ bool CreditReplay(ReplaySlot& s) {
   return !s.credited.exchange(true) && s.pending.fetch_sub(1) == 1;
 }
 
-void FinishReplay(uint32_t i) {
-  if (g_replay_slots[i]->pending.fetch_sub(1) != 1) return;
+// Enqueues slot i, whose last pending unit the caller just took, then each next slot whose credit this gives last.
+void EnqueueReplayChain(uint32_t i) {
   t_replay_enqueuing = true;
   for (;;) {
     ReplaySlot& s = *g_replay_slots[i];
@@ -5314,6 +5393,11 @@ void FinishReplay(uint32_t i) {
     if (++i >= g_replay_burst.load() || g_replay_slots[i]->seq.load() != seq + 1 || !CreditReplay(*g_replay_slots[i])) break;
   }
   t_replay_enqueuing = false;
+}
+
+void FinishReplay(uint32_t i) {
+  if (g_replay_slots[i]->pending.fetch_sub(1) != 1) return;
+  EnqueueReplayChain(i);
 }
 
 bool RunOneReplay() {
@@ -6224,7 +6308,11 @@ bool DispatchReplay(Call call, StateTracker& tracker, const uint8_t* base) {
   s.state.store(kReplayQueued);
   g_replay_burst.store(i + 1);
   g_replays_dispatched.store(seq);
-  if (i && g_replays_enqueued.load() >= seq - 1) CreditReplay(s);
+  // The slot before is enqueued already: this slot's credit is given here. A worker may have run and finished it in the
+  // meantime (it could take it once its state was Queued); this credit is then its last pending unit and it is enqueued
+  // here, or no one ever would and every later wait for it spun for good (perf-0486, 30 Nov 2026: two hang dumps, the
+  // render job thread in WaitReplays with no slot queued or running; the result was ignored since 17 Nov, 0.4.8 too).
+  if (i && g_replays_enqueued.load() >= seq - 1 && CreditReplay(s)) EnqueueReplayChain(i);
   WakeReplayWorkers(false);
   return true;
 }
@@ -6495,7 +6583,19 @@ void ExecuteFrameEnd(const Command& c) {
     double renderer_ms = g_pacing.renderer_ms - last_renderer_ms;
     if (renderer_ms < 0) renderer_ms = g_pacing.renderer_ms;  // the log's reset, every 600 frames
     const double hitch_ms = REXCVAR_GET(native_x_renderer_hitch_ms);
+    // win-0486: this frame's pipelines readied for first use and binding sets made (count, ms).
+    static internal::CreationTime last_ready{}, last_sets{};
+    internal::CreationTime ready{}, sets{};
+    if (const PipelineCache* cache = g_draw ? g_draw->pipeline_cache() : nullptr) {
+      ready = cache->ready_total(), sets = cache->set_total();
+    }
+    const uint64_t ready_n = ready.count - last_ready.count, sets_n = sets.count - last_sets.count;
+    const double ready_ms = ready.ms - last_ready.ms, sets_ms = sets.ms - last_sets.ms;
+    last_ready = ready, last_sets = sets;
     if (hitch_ms > 0 && g_pacing.last_interval_ms > hitch_ms) {
+      REXLOG_INFO("[native_x_renderer] hitch: frame {}: first use: {} pipelines readied ({:.1f} ms), {} binding "
+                  "sets made ({:.1f} ms)",
+                  frame, ready_n, ready_ms, sets_n, sets_ms);
       REXLOG_INFO("[native_x_renderer] hitch: frame {}: {:.1f} ms since the last present (GPU wait {:.1f} ms, renderer "
                   "{:.1f} ms); {} draws ({} drawn); created: {} pipelines ({:.1f} ms, max {:.1f}), {} shader analyses "
                   "({:.1f} ms), {} translations done ({:.1f} ms on workers); draws skipped: {} translating, {} "
@@ -6730,6 +6830,14 @@ void ExecuteFrameEnd(const Command& c) {
                     "processor {:.2f} ms at its signals ({:.1f} times); {} inline draws' data restored",
                     frame, c.captured, producer.ms / n, producer.count / n, gate.ms / n, gate.count / n,
                     draws.inline_restored);
+      }
+      // win-0486: how often the renderer's thread waited for the recorder thread (Recorder::context(), BeginInline):
+      // each such wait stops the two threads overlapping.
+      if (g_device->recorder().threaded()) {
+        const Recorder::DrainWaits d = g_device->recorder().TakeDrainWaits();
+        REXLOG_INFO("[native_x_renderer] renderer: frame {}: per frame, the render thread drained the recorder {:.1f} "
+                    "times, {:.1f} of them waiting, {:.3f} ms in all (the longest {:.2f} ms)",
+                    frame, d.all / n, d.count / n, d.ms / n, d.max_ms);
       }
     }
     REXLOG_INFO("[native_x_renderer] renderer: frame {}: created on the render thread: {} shader analyses ({:.1f} ms, "

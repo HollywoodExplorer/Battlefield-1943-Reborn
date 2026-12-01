@@ -213,6 +213,7 @@ bool PipelineCache::Ready(Pipeline& p) {
                  p.shaders[0]->GetUcodeDataHash(), p.shaders[1] ? p.shaders[1]->GetUcodeDataHash() : 0);
     return false;
   }
+  internal::ScopedCreationTime ready_time(ready_total_);  // win-0486: the first use's cost
   Pipeline* pipeline = &p;
   const auto& shaders = p.shaders;
   for (uint32_t stage = 0; stage < 2; ++stage) {
@@ -299,6 +300,7 @@ BindingSet* PipelineCache::FindSet(Pipeline& p, const std::vector<IDeviceObject*
       }
     }
     if (!set) {
+      internal::ScopedCreationTime set_time(set_total_);  // win-0486: a new binding set's cost
       auto made = std::make_unique<BindingSet>();
       p.pso->CreateShaderResourceBinding(&made->srb, true);
       if (!made->srb) return nullptr;

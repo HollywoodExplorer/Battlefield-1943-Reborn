@@ -39,6 +39,7 @@
 #include <rex/hook.h>
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/logging.h>
+#include <rex/system/interfaces/graphics.h>  // the command processor's signal wait (bf_d3d_throttle_wait 4)
 #include <rex/system/kernel_state.h>
 #include "player_limits.h"
 
@@ -151,7 +152,12 @@ void RaiseTimerResolution() {
   PROCESS_POWER_THROTTLING_STATE state{};
   state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
   state.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-  state.StateMask = 0;  // the control bit on, the state off: timer requests are always honoured
+  // perf-0486 (30 Nov 2026): the execution speed too, so Windows 11 never runs the game's threads in efficiency mode
+  // (EcoQoS: lower clocks, efficient cores) while its window is in the background or covered.
+  // BF_AB_ECOQOS_DEFAULT=1 (tests): leave that to Windows, as before.
+  if (const char* v = std::getenv("BF_AB_ECOQOS_DEFAULT"); !(v && *v == '1'))
+    state.ControlMask |= PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+  state.StateMask = 0;  // the control bits on, the states off: timer requests honoured, the threads never throttled
   // A guest Sleep(1)'s length before and after, as the log's evidence (three each, the longest).
   auto sleep_ms = [] {
     double longest = 0;
@@ -654,11 +660,13 @@ REX_HOOK_RAW(sub_82609000) {
 // against 79 to 82, p99 11.9 against 11.9 to 12.1 ms. Sleeping at every poll instead (a 0.1 ms timer, which Windows
 // makes 0.5 ms: t3p) used 1.7 cores but woke late and frames missed their present: 1% low 58, p99 16.8 ms (runs t3).
 // -1 (the default): 2 with fewer than 4 processors; with more, 3 on Windows and 1 elsewhere (3 not measured there).
+// 4 (perf-0486, 30 Nov 2026): sleeps until the command processor writes its next signal (SDK patch: the bfnative hooks'
+// signal wait, version 3), woken by that write: no spin, and no timer that wakes it late.
 REXCVAR_DEFINE_INT32(bf_d3d_throttle_wait, -1, "BF1943",
                      "Direct3D's frame throttle while it waits for the GPU: 0 spins (the game's own), 1 yields its core "
                      "after 32 polls, 2 sleeps between polls, 3 sleeps through the part of the wait the last waits "
-                     "lasted, then yields; -1 sleeps with fewer than 4 processors, and with more uses 3 on Windows and "
-                     "1 elsewhere");
+                     "lasted, then yields, 4 sleeps until the GPU command processor's next signal; -1 sleeps with "
+                     "fewer than 4 processors, and with more uses 3 on Windows and 1 elsewhere");
 // One short sleep of the throttle's mode 3: a high-resolution timer asked for 0.1 ms (Windows gives its timer's
 // period, 0.5 ms on this PC: run t3p, 503 us on average); a yield when the timer cannot be made.
 static void ThrottleSleep() {
@@ -675,6 +683,19 @@ static void ThrottleSleep() {
 #else
   std::this_thread::sleep_for(std::chrono::microseconds(100));
 #endif
+}
+
+// Whether the fence sub_821659B0 waits for has passed, as its loop tests it (82165A74 on): the target in r30, the device
+// in r31, which the hook sees as the caller left them. The device's +10896 points at the fence word the GPU writes (a
+// 96 byte block, the read pointer write-back at its +60), +10908 holds the next fence the device will hand out.
+static bool D3DFencePassed(const PPCContext& ctx, const uint8_t* base) {
+  const auto load = [base](uint32_t a) {
+    return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3];
+  };
+  const uint32_t device = ctx.r31.u32, target = ctx.r30.u32;
+  const uint32_t fence_at = load(device + 10896), next = load(device + 10908);
+  if (!fence_at) return true;
+  return next - target >= next - load(fence_at);
 }
 
 REX_EXTERN(__imp__sub_8216B640);
@@ -699,6 +720,47 @@ REX_HOOK_RAW(sub_8216B640) {
     if (mode < 0) mode = jobwake::Processors() < 4 ? 2 : 1;
 #endif
     if (mode > 0 && ++polls > 32) {
+      if (mode == 4) {
+        // Sleeps until the command processor writes its next signal (hooks version 3), when the fence the game waits
+        // for has not passed: woken by the write itself, so neither a spin nor a timer's late wake. The caller polls
+        // again after it either way (a 2 ms fallback).
+        static rex::system::IGraphicsSystem* graphics = nullptr;
+        if (!graphics) graphics = rex::system::bfnative_graphics();
+        if (graphics) {
+          const uint32_t seen = graphics->signal_sequence();
+#if defined(BF_DEV_TOOLS)
+          // Developer builds: how the waits end, every 10 s (only while mode 4 runs).
+          thread_local uint64_t m4_polls = 0, m4_passed = 0, m4_woken = 0, m4_timeouts = 0, m4_then_passed = 0;
+          thread_local Clock::duration m4_waited{};
+          thread_local Clock::time_point m4_since = now;
+          ++m4_polls;
+          if (D3DFencePassed(ctx, base)) {
+            ++m4_passed;
+          } else {
+            const auto t0 = Clock::now();
+            const bool woken = graphics->WaitForSignal(seen, 2000);
+            m4_waited += Clock::now() - t0;
+            ++(woken ? m4_woken : m4_timeouts);
+            if (D3DFencePassed(ctx, base)) ++m4_then_passed;
+          }
+          if (now - m4_since > std::chrono::seconds(10)) {
+            REXLOG_INFO("BF d3d throttle (mode 4): {} polls past the 32nd in {:.0f} s: {} found the fence passed, {} "
+                        "waits woken by a signal, {} timed out (2 ms), {} with the fence passed after; {:.2f} ms waited "
+                        "a wait",
+                        m4_polls, std::chrono::duration<double>(now - m4_since).count(), m4_passed, m4_woken,
+                        m4_timeouts, m4_then_passed,
+                        m4_woken + m4_timeouts
+                            ? std::chrono::duration<double, std::milli>(m4_waited).count() / double(m4_woken + m4_timeouts)
+                            : 0.0);
+            m4_polls = m4_passed = m4_woken = m4_timeouts = m4_then_passed = 0, m4_waited = {}, m4_since = now;
+          }
+#else
+          if (!D3DFencePassed(ctx, base)) graphics->WaitForSignal(seen, 2000);
+#endif
+        } else {
+          mode = 1;
+        }
+      }
       if (mode == 3) {
         // Sleeps through the part of this wait that each of the last 8 lasted, less 1.5 ms; then yields as mode 1.
         Clock::duration shortest = Clock::duration::zero();
@@ -715,7 +777,7 @@ REX_HOOK_RAW(sub_8216B640) {
 #else
         sched_yield();
 #endif
-      } else if (mode != 3) {
+      } else if (mode == 2) {
         std::this_thread::sleep_for(std::chrono::microseconds(100));
       }
     }

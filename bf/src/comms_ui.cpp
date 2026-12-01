@@ -22,6 +22,7 @@
 #include "clan_tags.h"
 #include "comms.h"
 #include "diagnostics.h"
+#include "lang.h"
 #include "voice_mute.h"
 #include "paste_keys.h"
 
@@ -128,7 +129,9 @@ std::string Printable(const std::string& s) {
   return out;
 }
 
-const char* ChannelLabel(Channel c) { return c == comms::kTeam ? "TEAM" : c == comms::kSquad ? "SQUAD" : "ALL"; }
+const char* ChannelLabel(Channel c) {
+  return c == comms::kTeam ? TR("TEAM") : c == comms::kSquad ? TR("SQUAD") : TR("ALL");
+}
 ImU32 ChannelColor(Channel c, float alpha) {
   const int a = int(std::clamp(alpha, 0.0f, 1.0f) * 255);
   if (c == comms::kTeam) return IM_COL32(120, 180, 255, a);
@@ -148,8 +151,8 @@ void DrawMarkNotice(ImGuiIO& io) {
   const double age = (now - at) / 1e6;
   if (age < 0 || age > 3) return;
   const float alpha = age > 2.5 ? float((3 - age) / 0.5) : 1.0f;
-  const std::string text = "MARKED FOR THE LOG (" + std::to_string(bf1943::diagnostics::Marks()) +
-                           "): Report an issue on the main menu sends it";
+  const std::string text =
+      TRF("MARKED FOR THE LOG ({}): Report an issue on the main menu sends it", bf1943::diagnostics::Marks());
   ImDrawList* d = ImGui::GetForegroundDrawList();
   const float size = std::max(16.0f, io.DisplaySize.y / 45.0f);
   ImFont* font = ImGui::GetFont();
@@ -247,7 +250,10 @@ class CommsOverlay final : public rex::ui::ImGuiDialog {
     // Its width from a 16:9 screen of this height: on 21:9 and 32:9 the box no longer runs across most of the screen.
     const float max_w = std::min(io.DisplaySize.x, io.DisplaySize.y * 16.0f / 9.0f) * 0.66f, wrap = max_w - 2 * pad;
     const ImVec2 ts = bold->CalcTextSizeA(size, FLT_MAX, wrap, text.c_str());
-    const char* label = kind == 1 ? "GAME UPDATE" : kind == 2 ? "SERVER RESTART" : kind == 3 ? "MAINTENANCE" : "SERVER MESSAGE";
+    const char* label = kind == 1   ? TR("GAME UPDATE")
+                         : kind == 2 ? TR("SERVER RESTART")
+                         : kind == 3 ? TR("MAINTENANCE")
+                                     : TR("SERVER MESSAGE");
     const float w = std::max(std::max(ts.x, 520.0f * s) + 2 * pad, font->CalcTextSizeA(head, FLT_MAX, 0, label).x + 2 * pad);
     const float h = pad * 0.7f + head + 10.0f * s + ts.y + pad * 0.8f;
     const float in = float(std::clamp(age / 0.25, 0.0, 1.0)), out = float(std::clamp((seconds - age) / 0.5, 0.0, 1.0));
@@ -362,7 +368,7 @@ class CommsOverlay final : public rex::ui::ImGuiDialog {
         dl->AddText(font, size, ImVec2(x0 + tw, y), IM_COL32(255, 255, 255, 255), ((cut ? "..." : "") + shown).c_str());
         y += line + 4 * s;
         dl->AddText(font, 15.0f * s, ImVec2(x0, y), IM_COL32(215, 215, 205, 230),
-                    "Enter send   Tab channel   Esc close");
+                    TR("Enter send   Tab channel   Esc close"));
         y += 22 * s;
       }
     }
@@ -373,7 +379,7 @@ class CommsOverlay final : public rex::ui::ImGuiDialog {
       float x = x0;
       if (comms::Transmitting()) {
         dl->AddRectFilled(ImVec2(x, y + 2 * s), ImVec2(x + 44 * s, y + line - 2 * s), IM_COL32(60, 170, 70, 230), 3 * s);
-        dl->AddText(bold, 16.0f * s, ImVec2(x + 7 * s, y + 4 * s), IM_COL32(255, 255, 255, 255), "MIC");
+        dl->AddText(bold, 16.0f * s, ImVec2(x + 7 * s, y + 4 * s), IM_COL32(255, 255, 255, 255), TR("MIC"));
         x += 54 * s;
       }
       for (const std::string& name : speaking) {

@@ -9,6 +9,7 @@
  */
 
 #include <rex/platform.h>
+#include <rex/platform/process.h>
 #include <rex/platform/thread.h>
 #include <rex/platform/sync.h>
 #include <rex/platform/timer.h>
@@ -22,6 +23,7 @@ static_assert(REX_PLATFORM_WIN32, "This file is Windows-only");
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <rex/assert.h>
@@ -163,12 +165,26 @@ u64 detail::SleepTimerFallbackCount() {
   return g_sleep_timer_fallbacks.load(std::memory_order_relaxed);
 }
 
+// Battlefield 1943 Reborn patch (29 Nov 2026, perf-0486): no busy spin at the end of a sleep. Upstream v0.11/v0.12
+// slept on the high resolution timer to 250 us before the end, then spun YieldProcessor to the deadline: every guest
+// Sleep(1) (the game's job threads wait that way) held a core for a quarter of its time, and a below-normal thread's
+// Sleep(0) (100 us) was a pure spin. SDK v0.10 never spun. The high resolution timer alone wakes within a few tens of
+// microseconds of its due time on Windows 10 1803 and later. BF_AB_SLEEP_SPIN_US=<n> (tests) spins the last n us again
+// (250: upstream's).
+static std::chrono::microseconds SleepSpinTail() {
+  static const std::chrono::microseconds tail = [] {
+    const auto v = GetEnvironmentValue("BF_AB_SLEEP_SPIN_US");
+    return std::chrono::microseconds(v && !v->empty() ? std::max(0, std::atoi(v->c_str())) : 0);
+  }();
+  return tail;
+}
+
 void SleepFor(std::chrono::microseconds duration) {
   if (duration <= std::chrono::microseconds::zero()) {
     MaybeYield();
     return;
   }
-  constexpr std::chrono::microseconds kSpinTail{250};
+  const std::chrono::microseconds kSpinTail = SleepSpinTail();
   const auto target = std::chrono::steady_clock::now() + duration;
   if (duration > kSpinTail &&
       WaitOnSleepTimer(duration - kSpinTail, false) != TimerWait::kElapsed) {
@@ -197,7 +213,7 @@ SleepResult AlertableSleep(std::chrono::microseconds duration) {
   if (duration <= std::chrono::microseconds::zero()) {
     return SleepEx(0, TRUE) == WAIT_IO_COMPLETION ? SleepResult::kAlerted : SleepResult::kSuccess;
   }
-  constexpr std::chrono::microseconds kSpinTail{250};
+  const std::chrono::microseconds kSpinTail = SleepSpinTail();  // Battlefield 1943 Reborn patch (see SleepFor)
   const auto target = std::chrono::steady_clock::now() + duration;
   if (duration > kSpinTail) {
     switch (WaitOnSleepTimer(duration - kSpinTail, true)) {

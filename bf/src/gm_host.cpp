@@ -511,6 +511,12 @@ class Host {
   //
   // D224 (20 Nov 2026), last in both: the storm's type, a byte (0 a thunderstorm, 1 a hurricane). A game or host from
   // before it sends and reads none: a thunderstorm.
+  // A customised world (1 Dec 2026, plasma.py world_is_custom): no event, and day and night or the weather system on
+  // (the match's world before it starts: its settings).
+  bool CustomWorld() const {
+    if (REXCVAR_GET(bf_world_event) != 0) return false;
+    return (world.started ? world.day_night : REXCVAR_GET(bf_world_day_night)) || REXCVAR_GET(bf_world_weather_system);
+  }
   struct World {
     bool started = false, day_night = false;
     double hour = 16, day_minutes = 0, cover = 0.35, rate = 0.33, weather = 0, fog = 0, ground_fog = 0, wind = 0.3, seconds = 0,
@@ -1659,6 +1665,9 @@ void Serve() {
     // Night Ops or Daybreak (bf_world_event; plasma.py's Registry "night", "daybreak"): the browser's TYPE.
     if (const int event = REXCVAR_GET(bf_world_event); event == 1) reg += ", \"night\": true";
     else if (event == 2) reg += ", \"daybreak\": true";
+    // A customised world (1 Dec 2026, plasma.py world_is_custom): day and night or the weather system on, listed as
+    // Reborn Operations, never as Classic. A status says so too once an admin's change has made it one.
+    else if (host.CustomWorld()) reg += ", \"custom_world\": true";
     // A host on one address of its own (tests) says where; one on every address is found by the backend.
     if (host.listen.sin_addr.s_addr != htonl(INADDR_ANY)) {
       char ip[32] = {};
@@ -1778,8 +1787,9 @@ void Serve() {
         for (const auto& n : host.PlayerNames()) names += (names.empty() ? "" : ", ") + JsonQuote(n);
         st.players = host.PlayerCount();
         if (!link.Send(fmt::format("{{\"op\": \"status\", \"players\": {}, \"bots\": {}, \"map\": {}, \"next_map\": {}, "
-                                   "\"names\": [{}]}}",
-                                   st.players, bf1943::BotsPlaying(), JsonQuote(current), JsonQuote(upcoming), names))) {
+                                   "\"names\": [{}]{}}}",
+                                   st.players, bf1943::BotsPlaying(), JsonQuote(current), JsonQuote(upcoming), names,
+                                   host.CustomWorld() ? ", \"custom_world\": true" : ""))) {
           host.Note("backend link lost (status)");
           alive = false;
         }

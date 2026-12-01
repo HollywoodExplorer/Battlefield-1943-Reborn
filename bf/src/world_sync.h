@@ -26,6 +26,10 @@ struct Settings {
 
 // The server joined ("ip:port", its host's port; "": none). From the menu's join.
 void NoteJoined(const std::string& address);
+// The joined server was listed as Classic (game_menu.cpp JoinReserved; TekRantGaming, 1 Dec 2026: Classic has no night
+// or dawn, no volumetric clouds, no ground fog and no storms): its world is the original game's, whatever its host
+// answers (Status::classic). False for Reborn Operations, a Custom Match or LAN. NoteJoined("") clears it.
+void SetClassicWorld(bool classic);
 // The key of the private match this game started (private_match.cpp makes it): shown to the host, it makes this
 // game an admin there. "": none.
 void SetAdminKey(const std::string& key);
@@ -50,6 +54,10 @@ struct Status {
   // An older host never says; the game then keeps its own rule.
   bool weather_told = false;
   bool weather_system = false;
+  // Classic (TekRantGaming, 1 Dec 2026): the joined server is Classic, its world the original game's and locked: the
+  // host says so (the answer's flag 128), or the server was listed as Classic (SetClassicWorld). The settings above are
+  // then the original game's whatever the host sent, and the panel (F9) changes nothing of the match's world.
+  bool classic = false;
   const char* EventName() const { return daybreak ? "Daybreak" : "Night Ops"; }
 };
 Status Current();

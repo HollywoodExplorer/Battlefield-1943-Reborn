@@ -20,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -163,6 +164,36 @@ class GuestTextures final : public rex::graphics::TextureCache {
   Diligent::ITextureView* Upscaled(HostTexture& texture, TextureUpscaleFn upscale);  // D200
   Diligent::ITextureView* UpscaledImage(HostTexture& texture, TextureUpscaleImageFn upscale);  // D200
   std::unordered_map<uint64_t, Diligent::RefCntAutoPtr<Diligent::ITexture>> hd_textures_;
+  // win-0486 (30 Nov 2026, native_x_renderer_upscale_async): the upscaler's enlarging (D200: the sharper fonts, icons
+  // and atlases, tens of milliseconds each) on a worker of its own, from a copy of the texture's guest data; the
+  // renderer's thread takes a finished one at a later draw and makes its texture (the upload) there.
+  struct UpscaleJob {
+    enum Kind : uint8_t { kFont, kImage, kRgba } kind = kFont;
+    uint64_t key = 0;
+    uint32_t width = 0, height = 0, format = 0;
+    bool tiled = false;
+    std::vector<uint8_t> guest;  // the worker never reads guest memory
+  };
+  struct UpscaleResult {
+    bool ok = false;
+    uint32_t scale = 0;
+    std::vector<uint8_t> pixels;
+  };
+  bool UpscaleAsync() const;
+  // A finished enlargement for `key` (taken out), false while it is not there; QueueUpscale starts one once.
+  bool TakeUpscale(uint64_t key, UpscaleResult& out);
+  void QueueUpscale(UpscaleJob job);
+  void UpscaleWorker();
+  void ServeUpscales();  // RequestTextures: the patcher's atlases offered again once their enlargements are done
+  std::thread upscale_thread_;
+  std::mutex upscale_mutex_;
+  std::condition_variable upscale_cv_;
+  std::vector<UpscaleJob> upscale_jobs_;                        // upscale_mutex_
+  std::unordered_map<uint64_t, UpscaleResult> upscale_done_;    // upscale_mutex_
+  bool upscale_stop_ = false, upscale_working_ = false;         // upscale_mutex_
+  std::unordered_set<uint64_t> upscale_queued_;                 // the renderer's thread's: asked for, not taken yet
+  std::atomic<uint32_t> upscale_generation_{0};                 // enlargements finished so far
+  uint32_t upscale_patched_waiting_ = 0;                        // patched atlases left without their copy for now
 
   struct LoadPipeline {
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;

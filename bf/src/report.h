@@ -24,7 +24,10 @@ enum Type { kCrash, kBug, kPerformance, kServer, kSuggestion, kTypeCount };
 const char* TypeName(int type);   // "Crash", "Bug", "Performance", "Server or connection", "Suggestion"
 const char* TypeLabel(int type);  // the GitHub label: crash, bug, performance, server, suggestion
 const char* TypeFile(int type);   // the issue form: crash.yml ...
-inline constexpr const char* kOften[] = {"Every time", "Often", "Sometimes", "Once"};
+#ifndef N_
+#define N_(s) s  // lang.h: marks text for the translation table (the form translates it where it draws it)
+#endif
+inline constexpr const char* kOften[] = {N_("Every time"), N_("Often"), N_("Sometimes"), N_("Once")};
 inline constexpr int kOftenCount = 4;
 
 // The limits of the fields (characters, as bytes of UTF-8).

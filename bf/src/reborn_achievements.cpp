@@ -10,6 +10,7 @@
 #include <iterator>
 
 #include "guest_readable.h"
+#include "lang.h"
 #include "seat_info.h"
 
 #include <rex/logging.h>
@@ -33,14 +34,14 @@ struct Ours {
 };
 // Our own words. The game's locked text is its unlocked text, and so is ours.
 constexpr Ours kOurs[] = {
-    {kReborn, 10, "I am reborn", "Load into your first multiplayer match."},
-    {kForever, 20, "I am forever", "Load into a match on a community server."},
-    {kInevitable, 30, "I am inevitable", "Load into a custom match that you are hosting."},
-    {kSteelBehemoth, 10, "Steel Behemoth", "Get into a tank for the first time."},
-    {kRoadWarrior, 10, "Road Warrior", "Get into a jeep for the first time."},
-    {kNavalWarfare, 10, "Naval Warfare", "Get into a boat for the first time."},
-    {kAirSuperiority, 10, "Air Superiority", "Get into a fighter plane for the first time."},
-    {kDeathFromAbove, 20, "Death From Above", "Call in the bombers from an airfield's air raid bunker."},
+    {kReborn, 10, N_("I am reborn"), N_("Load into your first multiplayer match.")},
+    {kForever, 20, N_("I am forever"), N_("Load into a match on a community server.")},
+    {kInevitable, 30, N_("I am inevitable"), N_("Load into a custom match that you are hosting.")},
+    {kSteelBehemoth, 10, N_("Steel Behemoth"), N_("Get into a tank for the first time.")},
+    {kRoadWarrior, 10, N_("Road Warrior"), N_("Get into a jeep for the first time.")},
+    {kNavalWarfare, 10, N_("Naval Warfare"), N_("Get into a boat for the first time.")},
+    {kAirSuperiority, 10, N_("Air Superiority"), N_("Get into a fighter plane for the first time.")},
+    {kDeathFromAbove, 20, N_("Death From Above"), N_("Call in the bombers from an airfield's air raid bunker.")},
 };
 
 std::atomic<bool> g_ready{false};

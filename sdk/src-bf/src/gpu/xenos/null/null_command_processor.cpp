@@ -12,7 +12,9 @@ namespace rex::gpu::null {
 NullCommandProcessor::NullCommandProcessor(XenosGraphicsDriverBase* graphics_system,
                                            const TitleInfo& info, IPhysicalMemory& memory,
                                            IPhysicalWriteWatch& watch, IGuestInterrupts& interrupts)
-    : CommandProcessor(graphics_system, info, memory, watch, interrupts) {}
+    : CommandProcessor(graphics_system, info, memory, watch, interrupts) {
+  plain_register_writes_ = true;  // Battlefield 1943 Reborn patch: its WriteRegister is the base class's
+}
 
 NullCommandProcessor::~NullCommandProcessor() = default;
 

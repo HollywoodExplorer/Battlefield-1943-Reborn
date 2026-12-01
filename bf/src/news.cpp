@@ -21,6 +21,7 @@
 #include <rex/logging.h>
 
 #include "http.h"
+#include "lang.h"
 #include "picture_decode.h"
 
 // The feed: news.json on the public repository's news branch (docs/NEWS.md). Another address (http://127.0.0.1:...
@@ -344,12 +345,13 @@ bool ValidYouTubeId(const std::string& id) {
 }
 std::string WatchUrl(const std::string& id) { return "https://www.youtube.com/watch?v=" + id; }
 
-static const char* const kMonths[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+static const char* const kMonths[] = {N_("JAN"), N_("FEB"), N_("MAR"), N_("APR"), N_("MAY"), N_("JUN"),
+                                      N_("JUL"), N_("AUG"), N_("SEP"), N_("OCT"), N_("NOV"), N_("DEC")};
 std::string ShortDate(const std::string& iso) {
   if (!IsDate(iso)) return {};
   const int m = std::atoi(iso.substr(5, 2).c_str()), d = std::atoi(iso.substr(8, 2).c_str());
   if (m < 1 || m > 12) return {};
-  return std::to_string(d) + " " + kMonths[m - 1];
+  return std::to_string(d) + " " + TR(kMonths[m - 1]);
 }
 std::string DayLabel(const std::string& iso) {
   if (!IsDate(iso)) return {};
@@ -357,8 +359,8 @@ std::string DayLabel(const std::string& iso) {
   tm.tm_year = std::atoi(iso.substr(0, 4).c_str()) - 1900, tm.tm_mon = std::atoi(iso.substr(5, 2).c_str()) - 1;
   tm.tm_mday = std::atoi(iso.substr(8, 2).c_str()), tm.tm_hour = 12;
   std::mktime(&tm);  // fills in the weekday
-  static const char* const kDays[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
-  return std::string(kDays[std::clamp(tm.tm_wday, 0, 6)]) + " " + std::to_string(tm.tm_mday);
+  static const char* const kDays[] = {N_("SUN"), N_("MON"), N_("TUE"), N_("WED"), N_("THU"), N_("FRI"), N_("SAT")};
+  return std::string(TR(kDays[std::clamp(tm.tm_wday, 0, 6)])) + " " + std::to_string(tm.tm_mday);
 }
 
 std::string PictureUrl(const Item& item) {
@@ -437,7 +439,7 @@ bool Parse(const std::string& json, Feed& out, std::string& error, const std::st
       if (u.text.empty()) continue;
       if (!u.date.empty() && !IsDate(u.date)) note("upcoming \"" + u.text + "\": date not YYYY-MM-DD"), u.date.clear();
       if (IsDate(u.date) && u.date < today) continue;  // past
-      if (u.label.empty()) u.label = u.date.empty() ? "SOON" : DayLabel(u.date);
+      if (u.label.empty()) u.label = u.date.empty() ? TR("SOON") : DayLabel(u.date);
       out.upcoming.push_back(std::move(u));
     }
   }

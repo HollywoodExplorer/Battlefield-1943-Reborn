@@ -66,6 +66,7 @@ set(BF1943_SOURCES
     src/game_menu.cpp
     src/account_key.cpp
     src/launcher_kit.cpp
+    src/lang.cpp
     src/achievement_toast.cpp
     src/theme_chime.cpp
     src/reborn_achievements.cpp
@@ -92,6 +93,7 @@ set(BF1943_SOURCES
     src/native_input.cpp
     src/vehicle_binds.cpp
     src/tick_rate.cpp
+    src/net_rate.cpp
     src/flash_mouse.cpp
     src/flash_spawn.cpp
     src/lan_backend.cpp
@@ -107,6 +109,8 @@ set(BF1943_SOURCES
     src/auto_join.cpp
     src/comms.cpp
     src/audio_devices.cpp
+    src/briefing_audio.cpp
+    src/voiceover_audio.cpp
     src/comms_ui.cpp
     src/storm_patterns.cpp
     src/world_sync.cpp
@@ -137,6 +141,7 @@ set(BF1943_SOURCES
     src/vehicle_camera.cpp
     src/vehicle_views.cpp
     src/tick_blend.cpp
+    src/remote_ease.cpp
     src/linux_profiler.cpp
     src/effects.cpp
     src/night_lamps.cpp
@@ -179,6 +184,21 @@ else()
     add_executable(bf1943 ${BF1943_SOURCES})
 endif()
 
+# Recast & Detour (recastnavigation 1.6.0, zlib licence, third_party/recastnavigation, unchanged): the bots' navigation
+# mesh (src/bot_nav.cpp, bots2-0486). Built with DT_POLYREF64 (a large level's tile count) and DT_VIRTUAL_QUERYFILTER
+# (the bots' own route costs), the library and bot_nav.cpp alike; bots.cpp sees only bot_nav.h.
+file(GLOB BF_RECAST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Recast/Source/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Detour/Source/*.cpp")
+add_library(bf_recast STATIC ${BF_RECAST_SOURCES} src/bot_nav.cpp)
+target_include_directories(bf_recast
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Recast/Include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Detour/Include")
+target_compile_definitions(bf_recast PRIVATE DT_POLYREF64 DT_VIRTUAL_QUERYFILTER)
+target_compile_features(bf_recast PRIVATE cxx_std_20)
+target_link_libraries(bf1943 PRIVATE bf_recast)
+
 # Players get our Vulkan renderer only (DECISIONS.md, 5 Nov 2026 evening). The SDK's Xenos plugin (D3D12) is in the
 # developer build only, to capture reference frames.
 option(BF_DEV_TOOLS "Build the developer aids" OFF)
@@ -196,7 +216,7 @@ target_include_directories(bf1943 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sr
 # own code goes back to it (the flag given last wins). King Kong found this on the ROG Ally (its commit 39064772):
 # its recompiled movie decoder went from 13 to 30 FPS. (The renderer's targets: after their add_subdirectory below.)
 if(UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-    foreach(_bf_target bf1943 bf1943_recomp bf1943_recompiled)
+    foreach(_bf_target bf1943 bf1943_recomp bf1943_recompiled bf_recast)
         if(TARGET ${_bf_target})
             target_compile_options(${_bf_target} PRIVATE -mcmodel=small)
         endif()
@@ -245,6 +265,9 @@ set_source_files_properties(src/game_music.cpp PROPERTIES INCLUDE_DIRECTORIES
     "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src-bf/thirdparty/FFmpeg")
 # The weather's sounds (src/weather_audio.cpp): the same FFmpeg's MP3 decoder and parser.
 set_source_files_properties(src/weather_audio.cpp PROPERTIES INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src-bf/thirdparty/FFmpeg")
+# The first start's narrator (src/voiceover_audio.cpp): the same MP3 decoder, for TekRantGaming's recorded lines.
+set_source_files_properties(src/voiceover_audio.cpp PROPERTIES INCLUDE_DIRECTORIES
     "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/src-bf/thirdparty/FFmpeg")
 # The launcher's PNG and JPEG pictures (src/picture_decode.cpp): stb_image from the SDK copy's thirdparty/stb, static.
 set_source_files_properties(src/picture_decode.cpp PROPERTIES INCLUDE_DIRECTORIES

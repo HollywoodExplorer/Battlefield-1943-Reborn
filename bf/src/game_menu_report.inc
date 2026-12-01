@@ -198,7 +198,7 @@
       report::RetryPending(UserDir());
     }
     if (now - rp_counted_at_ > 3) rp_counted_at_ = now, rp_pending_ = report::PendingCount(UserDir());
-    return rp_pending_ > 0 ? fmt::format("{} WAITING", rp_pending_) : std::string();
+    return rp_pending_ > 0 ? TRF("{} WAITING", rp_pending_) : std::string();
   }
 
   // F12 with the game running: the window saved for a report (report.cpp TakeScreenshot), unless F12 is one of the
@@ -214,7 +214,7 @@
     }
     if (ImGui::GetTime() - rp_shot_at_ < 2.0 && d) {
       const kit::Fonts& f = kit::GetFonts();
-      const std::string t = rp_shot_ok_ ? "SCREENSHOT SAVED FOR A REPORT (F12)" : "COULD NOT TAKE A SCREENSHOT";
+      const std::string t = rp_shot_ok_ ? TR("SCREENSHOT SAVED FOR A REPORT (F12)") : TR("COULD NOT TAKE A SCREENSHOT");
       const float s = io.DisplaySize.y / 720.0f;
       const float w = kit::SpacedWidth(f.typed, 11 * s, t, 2 * s);
       const ImVec2 a(io.DisplaySize.x - w - 40 * s, 20 * s), b(io.DisplaySize.x - 16 * s, 44 * s);
@@ -234,19 +234,21 @@
     const ImVec2 b0 = a, b1(b.x, a.y + st(54));
     d->AddRectFilled(b0, b1, kit::kStrip);
     d->AddRectFilled(ImVec2(a.x, b1.y), ImVec2(b.x, b1.y + st(4)), kit::kStamp);
-    kit::GameText(d, kit::GameFont::kHeadlineMedium, st(26), ImVec2(a.x + st(20), a.y + st(13)), kit::kCream, "REPORT AN ISSUE");
-    const float hw = kit::GameTextWidth(kit::GameFont::kHeadlineMedium, st(26), "REPORT AN ISSUE");
-    const std::string what = report::DryRun() ? "DRY RUN \xC2\xB7 NOTHING LEAVES THIS PC"
-                             : report::Endpoint().empty() ? "FILES ON GITHUB" : "FILES ON GITHUB \xC2\xB7 NO ACCOUNT NEEDED";
+    const std::string heading = TR("REPORT AN ISSUE");
+    kit::GameText(d, kit::GameFont::kHeadlineMedium, st(26), ImVec2(a.x + st(20), a.y + st(13)), kit::kCream, heading);
+    const float hw = kit::GameTextWidth(kit::GameFont::kHeadlineMedium, st(26), heading);
+    const std::string what = report::DryRun() ? TR("DRY RUN \xC2\xB7 NOTHING LEAVES THIS PC")
+                             : report::Endpoint().empty() ? TR("FILES ON GITHUB") : TR("FILES ON GITHUB \xC2\xB7 NO ACCOUNT NEEDED");
     kit::Spaced(d, f.typed, st(9.5f), ImVec2(a.x + st(36) + hw, a.y + st(22)), report::DryRun() ? kit::kStamp : kit::kGold, what, st(2));
-    static const char* kSteps[] = {"1  YOUR REPORT", "2  WHAT GETS SENT", "3  SEND"};
+    static const char* kSteps[] = {N_("1  YOUR REPORT"), N_("2  WHAT GETS SENT"), N_("3  SEND")};
     float x = b.x - st(14);
     for (int i = 2; i >= 0; --i) {
-      const float w = kit::SpacedWidth(f.ui_bold, st(11), kSteps[i], st(1.5f)) + st(20);
+      const std::string step = TR(kSteps[i]);
+      const float w = kit::SpacedWidth(f.ui_bold, st(11), step, st(1.5f)) + st(20);
       const ImVec2 s0(x - w, a.y + st(14)), s1(x, a.y + st(40));
       d->AddRectFilled(s0, s1, i == rp_step_ ? kit::kGreen : IM_COL32(34, 35, 29, 255));
       kit::Spaced(d, f.ui_bold, st(11), ImVec2(s0.x + st(10), s0.y + st(5)), i == rp_step_ ? kit::kStripText : kit::kKhakiDim,
-                  kSteps[i], st(1.5f));
+                  step, st(1.5f));
       if (ImGui::IsMouseHoveringRect(s0, s1) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) RpGoStep(i);
       x = s0.x - st(5);
     }
@@ -266,7 +268,7 @@
     float x = at.x;
     const float h = st(26);
     for (int i = 0; i < int(names.size()); ++i) {
-      const std::string t = Upper(names[i]);
+      const std::string t = Upper(TR(names[i]));  // the type's and how often's names: shown here, sent in English
       const float w = kit::SpacedWidth(f.ui_bold, st(10.5f), t, st(1)) + st(20);
       const ImVec2 c0(x, at.y), c1(x + w, at.y + h);
       const bool on = i == chosen;
@@ -309,7 +311,7 @@
       d->AddRectFilled(ImVec2(cx, cy + st(1)), ImVec2(cx + st(2), cy + line_h - st(1)), kit::kInk);
     }
     if (!focused && int(lines.size()) > fit && !text.empty())
-      kit::Spaced(d, f.typed, st(8), ImVec2(b.x - st(60), b.y - st(30)), kit::kInkSection, "MORE...", st(1));
+      kit::Spaced(d, f.typed, st(8), ImVec2(b.x - st(60), b.y - st(30)), kit::kInkSection, TR("MORE..."), st(1));
     d->PopClipRect();
     const std::string count = fmt::format("{} / {}", text.size(), max);
     kit::Spaced(d, f.typed, st(7.5f), ImVec2(b.x - st(8) - kit::SpacedWidth(f.typed, st(7.5f), count, st(1)), b.y - st(13)),
@@ -335,11 +337,11 @@
           labels[n][0] = base[r][c];
           v.push_back({labels[n], base[r][c], shifted[r][c], 0, r, r == 3 ? c + 2 : c, 1});
         }
-      v.push_back({"SHIFT", 0, 0, 1, 3, 0, 2});
-      v.push_back({"NEW LINE", 0, 0, 4, 4, 0, 3});
-      v.push_back({"SPACE", ' ', ' ', 2, 4, 3, 4});
-      v.push_back({"DEL", 0, 0, 3, 4, 7, 2});
-      v.push_back({"DONE", 0, 0, 5, 4, 9, 2});
+      v.push_back({N_("SHIFT"), 0, 0, 1, 3, 0, 2});
+      v.push_back({N_("NEW LINE"), 0, 0, 4, 4, 0, 3});
+      v.push_back({N_("SPACE"), ' ', ' ', 2, 4, 3, 4});
+      v.push_back({N_("DEL"), 0, 0, 3, 4, 7, 2});
+      v.push_back({N_("DONE"), 0, 0, 5, 4, 9, 2});
       return v;
     }();
     return keys;
@@ -351,11 +353,12 @@
     const float gap = st(4), kh = st(30), cw = (w - st(20) - gap * 10) / 11;
     const ImVec2 b(a.x + w, a.y + st(34) + 5 * (kh + gap) + st(6));
     d->AddRectFilled(a, b, IM_COL32(29, 31, 25, 255));
-    kit::Spaced(d, f.typed, st(8.5f), ImVec2(a.x + st(10), a.y + st(10)), kit::kKhakiDim, "ON SCREEN KEYBOARD", st(2));
+    kit::Spaced(d, f.typed, st(8.5f), ImVec2(a.x + st(10), a.y + st(10)), kit::kKhakiDim, TR("ON SCREEN KEYBOARD"), st(2));
     if (device_ != Device::kKeyboard) {  // the controller's buttons on the keys (a keyboard just types)
       const kit::Style style = PromptStyle();
       float x = b.x - st(10);
-      const std::pair<kit::Button, const char*> hints[] = {{kit::Button::kX, "DELETE"}, {kit::Button::kY, "SPACE"}, {kit::Button::kLB, "SHIFT"}};
+      const std::pair<kit::Button, const char*> hints[] = {{kit::Button::kX, TR("DELETE")}, {kit::Button::kY, TR("SPACE")},
+                                                           {kit::Button::kLB, TR("SHIFT")}};
       for (const auto& [btn, label] : hints) {
         const float tw = kit::SpacedWidth(f.typed, st(8), label, st(1.5f));
         x -= tw;
@@ -377,7 +380,7 @@
                          : hover ? kit::kPaperLight : kit::kPaperCard;
       d->AddRectFilled(k0, k1, rp_keys_ ? fill : (fill & 0x00FFFFFF) | 0xB0000000);
       if (key.kind == 1 && rp_shift_) d->AddRectFilled(ImVec2(k0.x, k1.y - st(3)), k1, sel ? kit::kCream : kit::kGreen);
-      std::string label = key.kind == 0 ? std::string(1, rp_shift_ ? key.shifted : key.ch) : key.label;
+      std::string label = key.kind == 0 ? std::string(1, rp_shift_ ? key.shifted : key.ch) : std::string(TR(key.label));
       const bool white = sel || key.kind == 5;
       ImFont* font = key.kind == 0 ? f.ui : f.ui_bold;
       const float size = key.kind == 0 ? st(15) : st(10.5f);
@@ -490,8 +493,8 @@
         // either is sent unchecked: the fields say so).
         REXLOG_ERROR("BF report: gathering the details failed ({})", e.what());
         job->parts.clear();
-        report::Part p{"game", "Game"};
-        p.summary = "The details could not be gathered";
+        report::Part p{"game", N_("Game")};  // sent in English; step 2's list shows them translated
+        p.summary = N_("The details could not be gathered");
         job->parts.push_back(p);
         job->scrubbed = report::Draft{};
         job->scrubbed.type = d.type;
@@ -579,7 +582,7 @@
       const bool focused = rp_field_ == field;
       switch (field) {
         case kRpType: {
-          RpLabel(d, st, ImVec2(x0, y), "TYPE OF ISSUE", true);
+          RpLabel(d, st, ImVec2(x0, y), TR("TYPE OF ISSUE"), true);
           std::vector<std::string> names;
           for (int t = 0; t < report::kTypeCount; ++t) names.push_back(report::TypeName(t));
           const int c = RpChips(d, st, ImVec2(x0, y + st(14)), names, rp_.type, focused);
@@ -588,7 +591,7 @@
           break;
         }
         case kRpOften: {
-          RpLabel(d, st, ImVec2(x0, y), "HOW OFTEN", false);
+          RpLabel(d, st, ImVec2(x0, y), TR("HOW OFTEN"), false);
           std::vector<std::string> names(std::begin(report::kOften), std::end(report::kOften));
           const int c = RpChips(d, st, ImVec2(x0, y + st(14)), names, rp_.often, focused);
           if (c >= 0) rp_.often = c, RpFocus(kRpOften), RpChanged();
@@ -597,12 +600,12 @@
         }
         case kRpExpected: {  // with What happened instead beside it
           const float mid = (x0 + x1) * 0.5f;
-          RpLabel(d, st, ImVec2(x0, y), "WHAT YOU EXPECTED", false, "OPTIONAL");
-          RpLabel(d, st, ImVec2(mid + st(8), y), "WHAT HAPPENED INSTEAD", false, "OPTIONAL");
+          RpLabel(d, st, ImVec2(x0, y), TR("WHAT YOU EXPECTED"), false, TR("OPTIONAL"));
+          RpLabel(d, st, ImVec2(mid + st(8), y), TR("WHAT HAPPENED INSTEAD"), false, TR("OPTIONAL"));
           if (RpBox(d, st, ImVec2(x0, y + st(14)), ImVec2(mid - st(8), y + st(46)), rp_.expected, "", report::kShortMax,
                     rp_field_ == kRpExpected, false))
             clicked_field = kRpExpected;
-          if (RpBox(d, st, ImVec2(mid + st(8), y + st(14)), ImVec2(x1, y + st(46)), rp_.actual, "If it is not said above",
+          if (RpBox(d, st, ImVec2(mid + st(8), y + st(14)), ImVec2(x1, y + st(46)), rp_.actual, TR("If it is not said above"),
                     report::kShortMax, rp_field_ == kRpActual, false))
             clicked_field = kRpActual;
           y += st(56);
@@ -611,15 +614,15 @@
         case kRpActual: break;  // drawn with Expected
         default: {
           const bool idea = rp_.type == report::kSuggestion;
-          const char* name = field == kRpTitle ? "TITLE" : field == kRpWhat ? (idea ? "YOUR IDEA" : "WHAT HAPPENED")
-                             : field == kRpSteps ? (idea ? "WHY IT HELPS" : "STEPS TO REPRODUCE") : "CONTACT";
+          const char* name = field == kRpTitle ? TR("TITLE") : field == kRpWhat ? (idea ? TR("YOUR IDEA") : TR("WHAT HAPPENED"))
+                             : field == kRpSteps ? (idea ? TR("WHY IT HELPS") : TR("STEPS TO REPRODUCE")) : TR("CONTACT");
           const bool required = field == kRpTitle || field == kRpWhat;
-          const std::string note = field == kRpTitle ? "ONE LINE, WHAT WENT WRONG" : field == kRpContact ? "OPTIONAL, IF YOU WANT A REPLY"
-                                   : required ? "" : "OPTIONAL";
+          const std::string note = field == kRpTitle ? TR("ONE LINE, WHAT WENT WRONG") : field == kRpContact ? TR("OPTIONAL, IF YOU WANT A REPLY")
+                                   : required ? "" : TR("OPTIONAL");
           RpLabel(d, st, ImVec2(x0, y), name, required, note);
           const float h = field == kRpWhat ? st(80) : field == kRpSteps ? st(60) : st(32);
-          const std::string hint = field == kRpContact ? "A Discord or GitHub name, shown on the public report. Empty stays anonymous."
-                                   : field == kRpSteps && !idea ? "1. Join a server..." : "";
+          const std::string hint = field == kRpContact ? TR("A Discord or GitHub name, shown on the public report. Empty stays anonymous.")
+                                   : field == kRpSteps && !idea ? TR("1. Join a server...") : "";
           if (RpBox(d, st, ImVec2(x0, y + st(14)), ImVec2(x1, y + st(14) + h), *RpText(field), hint, RpMax(field), focused,
                     RpMulti(field)))
             clicked_field = field;
@@ -634,7 +637,7 @@
     // ---- the right column: the screenshot, the keys, what is attached
     const float rx = st.P(744, 0).x, rw = st(472);
     {
-      RpLabel(d, st, ImVec2(rx, st.P(0, 92).y), "SCREENSHOT", false, "OPTIONAL");
+      RpLabel(d, st, ImVec2(rx, st.P(0, 92).y), TR("SCREENSHOT"), false, TR("OPTIONAL"));
       const ImVec2 a(rx, st.P(0, 106).y), b(rx + rw, st.P(0, 176).y);
       d->AddRectFilled(a, b, kit::kPaperLight);
       d->AddRect(a, b, kit::kBorder, 0, 0, 1.0f);
@@ -643,10 +646,10 @@
       if (!shot.empty() && kit::DrawImageFile(d, shot, ImVec2(a.x + st(6), a.y + st(6)), ImVec2(a.x + st(6) + st(103), b.y - st(6)), false,
                                               false, 320, rp_want_shot_ ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 80)))
         tx = a.x + st(120);
-      const std::string head = shot.empty() ? "No screenshot yet" : rp_want_shot_ ? "Your newest screenshot, attached" : "Not attached";
+      const std::string head = shot.empty() ? TR("No screenshot yet") : rp_want_shot_ ? TR("Your newest screenshot, attached") : TR("Not attached");
       d->AddText(f.ui_bold, st(13), ImVec2(tx, a.y + st(8)), kit::kInk, head.c_str());
-      const std::string sub = shot.empty() ? "Press F12 in a match to save one, then come back here. It is attached by itself."
-                                           : shot.filename().string() + ". Y attaches or leaves it out.";
+      const std::string sub = shot.empty() ? TR("Press F12 in a match to save one, then come back here. It is attached by itself.")
+                                           : TRF("{}. Y attaches or leaves it out.", shot.filename().string());
       kit::Wrapped(d, f.ui, st(11.5f), ImVec2(tx, a.y + st(28)), kit::kInkFaint, sub, b.x - tx - st(10));
       if (!shot.empty() && ImGui::IsMouseHoveringRect(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) in.y = true;
       if (in.y && !rp_keys_ && !shot.empty()) {
@@ -660,11 +663,11 @@
       const ImVec2 a(rx, st.P(0, 420).y), b(rx + rw, st.P(0, 520).y);
       d->AddRectFilled(a, b, kit::kPaperLight);
       d->AddRect(a, b, kit::kBorder, 0, 0, 1.0f);
-      RpLabel(d, st, ImVec2(a.x + st(12), a.y + st(10)), "SENT WITH IT", false);
+      RpLabel(d, st, ImVec2(a.x + st(12), a.y + st(10)), TR("SENT WITH IT"), false);
       kit::Wrapped(d, f.ui, st(12), ImVec2(a.x + st(12), a.y + st(26)), kit::kInkFaint,
-                   "Game and PC details, display and graphics settings, the last match, a crash report from the last week if "
-                   "there is one, and the end of your log. Private details are removed. The next step shows all of it, and "
-                   "any part can be left out.",
+                   TR("Game and PC details, display and graphics settings, the last match, a crash report from the last week "
+                      "if there is one, and the end of your log. Private details are removed. The next step shows all of it, "
+                      "and any part can be left out."),
                    rw - st(24));
     }
     if (const std::string notice = RpOverlayNotice(); !notice.empty())
@@ -672,18 +675,19 @@
     // ---- the foot
     std::vector<Cue> cues;
     if (rp_keys_) {
-      cues = {{kit::Button::kA, "Type"}, {kit::Button::kX, "Delete"}, {kit::Button::kY, "Space"}, {kit::Button::kB, "Done typing", "Esc"}};
+      cues = {{kit::Button::kA, TR("Type")}, {kit::Button::kX, TR("Delete")}, {kit::Button::kY, TR("Space")},
+              {kit::Button::kB, TR("Done typing"), "Esc"}};
     } else {
-      if (text_field && device_ != Device::kKeyboard) cues.push_back({kit::Button::kA, "Type"});
-      if (!text_field) cues.push_back({kit::Button::kDpad, "Choose", "Left"});
-      cues.push_back({kit::Button::kRB, "Next: what gets sent", "Ctrl+Enter", true});
-      cues.push_back({kit::Button::kB, "Back", "Esc"});
+      if (text_field && device_ != Device::kKeyboard) cues.push_back({kit::Button::kA, TR("Type")});
+      if (!text_field) cues.push_back({kit::Button::kDpad, TR("Choose"), "Left"});
+      cues.push_back({kit::Button::kRB, TR("Next: what gets sent"), "Ctrl+Enter", true});
+      cues.push_back({kit::Button::kB, TR("Back"), "Esc"});
     }
     const float pw = Prompts(d, st, st.P(64, 720 - 30 - 36), cues, in, 15);
-    const std::string help = !rp_error_.empty() ? Upper(rp_error_)
-                             : rp_keys_ ? "THE D-PAD MOVES ON THE KEYS \xC2\xB7 LB SHIFT \xC2\xB7 DONE OR B CLOSES THEM"
-                             : device_ == Device::kKeyboard ? "JUST TYPE \xC2\xB7 TAB NEXT FIELD \xC2\xB7 ENTER A NEW LINE \xC2\xB7 CTRL+V PASTES"
-                                                            : "UP AND DOWN PICK A FIELD \xC2\xB7 LEFT AND RIGHT PICK A CHOICE";
+    const std::string help = !rp_error_.empty() ? Upper(TR(rp_error_))  // report::Validate's words, translated here
+                             : rp_keys_ ? TR("THE D-PAD MOVES ON THE KEYS \xC2\xB7 LB SHIFT \xC2\xB7 DONE OR B CLOSES THEM")
+                             : device_ == Device::kKeyboard ? TR("JUST TYPE \xC2\xB7 TAB NEXT FIELD \xC2\xB7 ENTER A NEW LINE \xC2\xB7 CTRL+V PASTES")
+                                                            : TR("UP AND DOWN PICK A FIELD \xC2\xB7 LEFT AND RIGHT PICK A CHOICE");
     kit::Spaced(d, f.typed, st(8.5f), ImVec2(st.P(64, 0).x + pw + st(10), st.P(0, 720 - 30 - 36 + 12).y),
                 rp_error_.empty() ? kit::kKhakiText : IM_COL32(255, 140, 120, 255), help, st(1.5f));
     // ---- the input
@@ -738,10 +742,12 @@
       notice.clear();
       if (!names.empty()) {
         std::string who;
-        for (size_t i = 0; i < names.size(); ++i) who += (i == 0 ? "" : " and ") + names[i];
-        notice = who + (names.size() == 1 ? " is" : " are") +
-                 " hooked into the game. If the game crashes at its first frame, close it or turn its overlay off for "
-                 "bf1943.exe, and say so in your report.";
+        for (size_t i = 0; i < names.size(); ++i) who += (i == 0 ? std::string() : " " + std::string(TR("and")) + " ") + names[i];
+        notice = names.size() == 1
+                     ? TRF("{} is hooked into the game. If the game crashes at its first frame, close it or turn its overlay "
+                           "off for bf1943.exe, and say so in your report.", who)
+                     : TRF("{} are hooked into the game. If the game crashes at its first frame, close it or turn its overlay "
+                           "off for bf1943.exe, and say so in your report.", who);
       }
     }
     return notice;
@@ -765,7 +771,7 @@
     bool in_details = false, in_fence = false;
     int folded = 0;
     auto flush_more = [&] {
-      if (folded > 3) rp_lines_.push_back({5, fmt::format("... {} more lines, folded away on GitHub", folded - 3), ""});
+      if (folded > 3) rp_lines_.push_back({5, TRF("... {} more lines, folded away on GitHub", folded - 3), ""});
       folded = 0;
     };
     for (const std::string& line : body_lines) {
@@ -827,17 +833,17 @@
 
   void RpReviewStep(ImDrawList* d, ImGuiIO& io, const Stage& st, Input in) {
     const kit::Fonts& f = kit::GetFonts();
-    std::vector<Cue> cues = {{kit::Button::kA, "Tick / untick"}, {kit::Button::kLB, "Back to the report"},
-                             {kit::Button::kRB, "Next: send", "", true}, {kit::Button::kB, "Back", "Esc"}};
+    std::vector<Cue> cues = {{kit::Button::kA, TR("Tick / untick")}, {kit::Button::kLB, TR("Back to the report")},
+                             {kit::Button::kRB, TR("Next: send"), "", true}, {kit::Button::kB, TR("Back"), "Esc"}};
     Prompts(d, st, st.P(64, 720 - 30 - 36), cues, in, 15);
     if (!RpParts()) {
-      kit::Spaced(d, f.typed, st(11), st.P(64, 100), kit::kInkSection, "GATHERING THE DETAILS...", st(2));
+      kit::Spaced(d, f.typed, st(11), st.P(64, 100), kit::kInkSection, TR("GATHERING THE DETAILS..."), st(2));
       if (in.back || in.prev_tab) RpGoStep(0);
       return;
     }
     // ---- the left column: the parts and their ticks
     const float x0 = st.P(64, 0).x, x1 = st.P(560, 0).x;
-    RpLabel(d, st, ImVec2(x0, st.P(0, 92).y), "SENT WITH YOUR REPORT", false, "A TICKS OR UNTICKS");
+    RpLabel(d, st, ImVec2(x0, st.P(0, 92).y), TR("SENT WITH YOUR REPORT"), false, TR("A TICKS OR UNTICKS"));
     const int n = int(rp_parts_.size());
     rp_row_ = std::clamp(rp_row_, 0, n);
     float y = st.P(0, 108).y;
@@ -863,13 +869,13 @@
         const ImVec2 pts[] = {ImVec2(c0.x + st(3.5f), c0.y + st(8)), ImVec2(c0.x + st(7), c0.y + st(11.5f)), ImVec2(c0.x + st(12.5f), c0.y + st(4.5f))};
         d->AddPolyline(pts, 3, IM_COL32(255, 255, 255, 255), 0, st(2.2f));
       }
-      d->AddText(f.ui_bold, st(13), ImVec2(c1.x + st(10), a.y + st(5)), p.available ? kit::kInk : kit::kInkSection, p.name.c_str());
+      d->AddText(f.ui_bold, st(13), ImVec2(c1.x + st(10), a.y + st(5)), p.available ? kit::kInk : kit::kInkSection, TR(p.name).c_str());
       if (!p.text.empty() && p.available) {
         const std::string kb = fmt::format("{:.1f} KB", double(p.text.size()) / 1024.0);
         kit::Spaced(d, f.typed, st(8), ImVec2(b.x - st(8) - kit::SpacedWidth(f.typed, st(8), kb, st(1)), a.y + st(8)), kit::kInkSection, kb, st(1));
       }
       d->PushClipRect(ImVec2(c1.x + st(10), a.y), ImVec2(b.x - st(6), b.y), true);
-      d->AddText(f.ui, st(11), ImVec2(c1.x + st(10), a.y + st(24)), kit::kInkFaint, p.summary.c_str());
+      d->AddText(f.ui, st(11), ImVec2(c1.x + st(10), a.y + st(24)), kit::kInkFaint, TR(p.summary).c_str());
       d->PopClipRect();
       if (ImGui::IsMouseHoveringRect(a, b)) {
         if (io.MouseDelta.x + io.MouseDelta.y != 0) rp_row_ = i;
@@ -884,9 +890,9 @@
       d->AddRectFilled(a, b, IM_COL32(206, 62, 48, 22));
       d->AddRectFilled(a, ImVec2(a.x + st(4), b.y), kit::kStamp);
       kit::Wrapped(d, f.ui, st(11.5f), ImVec2(a.x + st(14), a.y + st(8)), kit::kInkFaint,
-                   "Removed before anything is sent: your Windows user name and PC name, folder paths in your user folder, "
-                   "IP addresses, your name's recovery code, your install id, keys and tokens, e-mail addresses. What you "
-                   "see on the right is exactly what is sent.",
+                   TR("Removed before anything is sent: your Windows user name and PC name, folder paths in your user "
+                      "folder, IP addresses, your name's recovery code, your install id, keys and tokens, e-mail addresses. "
+                      "What you see on the right is exactly what is sent."),
                    b.x - a.x - st(24));
     }
     // ---- the right column: the issue as GitHub shows it
@@ -951,7 +957,7 @@
           case 7: d->AddText(f.ui, st(10.5f), ImVec2(px, py), gh_dim, l.a.c_str()); break;
           case 8:
             if (shot.empty() || !kit::DrawImageFile(d, shot, ImVec2(px, py + st(4)), ImVec2(px + st(128), py + st(76)), false, false, 320))
-              d->AddText(f.ui, size, ImVec2(px, py), gh_dim, "[the screenshot]");
+              d->AddText(f.ui, size, ImVec2(px, py), gh_dim, TR("[the screenshot]"));
             break;
           default: d->AddText(f.ui, size, ImVec2(px, py), gh_ink, l.a.c_str()); break;
         }
@@ -966,8 +972,8 @@
       d->AddRectFilled(ImVec2(pb.x - st(6), at), ImVec2(pb.x - st(3), at + knob), rp_row_ == n ? kit::kGreen : IM_COL32(175, 184, 193, 255), st(2));
     }
     kit::Spaced(d, f.typed, st(8), ImVec2(pa.x, pb.y + st(8)), rp_row_ == n ? kit::kGreenBright : kit::kInkSection,
-                rp_row_ == n ? "THE PREVIEW: UP AND DOWN SCROLL IT \xC2\xB7 B BACK TO THE LIST"
-                             : "DOWN PAST THE LAST PART, OR THE MOUSE WHEEL, SCROLLS THE PREVIEW",
+                rp_row_ == n ? TR("THE PREVIEW: UP AND DOWN SCROLL IT \xC2\xB7 B BACK TO THE LIST")
+                             : TR("DOWN PAST THE LAST PART, OR THE MOUSE WHEEL, SCROLLS THE PREVIEW"),
                 st(1.5f));
     // ---- the input
     auto toggle = [&](int i) {
@@ -1004,7 +1010,7 @@
     const kit::Fonts& f = kit::GetFonts();
     (void)io;
     if (!RpParts()) {
-      kit::Spaced(d, f.typed, st(11), st.P(64, 100), kit::kInkSection, "GATHERING THE DETAILS...", st(2));
+      kit::Spaced(d, f.typed, st(11), st.P(64, 100), kit::kInkSection, TR("GATHERING THE DETAILS..."), st(2));
       if (in.back || in.prev_tab) RpGoStep(1);
       return;
     }
@@ -1018,7 +1024,7 @@
     const bool done = state == report::Send::kSent || state == report::Send::kDuplicate;
     // ---- the left column: the three ways
     const float x0 = st.P(64, 0).x, x1 = st.P(600, 0).x;
-    RpLabel(d, st, ImVec2(x0, st.P(0, 92).y), "HOW TO SEND IT", false);
+    RpLabel(d, st, ImVec2(x0, st.P(0, 92).y), TR("HOW TO SEND IT"), false);
     const ImVec2 ca(x0, st.P(0, 108).y), cb(x1, st.P(0, 108 + 96 * float(rows.size()) + 16).y);
     d->AddRectFilled(ca, cb, kit::kPaperLight);
     d->AddRect(ca, cb, kit::kBorder, 0, 0, 1.0f);
@@ -1028,16 +1034,17 @@
     for (int i = 0; i < int(rows.size()); ++i) {
       const int r = rows[size_t(i)];
       const kit::Button btn = r == kSendNow ? kit::Button::kA : r == kBrowser ? kit::Button::kY : kit::Button::kX;
-      const char* head = r == kSendNow ? (report::DryRun() ? "SEND NOW (DRY RUN)" : "SEND NOW")
-                         : r == kBrowser ? "OPEN ON GITHUB WITH MY ACCOUNT" : "COPY THE REPORT";
-      const char* sub = r == kSendNow ? "No GitHub account needed" : r == kBrowser ? "Your browser, the form filled in: you press Submit"
-                                                                                   : "For Discord, or anywhere else";
+      const char* head = r == kSendNow ? (report::DryRun() ? TR("SEND NOW (DRY RUN)") : TR("SEND NOW"))
+                         : r == kBrowser ? TR("OPEN ON GITHUB WITH MY ACCOUNT") : TR("COPY THE REPORT");
+      const char* sub = r == kSendNow ? TR("No GitHub account needed")
+                        : r == kBrowser ? TR("Your browser, the form filled in: you press Submit")
+                                        : TR("For Discord, or anywhere else");
       const char* text =
-          r == kSendNow ? "Sent to our report service, which files it on GitHub for you. If the same crash is already "
-                          "filed, yours is added to it instead."
-          : r == kBrowser ? "For players with a GitHub account who want replies by e-mail. What does not fit in the link "
-                            "(the log) is copied: paste it into the Log box. The screenshot's folder opens to drag it in."
-                          : "The whole report as text on your clipboard.";
+          r == kSendNow ? TR("Sent to our report service, which files it on GitHub for you. If the same crash is already "
+                             "filed, yours is added to it instead.")
+          : r == kBrowser ? TR("For players with a GitHub account who want replies by e-mail. What does not fit in the link "
+                               "(the log) is copied: paste it into the Log box. The screenshot's folder opens to drag it in.")
+                          : TR("The whole report as text on your clipboard.");
       const float hw = kit::SpacedWidth(f.ui_bold, st(12.5f), head, st(1.2f));
       const ImVec2 b0(x0 + st(14), y), b1(b0.x + std::max(hw, kit::TextWidth(f.ui, st(9.5f), sub)) + st(52), y + st(38));
       const bool sel = rp_send_row_ == i;
@@ -1065,35 +1072,36 @@
       ImU32 edge = kit::kRule;
       switch (state) {
         case report::Send::kSending:
-          kicker = "SENDING", head = "ONE MOMENT", text = "Your report is on its way to the report service.";
+          kicker = TR("SENDING"), head = TR("ONE MOMENT"), text = TR("Your report is on its way to the report service.");
           break;
         case report::Send::kSent:
-          edge = kit::kGreen, kicker = "SENT", head = "THANK YOU, SOLDIER";
-          text = fmt::format("Filed as issue #{}: {}. A opens it.", rp_job_->issue, rp_job_->url);
+          edge = kit::kGreen, kicker = TR("SENT"), head = TR("THANK YOU, SOLDIER");
+          text = TRF("Filed as issue #{}: {}. A opens it.", rp_job_->issue, rp_job_->url);
           break;
         case report::Send::kDuplicate:
-          edge = IM_COL32(217, 160, 58, 255), kicker = "ALREADY KNOWN", head = "ADDED TO AN ISSUE";
-          text = fmt::format("This is already issue #{}. Your details were added to it, which tells us how many players it "
-                             "hits. A opens it.",
-                             rp_job_->issue);
+          edge = IM_COL32(217, 160, 58, 255), kicker = TR("ALREADY KNOWN"), head = TR("ADDED TO AN ISSUE");
+          text = TRF("This is already issue #{}. Your details were added to it, which tells us how many players it "
+                     "hits. A opens it.",
+                     rp_job_->issue);
           break;
         case report::Send::kKept:
-          edge = kit::kStamp, kicker = "NOT SENT YET", head = "SAVED FOR LATER";
-          text = "The report service did not answer. Your report is kept and sent by itself the next time the game "
-                 "starts online. Nothing you typed is lost. A tries again; GitHub in the browser and Copy work now.";
+          edge = kit::kStamp, kicker = TR("NOT SENT YET"), head = TR("SAVED FOR LATER");
+          text = TR("The report service did not answer. Your report is kept and sent by itself the next time the game "
+                    "starts online. Nothing you typed is lost. A tries again; GitHub in the browser and Copy work now.");
           break;
         case report::Send::kRefused:
-          edge = kit::kStamp, kicker = "NOT SENT", head = "REFUSED";
-          text = rp_job_->message + " GitHub in the browser and Copy still work.";
+          edge = kit::kStamp, kicker = TR("NOT SENT"), head = TR("REFUSED");
+          text = rp_job_->message + " " + TR("GitHub in the browser and Copy still work.");  // the service's own words first
           break;
         case report::Send::kDryRun:
-          edge = kit::kStamp, kicker = "DRY RUN", head = "NOTHING WAS SENT";
-          text = "The exact request and the issue it would create were written to " + rp_job_->message +
-                 " in your user folder (and the request beside it, .json and .http).";
+          edge = kit::kStamp, kicker = TR("DRY RUN"), head = TR("NOTHING WAS SENT");
+          text = TRF("The exact request and the issue it would create were written to {} in your user folder (and the "
+                     "request beside it, .json and .http).",
+                     rp_job_->message);
           break;
         default:
-          kicker = "READY", head = "CHECKED AND READY";
-          text = fmt::format("{} \xC2\xB7 {} parts attached, {:.0f} KB. Private details removed.",
+          kicker = TR("READY"), head = TR("CHECKED AND READY");
+          text = TRF("{} \xC2\xB7 {} parts attached, {:.0f} KB. Private details removed.",
                              report::Title(rp_sent_draft_), std::count_if(rp_parts_.begin(), rp_parts_.end(),
                                                                           [](const report::Part& p) { return p.on && p.available; }),
                              double(report::RequestJson(rp_sent_draft_, rp_parts_).size()) / 1024.0);
@@ -1107,10 +1115,10 @@
     }
     // ---- the foot
     std::vector<Cue> cues;
-    if (relay) cues.push_back({kit::Button::kA, done ? "Open the issue" : state == report::Send::kKept ? "Try again" : "Send now"});
-    cues.push_back({kit::Button::kY, "GitHub instead"});
-    cues.push_back({kit::Button::kX, "Copy"});
-    cues.push_back({kit::Button::kB, done ? "Back to the menu" : "Back", "Esc"});
+    if (relay) cues.push_back({kit::Button::kA, done ? TR("Open the issue") : state == report::Send::kKept ? TR("Try again") : TR("Send now")});
+    cues.push_back({kit::Button::kY, TR("GitHub instead")});
+    cues.push_back({kit::Button::kX, TR("Copy")});
+    cues.push_back({kit::Button::kB, done ? TR("Back to the menu") : TR("Back"), "Esc"});
     Prompts(d, st, st.P(64, 720 - 30 - 36), cues, in, 15);
     // ---- the input
     if (in.up) rp_send_row_ = std::max(0, rp_send_row_ - 1);
@@ -1136,12 +1144,12 @@
       if (!rest.empty()) ImGui::SetClipboardText(rest.c_str());
       if (report::DryRun()) {
         const fs::path file = report::DryRunUrl(UserDir(), url, rest);
-        rp_note_ = "DRY RUN: the browser was not opened. The link (" + std::to_string(url.size()) + " characters) is in reports\\" +
-                   file.filename().string() + ".";
+        rp_note_ = TRF("DRY RUN: the browser was not opened. The link ({} characters) is in reports\\{}.", url.size(),
+                       file.filename().string());
       } else {
         OpenUrl(url);
-        rp_note_ = rest.empty() ? "Opened in your browser: press Submit new issue there."
-                                : "Opened in your browser. The log is on your clipboard: paste it into the Log box, then press Submit.";
+        rp_note_ = rest.empty() ? TR("Opened in your browser: press Submit new issue there.")
+                                : TR("Opened in your browser. The log is on your clipboard: paste it into the Log box, then press Submit.");
 #if defined(_WIN32)
         for (const report::Part& p : rp_parts_)
           if (p.id == "screenshot" && p.on && p.available)
@@ -1153,7 +1161,7 @@
       REXLOG_INFO("BF report: GitHub in the browser ({} bytes in the link, {} copied)", url.size(), rest.size());
     } else if (act == kCopy) {
       ImGui::SetClipboardText(report::CopyText(rp_sent_draft_, rp_parts_).c_str());
-      rp_note_ = "Copied: paste it into Discord's bug reports channel, or anywhere.", rp_note_at_ = ImGui::GetTime();
+      rp_note_ = TR("Copied: paste it into Discord's bug reports channel, or anywhere."), rp_note_at_ = ImGui::GetTime();
       REXLOG_INFO("BF report: copied to the clipboard");
     }
     // A sent report's draft is done with, and a kept one's too (it goes by itself; Try again resends it).

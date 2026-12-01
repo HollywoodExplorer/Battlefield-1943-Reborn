@@ -326,18 +326,29 @@ bool BfFontReadyNamed(const std::string& name, const fs::path& game_dir, const f
   return f != nullptr;
 }
 
-// The text's characters for the glyph tables (which hold U+2122 too): bytes as they are, a soldier name's trademark
-// sign (UTF-8 E2 84 A2, player_name.h) as the one character 0x2122.
+// The text's characters for the glyph tables (which hold U+2122 too, a soldier name's trademark sign, player_name.h).
+// UTF-8 to code points (the atlases' Glyph values). Until 1 Dec 2026 each byte was one glyph and only the TM sign was
+// decoded, so every accented letter of our translations (lang.h) drew as two wrong ones (German "Stürme" as
+// "St", A tilde, one quarter, "rme"). A byte that does not start a whole UTF-8 sequence stays itself.
 std::vector<int> CodePoints(const std::string& text) {
   std::vector<int> out;
   out.reserve(text.size());
   for (size_t i = 0; i < text.size(); ++i) {
-    if (text.compare(i, 3, "\xE2\x84\xA2") == 0) {
-      out.push_back(0x2122);
-      i += 2;
-    } else {
-      out.push_back(static_cast<unsigned char>(text[i]));
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    const size_t n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    int cp = c & (0x3F >> n);
+    bool ok = n > 0 && i + n < text.size();
+    for (size_t k = 1; ok && k <= n; ++k) {
+      const unsigned char cc = static_cast<unsigned char>(text[i + k]);
+      ok = (cc & 0xC0) == 0x80;
+      cp = (cp << 6) | (cc & 0x3F);
     }
+    if (!ok) {
+      out.push_back(c);
+      continue;
+    }
+    out.push_back(cp);
+    i += n;
   }
   return out;
 }

@@ -3,6 +3,7 @@
 #include "shaders.h"
 
 #include "device.h"
+#include "cpu_cores.h"
 #include "diag.h"
 
 #include "spirv_patch.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <string>
 #include <vector>
@@ -68,7 +70,7 @@ ShaderCache::~ShaderCache() {
 bool ShaderCache::Initialize(IRenderDevice* device, const RenderScale& scale) {
   device_ = device;
   scale_ = scale;
-  // What the device created by device.cpp has. DiligentCore enables neither clip and cull distances nor
+  // What the device created by device.cpp has. DiligentCore enables no cull distances (clip distances: below) nor
   // sample rate shading, and NativeXRenderer sets texture swizzles in the shader (system constants) rather
   // than in image views. Memory export (vertex and pixel stores) is not used by POTCAWE; off for now.
   features_ = rg::SpirvShaderTranslator::Features(false);
@@ -84,13 +86,19 @@ bool ShaderCache::Initialize(IRenderDevice* device, const RenderScale& scale) {
   features_.max_storage_buffer_range = range >= 512u * 1024 * 1024 ? UINT32_MAX : range;
   features_.full_draw_index_uint32 = true;
   features_.image_view_format_swizzle = false;
+  // Clip distances, for the vertex shaders' bad positions (Modification::vertex::nan_clip, DrawPath; 0.4.8.6):
+  // diligent_patches/0013 enables the feature where the device has it.
+  features_.clip_distance = ClipDistanceSupported(device);
   translator_ = std::make_unique<rg::SpirvShaderTranslator>(features_, true, true, false);
   translator_->SetFractionalResolutionScale(scale_.x, scale_.y);
   translator_->SetSoftShadowFetchConstant(soft_shadow_fetch_constant_);
+  // NXR_NAN_CLIP_LARGEST=<value> (a diagnosis aid, D256): the largest coordinate a good vertex position may have.
+  if (const char* v = std::getenv("NXR_NAN_CLIP_LARGEST"); v && *v) translator_->SetNanClipLargest(float(std::atof(v)));
   // Two workers: a level load translates about a hundred shaders at up to 2.7 ms each, and the game's
   // threads and DiligentCore's pipeline compilation threads (D28) need the cores at the same time. With 16 threads
   // or more, four (D128: Battlefield 1943 translates hundreds at a spawn).
-  const unsigned threads = std::thread::hardware_concurrency();
+  // win-0486: the processors this process may run on, not the whole PC's (the same number when nothing limits it).
+  const unsigned threads = AvailableProcessors();
   unsigned worker_count = threads >= 16 ? 4 : threads >= 4 ? 2 : 1;
   for (unsigned i = 0; i < worker_count; ++i) workers_.emplace_back([this] { Worker(); });
   return true;

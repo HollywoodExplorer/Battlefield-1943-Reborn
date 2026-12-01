@@ -565,6 +565,47 @@ void GuestMemory::EndFrame() {
   written_again_within_ = uint32_t(std::lround(kWrittenAgainWithin * scale));
   watch_again_after_ = uint32_t(std::lround(kWatchAgainAfter * scale));
   compare_unwatched_ = copy_ && REXCVAR_GET(native_x_renderer_compare_unwatched);
+  CheckMirror();
+}
+
+// NXR_MIRROR_CHECK=<pages a frame> (a diagnosis aid, 0.4.8.6 horizon-0486): at each frame's end that many watched pages
+// (in turn, all of them over time) that the SDK holds valid, under its watch lock, hashed again and compared with the
+// hash of what the mirror was given. Under the lock no reported write to a valid page can be missed, so a difference is
+// a CPU write the write watch never reported: the GPU then draws with stale data there (vertices, indices, textures).
+void GuestMemory::CheckMirror() {
+  static const uint32_t per_frame = [] {
+    const char* v = std::getenv("NXR_MIRROR_CHECK");
+    return v && *v ? uint32_t(std::strtoul(v, nullptr, 10)) : 0u;
+  }();
+  if (!per_frame || page_hashes_.empty()) return;
+  const uint32_t page_shift = GetPageSizeLog2();
+  const uint32_t page_size = UINT32_C(1) << page_shift;
+  const uint32_t pages = uint32_t(page_hashes_.size());
+  static uint32_t cursor = 0;
+  static uint64_t checked = 0, stale = 0, said = 0;
+  static uint32_t frames = 0;
+  {
+    auto lock = AcquireLock();
+    for (uint32_t n = 0, looked = 0; n < per_frame && looked < pages; ++looked) {
+      const uint32_t page = cursor;
+      cursor = (cursor + 1) % pages;
+      if (!page_hashes_[page] || page_writes_[page].watching != Watching::kWatched) continue;
+      if (!IsRangeValid(lock, page << page_shift, page_size)) continue;
+      ++n, ++checked;
+      const uint8_t* data = memory().TranslatePhysical<const uint8_t*>(page << page_shift);
+      if (XXH3_64bits(data, page_size) == page_hashes_[page]) continue;
+      ++stale;
+      if (said < 200) {
+        ++said;
+        REXLOG_WARN("[native_x_renderer] mirror check: page {:08X} changed in guest memory with no write reported "
+                    "(valid, watched; frame {}): the GPU's copy there is stale",
+                    page << page_shift, frame_);
+      }
+      // Not repaired here: a diagnosis aid only (the next upload would not happen without an invalidation).
+    }
+  }
+  if (++frames % 600 == 0)
+    REXLOG_INFO("[native_x_renderer] mirror check: {} valid watched pages compared, {} stale", checked, stale);
 }
 
 bool GuestMemory::WriteIfChanged(uint32_t address, const uint8_t* data, uint32_t size) {

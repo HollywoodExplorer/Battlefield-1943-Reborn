@@ -108,6 +108,17 @@ struct ServerInfo {
   bool Reborn() const { return official && !promoted; }
   bool night = false;  // a Night Ops server: its maps drawn at night (NativeXRenderer D162) while playing there
   bool daybreak = false;  // a Daybreak server (26 Nov 2026): each round from sunrise, a storm building (gmhost.py)
+  // Reborn Operations (TekRantGaming, 1 Dec 2026): Night Ops and Daybreak rounds on one server, its rotation dealing
+  // each round's map and time; night / daybreak then say the round now running. "times": the times it plays ("night",
+  // "dawn"), "next_time": the next round's.
+  bool reborn_ops = false;
+  std::string times, next_time;
+  // A customised world (1 Dec 2026, plasma.py world_is_custom): the host's own time of day and weather, so it is
+  // listed as Reborn Operations (reborn_ops too), never as Classic; not Night Ops or Daybreak rounds.
+  bool custom_world = false;
+  // The browser's two kinds: Classic, or Reborn Operations (one of these servers, or a Night Ops or Daybreak server of
+  // before, which lists with them).
+  bool RebornOperations() const { return reborn_ops || night || daybreak; }
   std::string region;  // where it is, a region code (regions.h); empty: not said (an older server)
   int tick_hz = 0;     // its tick rate; 0: not said
   // 0.4.1: a server is only listed, found and joined by a game simulating at its rate (a server that says none runs
@@ -124,6 +135,14 @@ struct ServerInfo {
   // A match with a password (Custom Match): its description says "[locked]" the same way. Its host only lets in a
   // player whose game showed the password first (KnockMatch, gm_host.cpp).
   bool locked = false;
+  // Community servers that have not updated yet (TekRantGaming, 1 Dec 2026: at a release the official servers change
+  // with the game, community hosts can take hours or days; a player on the new game must not join one until it has,
+  // and is pointed to the official Reborn servers). The main backend decides it for this game's version
+  // (server/plasma.py server_needs_update, only where it runs the build check): "needs_update" on the row, and reserve
+  // refuses it ("server_outdated", Reserved::kServerOutdated). Never an official server, a match hosted from a game, a
+  // LAN match or a server on a backend of its own. `version`: the server's own ('' not said, or an older backend).
+  std::string version;
+  bool needs_update = false;
 };
 inline constexpr const char* kPlayerHostTag = "[player host]";
 inline constexpr const char* kLockedTag = "[locked]";
@@ -511,7 +530,9 @@ class ServerList {
   // kOutdated: the backend's version gate refused this game; `required` (if given) gets the version players need.
   // kRefused: refused with words for the player (maintenance, a full server): `refusal` (if given) gets them.
   // kQueued (with `place`: the game waits in a full server's queue): `place` gets the place.
-  enum class Reserved { kYes, kNo, kOutdated, kRefused, kQueued };
+  // kServerOutdated: a community server that has not updated to this game's version yet (ServerInfo::needs_update):
+  // `refusal` gets the backend's words, its kind the server's version.
+  enum class Reserved { kYes, kNo, kOutdated, kRefused, kQueued, kServerOutdated };
   static std::string ReserveRequest(const std::string& gid, bool queue) {
     return "{\"op\": \"reserve\", \"gid\": \"" + gid + "\", " + (queue ? "\"queue\": 1, " : "") + JoinFields() + "}";
   }
@@ -536,6 +557,10 @@ class ServerList {
     if (op == "outdated") {
       if (required) *required = JsonField(reply, "required");
       return Reserved::kOutdated;
+    }
+    if (op == "server_outdated") {
+      if (refusal) *refusal = {JsonField(reply, "server_version"), JsonField(reply, "title"), JsonField(reply, "message")};
+      return Reserved::kServerOutdated;
     }
     if (op != "reserved" && !JsonField(reply, "message").empty()) {
       if (refusal) *refusal = {op, JsonField(reply, "title"), JsonField(reply, "message")};
@@ -621,8 +646,13 @@ class ServerList {
     s.promoted = s.official && JsonField(obj, "promoted") == "true";
     s.night = kNightOps && JsonField(obj, "night") == "true";  // night_ops.h: none without Night Ops
     s.daybreak = kNightOps && !s.night && JsonField(obj, "daybreak") == "true";  // the same build switch
+    s.reborn_ops = kNightOps && JsonField(obj, "event") == "reborn_ops";
+    if (s.reborn_ops) s.times = JsonField(obj, "times"), s.next_time = JsonField(obj, "next_time");
+    s.custom_world = s.reborn_ops && JsonField(obj, "custom_world") == "true";
     s.region = JsonField(obj, "region");
     s.tick_hz = std::atoi(JsonField(obj, "tick").c_str());
+    s.version = JsonField(obj, "version");
+    s.needs_update = JsonField(obj, "needs_update") == "true";
     return s;
   }
 

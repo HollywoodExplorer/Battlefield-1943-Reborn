@@ -14,12 +14,13 @@
   // (TekRantGaming, 12 Nov 2026 18:10: "drop join friends and replace it with the unlockables button".)
   // Create Private Match is back (TekRantGaming, 13 Nov 2026, on pull request 11: "merge all of it"; it had left
   // the menu on 11 Nov): our own server on this PC, joined at once, friends by Direct connect (PrivateMatchPage).
-  static constexpr MenuRow kMenuRows[] = {{"QUICK PLAY", false},  {"SERVER BROWSER", false}, {"CUSTOM MATCH", false},
-                                          {"UNLOCKABLES", false},
-                                          {"STATS & AWARDS", false}, {"LEADERBOARDS", false}, {"ACHIEVEMENTS", false},
-                                          {"SETTINGS", false},    {"HELP", false},           {"NEWS", true},
-                                          {"UPDATE", true},
-                                          {"REPORT AN ISSUE", true}, {"MORE FROM TRG STUDIOS", true}, {"QUIT", true}};
+  static constexpr MenuRow kMenuRows[] = {{N_("QUICK PLAY"), false},     {N_("SERVER BROWSER"), false},
+                                          {N_("CUSTOM MATCH"), false},   {N_("UNLOCKABLES"), false},
+                                          {N_("STATS & AWARDS"), false}, {N_("LEADERBOARDS"), false},
+                                          {N_("ACHIEVEMENTS"), false},   {N_("SETTINGS"), false},
+                                          {N_("HELP"), false},           {N_("NEWS"), true},
+                                          {N_("UPDATE"), true},          {N_("REPORT AN ISSUE"), true},
+                                          {N_("MORE FROM TRG STUDIOS"), true}, {N_("QUIT"), true}};
   enum MenuRowId {
     kRowQuick, kRowBrowser, kRowPrivateMatch, kRowUnlockables, kRowStats, kRowLeaderboards, kRowAchievements,
     kRowSettings, kRowHelp, kRowNews, kRowUpdate, kRowReport, kRowProjects, kRowQuit, kMenuRowCount
@@ -69,10 +70,11 @@
     }
     // The player's card.
     const std::string name = settings_.Get("player_name", "Soldier");
-    const std::string rank = "RANK " + std::to_string(Rank()) + " \xC2\xB7 " + Upper(kRanks[Rank() - 1]);
+    const std::string rank = TRF("RANK {} \xC2\xB7 {}", Rank(), Upper(TR(kRanks[Rank() - 1])));
     const std::string tag = clan::OwnTag();  // [TAG]Name (clan_tags.h)
     const float nw = std::max(clan::TaggedWidth(f.ui_bold, st(14), name, tag), kit::SpacedWidth(f.typed, st(10), rank, st(1.5f)));
-    const float ew = kit::SpacedWidth(f.ui_bold, st(10.25f), "EDIT", st(1.5f));
+    const std::string edit = TR("EDIT");
+    const float ew = kit::SpacedWidth(f.ui_bold, st(10.25f), edit, st(1.5f));
     const float w = st(10) + st(30) + st(12) + nw + st(14) + ew + st(14);
     const ImVec2 a(st.P(1232, 0).x - w, st.P(0, 22).y), b(st.P(1232, 0).x, st.P(0, 70).y);
     const bool hover = ImGui::IsMouseHoveringRect(a, b);
@@ -82,7 +84,7 @@
     clan::DrawTagged(d, f.ui_bold, st(14), ImVec2(a.x + st(52), a.y + st(7)), kit::kInk, name, tag, kit::kStamp);
     kit::Spaced(d, f.typed, st(10), ImVec2(a.x + st(52), a.y + st(29)), kit::kInkSection, rank, st(1.5f));
     d->AddRectFilled(ImVec2(b.x - ew - st(24), a.y + st(10)), ImVec2(b.x - ew - st(23), b.y - st(10)), kit::kRule);
-    kit::Spaced(d, f.ui_bold, st(10.25f), ImVec2(b.x - ew - st(12), a.y + st(18)), hover ? kit::kStamp : kit::kInkSection, "EDIT",
+    kit::Spaced(d, f.ui_bold, st(10.25f), ImVec2(b.x - ew - st(12), a.y + st(18)), hover ? kit::kStamp : kit::kInkSection, edit,
                 st(1.5f));
     // The line under it: players and servers online, or a match running.
     const float sw = kit::SpacedWidth(f.typed, st(11.25f), status, st(2));
@@ -105,18 +107,19 @@
     const auto servers = list_.servers();
     ok = list_.reachable();
     // On a server's own backend (Direct connect to a LAN only server): said, since its list is not the main one.
-    const std::string where = own_backend_.empty() ? std::string() : "BACKEND " + Upper(own_backend_) + " \xC2\xB7 ";
+    const std::string where = own_backend_.empty() ? std::string() : TRF("BACKEND {}", Upper(own_backend_)) + " \xC2\xB7 ";
     if (!list_.asked()) {  // nothing has been asked of the servers yet (server_list.h Want)
       ok = true;
-      return where + "CONNECTING TO THE SERVERS";
+      return where + TR("CONNECTING TO THE SERVERS");
     }
     if (const ServerNotice n = list_.notice(); n.active() && own_backend_.empty()) {
       ok = false;
-      return "SERVERS CLOSED \xC2\xB7 " + Upper(n.title.empty() ? std::string("MAINTENANCE") : n.title);
+      return TRF("SERVERS CLOSED \xC2\xB7 {}", Upper(n.title.empty() ? std::string(TR("MAINTENANCE")) : n.title));
     }
-    if (!ok) return where + "SERVERS NOT REACHABLE";
-    return where + fmt::format("{} {} ONLINE \xC2\xB7 {} {}", list_.players_online(), list_.players_online() == 1 ? "PLAYER" : "PLAYERS",
-                               servers.size(), servers.size() == 1 ? "SERVER" : "SERVERS");
+    if (!ok) return where + TR("SERVERS NOT REACHABLE");
+    const auto players = list_.players_online();
+    return where + (players == 1 ? TRF("{} PLAYER ONLINE", players) : TRF("{} PLAYERS ONLINE", players)) + " \xC2\xB7 " +
+           (servers.size() == 1 ? TRF("{} SERVER", servers.size()) : TRF("{} SERVERS", servers.size()));
   }
 
   // The total score from the stat.<label> lines (as StatsPage adds them up).
@@ -165,7 +168,7 @@
     if (!list_.asked() || list_.servers().empty()) {  // the list first: the join follows its answer (OnDraw)
       quick_asked_at_ = list_.answers(), quick_waiting_ = ImGui::GetTime() + 8.0;
       list_.RefreshNow();
-      menu_error_ = "Looking for a server...", menu_error_at_ = ImGui::GetTime();
+      menu_error_ = TR("Looking for a server..."), menu_error_at_ = ImGui::GetTime();
       return;
     }
     if (const ServerNotice n = list_.notice(); n.active() && own_backend_.empty()) return ShowNotice(n, "Quick Play");
@@ -174,11 +177,21 @@
     menu_error_at_ = ImGui::GetTime();
   }
   // Quick Play's word when no server of the kind chosen (quick_event_, the server type page) has room.
-  std::string QuickNoRoom() const {
+  // When the only servers of that kind are community ones not updated to this game's version yet (server_list.h
+  // needs_update; Quick Play never picks them), that is said instead.
+  std::string QuickNoRoom() {
+    int waiting = 0, others = 0;
+    for (const ServerInfo& sv : list_.servers())
+      if (EventPasses(quick_event_, sv)) ++(sv.needs_update ? waiting : others);
+    if (waiting && !others)
+      return TR("The community servers have not updated to the new version yet. Play on the official Reborn servers instead.");
     return quick_event_ == kEventAll
-               ? std::string("No server has room right now. Try again in a moment, or open the server browser.")
-               : fmt::format("No {} server has room right now. Try again in a moment, or choose another kind.",
-                             quick_event_ == kEventNight ? "Night Ops" : quick_event_ == kEventDaybreak ? "Daybreak" : "Classic");
+               ? std::string(TR("No server has room right now. Try again in a moment, or open the server browser."))
+               : TRF("No {} server has room right now. Try again in a moment, or choose another kind.",
+                     quick_event_ == kEventNight      ? TR("Night Ops")
+                     : quick_event_ == kEventDaybreak ? TR("Daybreak")
+                     : quick_event_ == kEventReborn   ? TR("Reborn Operations")
+                                                      : TR("Classic"));
   }
   // The server browser, at once (until v0.4.0 a playstyle question came first: Modern is gone, TekRantGaming, 13 Nov
   // 2026).
@@ -198,9 +211,12 @@
     d->AddRectFilled(a, b, hover ? IM_COL32(106, 154, 60, 255) : kit::kGreen);
     const float h = b.y - a.y;
     const float gw = kit::Glyph(d, PromptStyle(), button, key ? key : KeyFor(button), ImVec2(a.x + st(12), (a.y + b.y) * 0.5f), st(20));
-    const float cap = st(14);
-    kit::GameText(d, kit::GameFont::kText, cap, ImVec2(a.x + st(12) + gw + st(10), a.y + (h - cap) * 0.5f), kit::kCream, label,
-                  st(1));
+    // The label shrinks to the button (a longer translation, lang.h).
+    float cap = st(14), track = st(1);
+    const float x0 = a.x + st(12) + gw + st(10), room = b.x - st(10) - x0;
+    if (const float w = kit::GameTextWidth(kit::GameFont::kText, cap, label, track); w > room && w > 0)
+      cap *= room / w, track *= room / w;
+    kit::GameText(d, kit::GameFont::kText, cap, ImVec2(x0, a.y + (h - cap) * 0.5f), kit::kCream, label, track);
     return hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   }
 
@@ -270,29 +286,36 @@
       const bool locked = false;  // (Unlockables was "COMING SOON" until its screen: UnlockablesPage)
       kit::Spaced(d, f.typed, st(10), ImVec2(a.x + st(24), a.y + h * 0.5f - st(5)), sel ? kit::kInkSection : kit::kKhakiDim,
                   fmt::format("{:02d}", i + 1), st(1.5f));
-      const float cap = row.compact ? st(13) : st(19);
-      kit::GameText(d, kit::GameFont::kHeadlineMedium, cap, ImVec2(a.x + st(52), a.y + (h - cap) * 0.5f),
-                    sel ? kit::kInk : locked ? kit::kKhakiDim : kit::kKhaki, row.name);
+      float cap = row.compact ? st(13) : st(19);
+      const std::string name = TR(row.name);
       std::string note;
       ImU32 note_col = sel ? kit::kInkSection : kit::kKhakiDim;
       if (i == kRowUnlockables) {
         const bool have = Truthy(Cvar("bf_skin_electric"));
-        note = !have ? "0 OF 1 UNLOCKED" : Cvar("bf_skin_equipped") == "electric" ? "ELECTRIC EQUIPPED" : "1 OF 1 UNLOCKED";
+        note = !have ? TR("0 OF 1 UNLOCKED") : Cvar("bf_skin_equipped") == "electric" ? TR("ELECTRIC EQUIPPED") : TR("1 OF 1 UNLOCKED");
       }
       else if (i == kRowUpdate) note = Upper(UpdateNote()), note_col = sel ? kit::kGreenDark : kit::kGreenBright;
       else if (i == kRowNews) {
-        if (const int unseen = NewsUnseen(); unseen > 0) note = fmt::format("{} NEW", unseen), note_col = sel ? kit::kGreenDark : kit::kGreenBright;
+        if (const int unseen = NewsUnseen(); unseen > 0) note = TRF("{} NEW", unseen), note_col = sel ? kit::kGreenDark : kit::kGreenBright;
       }
-      else if (i == kRowHelp) note = "TUTORIAL, CONTROLS, CREDITS";
+      else if (i == kRowHelp) note = TR("TUTORIAL, CONTROLS, CREDITS");
       else if (i == kRowReport) note = ReportRowNote(), note_col = sel ? kit::kStamp : IM_COL32(255, 140, 120, 255);  // reports kept to send
       if (sel) {
         kit::Glyph(d, PromptStyle(), kit::Button::kA, "Enter", ImVec2(b.x - st(18) - st(20), a.y + h * 0.5f), st(20));
         if (!note.empty() && i != kRowUnlockables && i != kRowUpdate && i != kRowNews && i != kRowReport) note.clear();  // the glyph has the room
       }
+      // The name and its note share the row (a translation runs longer, lang.h): the name first, shrunk to at most 0.7
+      // of its size to fit beside the note; if it still does not fit, the note gives way.
+      const float name_x = a.x + st(52), right = b.x - st(18) - (sel ? st(28) : 0);
+      float nw = note.empty() ? 0 : kit::SpacedWidth(f.typed, st(9.5f), note, st(1.5f));
+      auto room = [&] { return right - (nw > 0 ? nw + st(12) : 0) - name_x; };
+      float tw = kit::GameTextWidth(kit::GameFont::kHeadlineMedium, cap, name);
+      if (tw > room() && nw > 0 && tw * 0.7f > room()) note.clear(), nw = 0;
+      if (tw > room()) cap *= std::max(0.6f, room() / tw);
+      kit::GameText(d, kit::GameFont::kHeadlineMedium, cap, ImVec2(name_x, a.y + (h - cap) * 0.5f),
+                    sel ? kit::kInk : locked ? kit::kKhakiDim : kit::kKhaki, name);
       if (!note.empty()) {
-        const float nw = kit::SpacedWidth(f.typed, st(9.5f), note, st(1.5f));
-        kit::Spaced(d, f.typed, st(9.5f), ImVec2(b.x - st(18) - (sel ? st(28) : 0) - nw, a.y + h * 0.5f - st(5)), note_col, note,
-                    st(1.5f));
+        kit::Spaced(d, f.typed, st(9.5f), ImVec2(right - nw, a.y + h * 0.5f - st(5)), note_col, note, st(1.5f));
       }
       y += h;
       if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !quit_popup_) clicked = i;
@@ -307,27 +330,27 @@
       MapPicture(d, st.u * 1.5f, ha, ImVec2(hb.x, band.y), best ? best->map : "Wake Island");
       d->PopClipRect();
       {  // the chip
-        const std::string chip = "QUICK PLAY \xC2\xB7 THE BUSIEST SERVER WITH ROOM";
+        const std::string chip = TR("QUICK PLAY \xC2\xB7 THE BUSIEST SERVER WITH ROOM");
         const float cw = kit::SpacedWidth(f.ui_bold, st(10.25f), chip, st(1));
         const ImVec2 c0(ha.x + st(20), ha.y + st(20)), c1(c0.x + cw + st(22), c0.y + st(22));
         d->AddRectFilled(c0, c1, kit::kStrip);
         kit::Spaced(d, f.ui_bold, st(10.25f), ImVec2(c0.x + st(11), c0.y + st(4)), kit::kStripText, chip, st(1));
       }
       kit::PaperArt(d, band, hb);
-      const std::string eyebrow = !online_ok ? "THE SERVER LIST IS NOT REACHABLE RIGHT NOW"
-                                  : !best      ? "NO SERVER WITH ROOM RIGHT NOW"
-                                               : fmt::format("{} \xC2\xB7 {} / {} PLAYERS{}", best->promoted ? "TRUSTED COMMUNITY SERVER" : best->official ? "REBORN OFFICIAL SERVER" : "COMMUNITY",
-                                                             best->players, best->max_players,
-                                                             best->ping_ms >= 0 ? fmt::format(" \xC2\xB7 {} MS", best->ping_ms) : "");
+      const std::string eyebrow = !online_ok ? std::string(TR("THE SERVER LIST IS NOT REACHABLE RIGHT NOW"))
+                                  : !best      ? std::string(TR("NO SERVER WITH ROOM RIGHT NOW"))
+                                               : fmt::format("{} \xC2\xB7 {}{}", best->promoted ? TR("TRUSTED COMMUNITY SERVER") : best->official ? TR("REBORN OFFICIAL SERVER") : TR("COMMUNITY"),
+                                                             TRF("{} / {} PLAYERS", best->players, best->max_players),
+                                                             best->ping_ms >= 0 ? " \xC2\xB7 " + TRF("{} MS", best->ping_ms) : "");
       kit::Spaced(d, f.typed, st(11.25f), ImVec2(band.x + st(20), band.y + st(14)), kit::kInkSection, eyebrow, st(2));
       kit::GameText(d, kit::GameFont::kHeadline, st(32), ImVec2(band.x + st(20), band.y + st(31)), kit::kInk,
                     Upper(best ? (best->map.empty() ? "Wake Island" : best->map) : "Wake Island"));
-      const std::string sub = best ? best->name + (best->next_map.empty() ? "" : " \xC2\xB7 next map " + best->next_map)
-                                   : "Quick Play joins the busiest server with room.";
+      const std::string sub = best ? best->name + (best->next_map.empty() ? "" : " \xC2\xB7 " + TRF("next map {}", best->next_map))
+                                   : TR("Quick Play joins the busiest server with room.");
       d->AddText(f.ui, st(13.75f), ImVec2(band.x + st(20), band.y + st(74)), kit::kInkFaint, sub.c_str());
       // Quick Play at the right.
       const ImVec2 q0(hb.x - st(20) - st(170), band.y + st(18)), q1(q0.x + st(170), q0.y + st(40));
-      if (GreenButton(d, st, q0, q1, kit::Button::kA, "QUICK PLAY")) clicked = kRowQuick;
+      if (GreenButton(d, st, q0, q1, kit::Button::kA, TR("QUICK PLAY"))) clicked = kRowQuick;
       if (!menu_error_.empty() && ImGui::GetTime() - menu_error_at_ < 8.0) {
         d->AddText(f.ui, st(12.75f), ImVec2(band.x + st(20), band.y + st(92)), kit::kRed, menu_error_.c_str());
       }
@@ -340,12 +363,13 @@
       float x = a.x + st(16);
       const float pw = kit::ArtAt(d, "corsair", ImVec2(x, (a.y + b.y) * 0.5f), st(30));
       x += (pw > 0 ? pw : 0) + st(14);
-      kit::Spaced(d, f.typed, st(10.5f), ImVec2(x, a.y + st(16)), kit::kStamp, "PLAYTEST NOTICE", st(2));
-      x += kit::SpacedWidth(f.typed, st(10.5f), "PLAYTEST NOTICE", st(2)) + st(18);
+      const std::string notice = TR("PLAYTEST NOTICE");
+      kit::Spaced(d, f.typed, st(10.5f), ImVec2(x, a.y + st(16)), kit::kStamp, notice, st(2));
+      x += kit::SpacedWidth(f.typed, st(10.5f), notice, st(2)) + st(18);
       // (Until 13 Nov 2026 it told players to avoid flying with mouse and keyboard; pull request 11's mouse flying
       // is in, on TekRantGaming's word.)
-      const std::string t = "New: planes fly with the mouse. Left and right roll, back and forward pitch, A and D the rudder. "
-                            "Tell us how it feels.";
+      const std::string t = TR("New: planes fly with the mouse. Left and right roll, back and forward pitch, A and D the rudder. "
+                               "Tell us how it feels.");
       kit::Wrapped(d, f.ui, st(13.25f), ImVec2(x, a.y + st(12)), kit::kInk, t, b.x - x - st(14));
     }
     // ---- the service record, Discord and Steam
@@ -357,13 +381,13 @@
       d->PopClipRect();
       RankInsignia(d, st, ImVec2(b.x - st(16) - st(32), a.y + st(16) + st(32)), st(64), Rank());
       const float tx = a.x + st(131);
-      kit::Spaced(d, f.typed, st(10), ImVec2(tx, a.y + st(18)), kit::kInkSection, "SERVICE RECORD", st(2));
+      kit::Spaced(d, f.typed, st(10), ImVec2(tx, a.y + st(18)), kit::kInkSection, TR("SERVICE RECORD"), st(2));
       const std::string name = settings_.Get("player_name", "Soldier");
       clan::DrawTagged(d, f.ui_bold, st(15), ImVec2(tx, a.y + st(32)), kit::kInk, name, clan::OwnTag(), kit::kStamp);
       const double seconds = std::atof(settings_.Get("match_seconds", "0").c_str());
-      const std::string l1 = fmt::format("{} \xC2\xB7 rank {} \xC2\xB7 Rifleman", kRanks[Rank() - 1], Rank());
-      const std::string l2 = fmt::format("{:.0f} score \xC2\xB7 {} h {:02d} min in the field", ScoreTotal(), int(seconds / 3600),
-                                         int(seconds / 60) % 60);
+      const std::string l1 = TRF("{} \xC2\xB7 rank {} \xC2\xB7 Rifleman", TR(kRanks[Rank() - 1]), Rank());
+      const std::string l2 = TRF("{:.0f} score \xC2\xB7 {} h {:02d} min in the field", ScoreTotal(), int(seconds / 3600),
+                                 int(seconds / 60) % 60);
       d->AddText(f.ui, st(12.75f), ImVec2(tx, a.y + st(56)), kit::kInkFaint, l1.c_str());
       d->AddText(f.ui, st(12.75f), ImVec2(tx, a.y + st(72)), kit::kInkFaint, l2.c_str());
       int left = 0;
@@ -371,25 +395,28 @@
       const ImVec2 p0(tx, a.y + st(96)), p1(b.x - st(118), a.y + st(102));
       d->AddRectFilled(p0, p1, IM_COL32(34, 36, 27, 30));
       d->AddRectFilled(p0, ImVec2(p0.x + (p1.x - p0.x) * progress, p1.y), kit::kGreen);
-      const std::string next = Rank() < int(std::size(kRanks)) ? fmt::format("{} MIN TO {}", left, Upper(kRanks[Rank()])) : "THE TOP RANK";
+      const std::string next =
+          Rank() < int(std::size(kRanks)) ? TRF("{} MIN TO {}", left, Upper(TR(kRanks[Rank()]))) : std::string(TR("THE TOP RANK"));
       kit::Spaced(d, f.typed, st(8.75f), ImVec2(tx, a.y + st(108)), kit::kInkSection, next, st(1.5f));
     }
     int card = -1;
-    if (InfoCard(d, st, st.P(795, 453), st.P(1005, 643), 0, kit::Button::kX, "COMMUNITY", "Join our Discord",
-                 "Playtest news, servers and bug reports: discord.gg/8eakYSvBZS"))
+    if (InfoCard(d, st, st.P(795, 453), st.P(1005, 643), 0, kit::Button::kX, TR("COMMUNITY"), TR("Join our Discord"),
+                 TR("Playtest news, servers and bug reports: discord.gg/8eakYSvBZS")))
       card = 0;
-    if (InfoCard(d, st, st.P(1021, 453), st.P(1232, 643), 1, kit::Button::kY, "SHORTCUT", steam_added_ ? "Added to Steam" : "Add to Steam",
-                 steam_added_ ? "In your Steam library, with the game's artwork." : "A shortcut with the game's artwork and controller support in Big Picture."))
+    if (InfoCard(d, st, st.P(1021, 453), st.P(1232, 643), 1, kit::Button::kY, TR("SHORTCUT"),
+                 steam_added_ ? TR("Added to Steam") : TR("Add to Steam"),
+                 steam_added_ ? TR("In your Steam library, with the game's artwork.")
+                              : TR("A shortcut with the game's artwork and controller support in Big Picture.")))
       card = 1;
     // ---- the foot
-    Prompts(d, st, st.P(48, 720 - 24 - 34), {{kit::Button::kA, "SELECT"}, {kit::Button::kB, "QUIT"}}, in, 15);
+    Prompts(d, st, st.P(48, 720 - 24 - 34), {{kit::Button::kA, TR("SELECT")}, {kit::Button::kB, TR("QUIT")}}, in, 15);
     MenuFoot(d, st);
     CheckSteamOnce();
     if (SteamDialog(d, io, st, in)) return;
     if (quit_popup_) {
       bool yes = false;
-      if (Question(d, io, st, "QUIT THE GAME?", "Battlefield 1943 Reborn closes. Your settings are saved.", "Cancel", "Quit",
-                   in, yes)) {
+      if (Question(d, io, st, TR("QUIT THE GAME?"), TR("Battlefield 1943 Reborn closes. Your settings are saved."), TR("Cancel"),
+                   TR("Quit"), in, yes)) {
         quit_popup_ = false;
         REXLOG_INFO("BF menu: quit {}", yes ? "chosen" : "cancelled");
         if (yes && quit_) quit_();

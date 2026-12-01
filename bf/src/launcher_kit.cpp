@@ -15,6 +15,7 @@
 #include <rex/logging.h>
 #include <rex/ui/image_decode.h>
 
+#include "lang.h"
 #include "picture_decode.h"
 
 // The stamp on every launcher page, BF's main menu and its pause (TekRantGaming, 8 Nov 2026); a release build can leave it
@@ -23,6 +24,13 @@
 REXCVAR_DEFINE_BOOL(bf_playtest_watermark, false, "BF1943", "The EARLY PLAYTEST stamp on our menus");
 #else
 REXCVAR_DEFINE_BOOL(bf_playtest_watermark, true, "BF1943", "The EARLY PLAYTEST stamp on our menus");
+#endif
+// The playtest's warning on the Stats & Rewards, Leaderboards and Achievements pages (TekRantGaming, 1 Dec 2026: stats
+// are not counted correctly during playtesting and are all reset when it ends); off with the stamp after the playtest.
+#if defined(BF_NO_PLAYTEST_WATERMARK)
+REXCVAR_DEFINE_BOOL(bf_playtest_stats_notice, false, "BF1943", "The playtest's stats warning on the stats pages");
+#else
+REXCVAR_DEFINE_BOOL(bf_playtest_stats_notice, true, "BF1943", "The playtest's stats warning on the stats pages");
 #endif
 
 namespace bf1943 {
@@ -40,11 +48,80 @@ fs::path g_glyph_dir;
 
 const Fonts& GetFonts() { return g_fonts; }
 
+// Japanese (lang.h, 1 Dec 2026): none of our Latin fonts has it, so a Japanese font is merged into each of them and
+// ImGui (1.92, glyphs made as they are needed) takes from it whatever the Latin font lacks. Ours first, Noto Sans JP
+// (SIL OFL, fonts\NotoSansJP-*.otf, shipped beside the exe on Windows and Linux alike), else the PC's own.
+namespace {
+struct JapaneseFont {
+  fs::path path;
+  int index = 0;  // a collection's font (.ttc)
+};
+JapaneseFont FindJapanese(const fs::path& exe_dir, bool bold) {
+  std::error_code ec;
+  const fs::path ours = exe_dir / "fonts" / (bold ? "NotoSansJP-Bold.otf" : "NotoSansJP-Medium.otf");
+  if (fs::exists(ours, ec)) return {ours, 0};
+  const fs::path other = exe_dir / "fonts" / (bold ? "NotoSansJP-Medium.otf" : "NotoSansJP-Bold.otf");
+  if (fs::exists(other, ec)) return {other, 0};
+#if defined(_WIN32)
+  for (const char* f : bold ? std::initializer_list<const char*>{"YuGothB.ttc", "meiryob.ttc", "meiryo.ttc", "msgothic.ttc"}
+                            : std::initializer_list<const char*>{"YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"}) {
+    const fs::path p = fs::path("C:\\Windows\\Fonts") / f;
+    if (fs::exists(p, ec)) return {p, 0};
+  }
+#else
+  // The distribution's own, by file name (Noto Sans CJK, Source Han Sans, VL Gothic, IPA Gothic), searched once.
+  static const std::vector<fs::path> found = [] {
+    std::vector<fs::path> out(2);
+    static const char* kBold[] = {"NotoSansCJK-Bold.ttc", "NotoSansCJKjp-Bold.otf", "SourceHanSans-Bold.ttc"};
+    static const char* kRegular[] = {"NotoSansCJK-Medium.ttc", "NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf",
+                                     "SourceHanSans-Regular.ttc", "VL-Gothic-Regular.ttf", "ipag.ttf", "ipagp.ttf"};
+    std::error_code e;
+    for (fs::recursive_directory_iterator it("/usr/share/fonts", fs::directory_options::skip_permission_denied, e), end;
+         !e && it != end; it.increment(e)) {
+      const std::string name = it->path().filename().string();
+      for (const char* n : kBold)
+        if (name == n && out[1].empty()) out[1] = it->path();
+      for (const char* n : kRegular)
+        if (name == n && out[0].empty()) out[0] = it->path();
+    }
+    if (out[1].empty()) out[1] = out[0];
+    if (out[0].empty()) out[0] = out[1];
+    return out;
+  }();
+  if (!found[bold ? 1 : 0].empty()) {
+    // Noto Sans CJK's collections hold JP first.
+    return {found[bold ? 1 : 0], 0};
+  }
+#endif
+  return {};
+}
+}  // namespace
+
+void MergeJapanese(ImFontAtlas* atlas, const fs::path& exe_dir, ImFont* into, float size, bool bold, float scale, float drop) {
+  if (!atlas || !into || atlas->Fonts.empty() || atlas->Fonts.back() != into) return;  // only into the font just added
+  static int logged = 0;
+  const JapaneseFont jf = FindJapanese(exe_dir, bold);
+  if (jf.path.empty()) {
+    if (!logged++) REXLOG_WARN("BF menu fonts: no Japanese font (fonts\\NotoSansJP-*.otf missing, none on the PC)");
+    return;
+  }
+  ImFontConfig cfg;
+  cfg.MergeMode = true;
+  cfg.FontNo = ImU32(jf.index);
+  // Noto's glyphs fill more of their em than Oswald's capitals: a little smaller (`scale` of the size), and down onto
+  // the Latin font's line (`drop` of the size); a typewriter face (wide line gap) takes them at full size.
+  cfg.GlyphOffset = ImVec2(0, size * drop);
+  atlas->AddFontFromFileTTF(jf.path.string().c_str(), size * scale, &cfg);
+  if (logged++ < 2) REXLOG_INFO("BF menu fonts: Japanese from {}", jf.path.string());
+}
+
 void LoadFonts(ImFontAtlas* atlas, const fs::path& exe_dir, ImFont* ui, ImFont* ui_bold) {
   auto add = [&](const fs::path& p, float size) -> ImFont* {
     std::error_code ec;
     if (!fs::exists(p, ec)) return nullptr;
-    return atlas->AddFontFromFileTTF(p.string().c_str(), size);
+    ImFont* f = atlas->AddFontFromFileTTF(p.string().c_str(), size);
+    MergeJapanese(atlas, exe_dir, f, size, true);
+    return f;
   };
   const fs::path ours = exe_dir / "fonts";
 #if defined(_WIN32)
@@ -60,9 +137,16 @@ void LoadFonts(ImFontAtlas* atlas, const fs::path& exe_dir, ImFont* ui, ImFont* 
     g_fonts.stencil_squeeze = 0.74f, stencil_from = "Windows' Stencil, narrowed";
   }
   if (!g_fonts.stencil) g_fonts.stencil = ui_bold, stencil_from = "Oswald Bold";
-  g_fonts.typed = add(ours / "SpecialElite-Regular.ttf", 26);
+  auto add_typed = [&](const fs::path& p, float size) -> ImFont* {
+    std::error_code ec;
+    if (!fs::exists(p, ec)) return nullptr;
+    ImFont* f = atlas->AddFontFromFileTTF(p.string().c_str(), size);
+    MergeJapanese(atlas, exe_dir, f, size, true, 1.0f, 0.1f);
+    return f;
+  };
+  g_fonts.typed = add_typed(ours / "SpecialElite-Regular.ttf", 26);
   const char* typed_from = "Special Elite";
-  if (!g_fonts.typed && (g_fonts.typed = add(windows / "courbd.ttf", 26))) typed_from = "Courier New Bold";
+  if (!g_fonts.typed && (g_fonts.typed = add_typed(windows / "courbd.ttf", 26))) typed_from = "Courier New Bold";
   if (!g_fonts.typed) g_fonts.typed = ui, typed_from = "Oswald";
   g_fonts.ui = ui, g_fonts.ui_bold = ui_bold;
   REXLOG_INFO("BF launcher fonts: headings {}, captions {}", stencil_from, typed_from);
@@ -104,6 +188,7 @@ void MatchTextToDisplay(ImGuiIO& io) {
 void SetGlyphDir(const fs::path& dir) { g_glyph_dir = dir; }
 
 bool WatermarkOn() { return REXCVAR_GET(bf_playtest_watermark); }
+bool StatsNoticeOn() { return REXCVAR_GET(bf_playtest_stats_notice); }
 
 // ---- text
 
@@ -151,9 +236,23 @@ float TypedScale(ImFont* f, float size) {
   return 1.0f;
 }
 
+// Japanese (lang.h) in letter spaced text: almost no added spacing (its glyphs are square and already apart), never
+// narrowed with the stencil stand in (its glyphs are not the stencil's), and in the typewriter captions a little
+// larger, as tall as their capitals.
+namespace {
+float WideSqueeze(ImFont* f, const std::string& t) {
+  if (f != g_fonts.stencil) return 1.0f;
+  return lang::NeedsWideFont(t) ? 1.0f : g_fonts.stencil_squeeze;
+}
+}  // namespace
+
 float SpacedWidth(ImFont* f, float size, const std::string& t, float track) {
   if (const float k = TypedScale(f, size); k != 1.0f) size *= k, track *= k;
-  if (track == 0) return TextWidth(f, size, t) * (f == g_fonts.stencil ? g_fonts.stencil_squeeze : 1.0f);
+  if (lang::NeedsWideFont(t)) {
+    track *= 0.15f;
+    if (f == g_fonts.typed) size *= 1.15f;
+  }
+  if (track == 0) return TextWidth(f, size, t) * WideSqueeze(f, t);
   float w = 0;
   for (size_t i = 0; i < t.size();) {
     const size_t n = CharLen(t, i);
@@ -161,7 +260,7 @@ float SpacedWidth(ImFont* f, float size, const std::string& t, float track) {
     i += n;
   }
   if (!t.empty()) w -= track;
-  return w * (f == g_fonts.stencil ? g_fonts.stencil_squeeze : 1.0f);
+  return w * WideSqueeze(f, t);
 }
 
 float Spaced(ImDrawList* d, ImFont* f, float size, ImVec2 at, ImU32 col, const std::string& t, float track) {
@@ -169,6 +268,10 @@ float Spaced(ImDrawList* d, ImFont* f, float size, ImVec2 at, ImU32 col, const s
   if (const float k = TypedScale(f, size); k != 1.0f) {
     at.y -= size * (k - 1.0f) * 0.6f;  // about the line it was set on
     size *= k, track *= k;
+  }
+  if (lang::NeedsWideFont(t)) {
+    track *= 0.15f;
+    if (f == g_fonts.typed) at.y -= size * 0.08f, size *= 1.15f;
   }
   const int start = d->VtxBuffer.Size;
   float x = at.x;
@@ -185,7 +288,7 @@ float Spaced(ImDrawList* d, ImFont* f, float size, ImVec2 at, ImU32 col, const s
     }
     x -= track;
   }
-  const float squeeze = f == g_fonts.stencil ? g_fonts.stencil_squeeze : 1.0f;
+  const float squeeze = WideSqueeze(f, t);
   ScaleX(d, start, at.x, squeeze);
   return (x - at.x) * squeeze;
 }
@@ -346,7 +449,7 @@ void Brand(ImDrawList* d, ImVec2 at, float u) {
     }
   }
   const float size = 30 * u, track = 4 * u;
-  const float w = Spaced(d, g_fonts.stencil, size, at, kKhaki, "BATTLEFIELD 1943 ", track);
+  const float w = Spaced(d, g_fonts.stencil, size, at, kKhaki, "1943 ", track);
   Spaced(d, g_fonts.stencil, size, ImVec2(at.x + w + track, at.y), kKhakiDim, "REBORN", track);
 }
 
@@ -355,16 +458,21 @@ void StepBar(ImDrawList* d, ImVec2 right_top, float u, int step, int of) {
   const ImVec2 b1(right_top.x, right_top.y + 6 * u + bh), b0(right_top.x - bw, right_top.y + 6 * u);
   d->AddRectFilled(b0, b1, IM_COL32(241, 234, 211, 51));
   d->AddRectFilled(b0, ImVec2(b0.x + bw * float(std::clamp(step, 0, of)) / float(std::max(of, 1)), b1.y), kGreenBright);
-  const std::string t = std::to_string(step) + " of " + std::to_string(of);
+  const std::string t = TRF("{} of {}", step, of);
   const float size = 16 * u;
   d->AddText(g_fonts.ui, size, ImVec2(b0.x - 12 * u - TextWidth(g_fonts.ui, size, t), right_top.y), kBackText, t.c_str());
 }
 
 void Stamp(ImDrawList* d, ImVec2 centre, float u, float degrees, float scale, bool backed) {
   const float k = u * scale;
-  const std::string top = "EARLY PLAYTEST", bottom = "ALPHA \xC2\xB7 SUBJECT TO CHANGE";
-  const float ts = 30 * k, tt = 3 * k, bs = 13 * k, bt = 3 * k;
-  const float tw = SpacedWidth(g_fonts.stencil, ts, top, tt), bw = SpacedWidth(g_fonts.typed, bs, bottom, bt);
+  const std::string top = TR("EARLY PLAYTEST"), bottom = TR("ALPHA \xC2\xB7 SUBJECT TO CHANGE");
+  float ts = 30 * k, tt = 3 * k, bs = 13 * k, bt = 3 * k;
+  float tw = SpacedWidth(g_fonts.stencil, ts, top, tt), bw = SpacedWidth(g_fonts.typed, bs, bottom, bt);
+  // A translation never makes the stamp wider than the English one's (it sits in a corner): each line shrinks to it.
+  const float limit = std::max(SpacedWidth(g_fonts.stencil, ts, "EARLY PLAYTEST", tt),
+                               SpacedWidth(g_fonts.typed, bs, "ALPHA \xC2\xB7 SUBJECT TO CHANGE", bt)) * 1.05f;
+  if (tw > limit) ts *= limit / tw, tt *= limit / tw, tw = limit;
+  if (bw > limit) bs *= limit / bw, bt *= limit / bw, bw = limit;
   const float w = std::max(tw, bw) + 28 * k, h = ts * 1.05f + bs * 1.4f + 10 * k;
   Turn t(d, centre, degrees);
   const ImVec2 a(centre.x - w * 0.5f, centre.y - h * 0.5f), b(centre.x + w * 0.5f, centre.y + h * 0.5f);
@@ -399,7 +507,7 @@ const char* StyleName(Style s) {
     case Style::kPlayStation3: return "PlayStation 3";
     case Style::kPlayStation5: return "PlayStation 5";
     case Style::kSteamDeck: return "Steam Deck";
-    case Style::kKeyboard: return "Keyboard and mouse";
+    case Style::kKeyboard: return TR("Keyboard and mouse");
   }
   return "";
 }
@@ -822,7 +930,8 @@ bool GameFontReady(GameFont f) {
 }
 
 float GameTextWidth(GameFont f, float cap, const std::string& t, float track) {
-  if (GameFontReady(f)) return BfTextWidthNamed(GameFontName(f), t, cap, track);
+  // The game's atlases (fonts/us) have every Latin letter of our six languages but no Japanese: Japanese text is ours.
+  if (GameFontReady(f) && !lang::NeedsWideFont(t)) return BfTextWidthNamed(GameFontName(f), t, cap, track);
   float size = 0;
   ImFont* font = StandIn(f, cap, size);
   return SpacedWidth(font, size, t, track);
@@ -830,7 +939,7 @@ float GameTextWidth(GameFont f, float cap, const std::string& t, float track) {
 
 float GameText(ImDrawList* d, GameFont f, float cap, ImVec2 at, ImU32 col, const std::string& t, float track) {
   if (t.empty()) return 0;
-  if (GameFontReady(f) && BfTextNamed(GameFontName(f), d, at, cap, col, t, track))
+  if (GameFontReady(f) && !lang::NeedsWideFont(t) && BfTextNamed(GameFontName(f), d, at, cap, col, t, track))
     return BfTextWidthNamed(GameFontName(f), t, cap, track);
   float size = 0;
   ImFont* font = StandIn(f, cap, size);

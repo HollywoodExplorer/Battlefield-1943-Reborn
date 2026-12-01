@@ -100,8 +100,10 @@ static bool HttpGetDirect(const std::string& url, std::vector<uint8_t>& out, std
 #else
 int RunCapture(const std::vector<std::string>& argv, std::vector<uint8_t>& out, std::atomic<uint64_t>* bytes) {
   if (argv.empty()) return -1;
+  // Close-on-exec (ally-0486): another thread's curl started while this pipe is open must not inherit its write end,
+  // or this read waits for that other curl to end as well (the dup2 into the child's stdout clears the flag there).
   int fds[2];
-  if (pipe(fds) != 0) return -1;
+  if (pipe2(fds, O_CLOEXEC) != 0) return -1;
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
@@ -160,20 +162,42 @@ static bool HttpGetDirect(const std::string& url, std::vector<uint8_t>& out, std
 static int HttpPostDirect(const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers,
                           const std::vector<uint8_t>& body, std::string& reply, int timeout_ms) {
   // curl reads the body from a file (it may be binary) and prints the reply, then the status on a line of its own.
+  // ally-0486: each request has files of its own. Before, one name per process: two posts at once (the stats and the
+  // leaderboard) wrote each other's body, and the first one's clean-up removed the second's file, so its curl failed
+  // and the game logged "no answer from the backend". The headers go in a file too (curl -H @file).
+  static std::atomic<uint32_t> serial{0};
   std::error_code ec;
-  const std::filesystem::path scratch =
-      std::filesystem::temp_directory_path(ec) / ("bf1943-post-" + std::to_string(getpid()) + ".bin");
-  {
-    std::ofstream f(scratch, std::ios::binary | std::ios::trunc);
-    if (!f.write(reinterpret_cast<const char*>(body.data()), std::streamsize(body.size()))) return 0;
+  const std::string stem = "bf1943-post-" + std::to_string(getpid()) + "-" + std::to_string(serial.fetch_add(1));
+  const std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
+  const std::filesystem::path scratch = dir / (stem + ".bin"), header_file = dir / (stem + ".h");
+  auto write_private = [](const std::filesystem::path& path, const void* data, size_t size) {
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    const auto* p = static_cast<const uint8_t*>(data);
+    bool ok = true;
+    for (size_t left = size; ok && left;) {
+      const ssize_t n = write(fd, p, left);
+      if (n < 0 && errno == EINTR) continue;
+      ok = n > 0;
+      if (ok) p += n, left -= size_t(n);
+    }
+    return close(fd) == 0 && ok;
+  };
+  std::string header_text;
+  for (const auto& [k, v] : headers) header_text += k + ": " + v + "\n";
+  if (!write_private(scratch, body.data(), body.size()) ||
+      (!headers.empty() && !write_private(header_file, header_text.data(), header_text.size()))) {
+    std::filesystem::remove(scratch, ec);
+    std::filesystem::remove(header_file, ec);
+    return 0;
   }
   char seconds[32];
   std::snprintf(seconds, sizeof(seconds), "%.1f", timeout_ms > 500 ? timeout_ms / 1000.0 : 0.5);
   std::vector<std::string> argv = {"curl", "-sS", "-m", seconds, "-A", std::string("BF1943Reborn/") + BfVersion(),
                                    "-w", "\n%{http_code}"};
-  for (const auto& [k, v] : headers) {
+  if (!headers.empty()) {
     argv.push_back("-H");
-    argv.push_back(k + ": " + v);
+    argv.push_back("@" + header_file.string());
   }
   argv.push_back("--data-binary");
   argv.push_back("@" + scratch.string());
@@ -181,6 +205,7 @@ static int HttpPostDirect(const std::string& url, const std::vector<std::pair<st
   std::vector<uint8_t> printed;
   const int code = RunCapture(argv, printed);
   std::filesystem::remove(scratch, ec);
+  std::filesystem::remove(header_file, ec);
   if (code != 0) return 0;
   std::string text(printed.begin(), printed.end());
   const size_t nl = text.rfind('\n');

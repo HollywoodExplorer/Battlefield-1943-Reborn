@@ -103,8 +103,12 @@ function Copy-Licences([string]$dest) {
     (Get-Content (Join-Path $nxr "src\gtao_shaders.h") -TotalCount 30 | Where-Object { $_ -like "//*" }) -replace '^// ?', '' |
         Set-Content (Join-Path $l "XeGTAO.txt") -Encoding utf8
     Copy-Item (Join-Path $root "bf\fonts\OFL.txt") (Join-Path $l "Oswald font.txt")
+    # Noto Sans JP, our menus' Japanese (SIL OFL 1.1, Google's noto-cjk; bf/src/lang.h, 1 Dec 2026).
+    Copy-Item (Join-Path $root "bf\fonts\NotoSansJP-OFL.txt") (Join-Path $l "Noto Sans JP font.txt")
     # The menu music's EA block layout follows vgmstream (bf\src\game_music.cpp; ISC licence).
     Copy-Item (Join-Path $root "bf\licences\vgmstream.txt") (Join-Path $l "vgmstream.txt")
+    # Recast & Detour (recastnavigation 1.6.0, zlib licence): the bots' navigation mesh (bf\src\bot_nav.cpp, bots2-0486).
+    Copy-Item (Join-Path $root "bf\third_party\recastnavigation\License.txt") (Join-Path $l "Recast and Detour.txt")
     Copy-Item (Join-Path $root "bf\glyphs\LICENSE.txt") (Join-Path $l "Button prompts.txt")
     Copy-Item (Join-Path $root "bf\third_party\webview2\LICENSE.txt") (Join-Path $l "Microsoft WebView2.txt")
     # Intel's CMAA2 (Apache License 2.0, Copyright (c) 2018 Intel Corporation), ported into the renderer's shaders (pull
@@ -140,6 +144,12 @@ function New-Bin([string]$dest, [switch]$Shaders, [switch]$Flat) {
         New-Item -ItemType Directory -Force $to | Out-Null
         Get-ChildItem $botData -File | Where-Object { $_.Extension -in ".txt", ".grid", ".json", ".sig" } |
             Copy-Item -Destination $to
+        # The levels' navigation meshes (data\bots\navmesh\<map>.nav, bots2-0486: made on a developer's machine with
+        # BF_BOT_NAVBUILD, unsigned, beside the signed set; a server without one routes over the grid).
+        if (Test-Path (Join-Path $botData "navmesh")) {
+            New-Item -ItemType Directory -Force (Join-Path $to "navmesh") | Out-Null
+            Get-ChildItem (Join-Path $botData "navmesh") -File -Filter *.nav | Copy-Item -Destination (Join-Path $to "navmesh")
+        }
     } else {
         Write-Warning "no shared bot data in the build ($botData): the package carries none (server\botdata.py install)"
     }
@@ -197,6 +207,21 @@ function New-Bin([string]$dest, [switch]$Shaders, [switch]$Flat) {
         if (-not (Get-ChildItem $modes -Filter *.jpg -ErrorAction SilentlyContinue)) { throw "no server type pictures in the build: $modes" }
         New-Item -ItemType Directory -Force (Join-Path $bin "data\modes") | Out-Null
         Get-ChildItem $modes -Filter *.jpg | Copy-Item -Destination (Join-Path $bin "data\modes")
+        # "Two ways to play" (bf\src\game_menu_briefing.inc, 0.4.8.6): its four same-spot pictures and TekRantGaming's
+        # recorded narration (two_ways_to_play.wav, his own recording, the one WAV a package may carry).
+        $briefing = Join-Path $build "data\briefing"
+        if (-not (Test-Path (Join-Path $briefing "two_ways_to_play.wav"))) { throw "no Two ways to play narration in the build: $briefing" }
+        New-Item -ItemType Directory -Force (Join-Path $bin "data\briefing") | Out-Null
+        Get-ChildItem $briefing -File | Where-Object { $_.Extension -in ".jpg", ".wav" } | Copy-Item -Destination (Join-Path $bin "data\briefing")
+        # The first start's narrator (bf\src\game_menu_voiceover.inc, 0.4.8.6): TekRantGaming's recorded lines, an MP3
+        # and its transcript per screen, in data\voice\<en|fr|de|it|es|ja> (about 22 MB).
+        $voice = Join-Path $build "data\voice"
+        if (-not (Get-ChildItem $voice -Recurse -Filter *.mp3 -ErrorAction SilentlyContinue)) { throw "no voice lines in the build: $voice" }
+        foreach ($lang in Get-ChildItem $voice -Directory) {
+            $to = Join-Path $bin "data\voice\$($lang.Name)"
+            New-Item -ItemType Directory -Force $to | Out-Null
+            Get-ChildItem $lang.FullName -File | Where-Object { $_.Extension -in ".mp3", ".txt" } | Copy-Item -Destination $to
+        }
     }
     # The main backend players and servers use (bf_online_host): the official one, or this PC for tests.
     Set-Content (Join-Path $bin "bf1943.toml") -Encoding ascii -Value @"
@@ -304,6 +329,8 @@ themselves (Updates). 'Stop servers.bat' ends everything; 'Start servers (no win
 its servers by itself.
 Players reach your servers on UDP 18300, 18301 and on (one port each server): leave 'Open the ports' on behind a
 home router, or open them yourself. On a hosted server run 'Open firewall ports.bat' once.
+Upload: each player gets about 11 kB/s, so a full 64 player server needs about 6 Mbit/s up; with less, set
+"update_rate": 10 in server.json (the game's own rate, about half the traffic).
 "@ }
     Set-Content (Join-Path $s "README.txt") -Encoding ascii -Value $readme
     return $s
@@ -331,9 +358,11 @@ if (-not (Test-Path (Join-Path $c "bf1943.exe"))) { throw "bf1943.exe is not at 
 
 # No game file may be in a package.
 # No official key either, and nothing extracted from the game (pictures or sounds: our CC0 glyphs, the font, the TRG
-# Studios logo and our own achievement pictures only).
+# Studios logo and our own achievement pictures only; our own recordings: TekRantGaming's narration, the voice lines'
+# MP3s and the one WAV of Two ways to play).
 foreach ($dir in @($c) + $serverDirs) {
-    $bad = Get-ChildItem $dir -Recurse -File | Where-Object { $_.Extension -in @('.xex', '.fbrb', '.zz', '.xpso', '.xmp', '.key', '.wav', '.res') -or
+    $bad = Get-ChildItem $dir -Recurse -File | Where-Object { ($_.Extension -in @('.xex', '.fbrb', '.zz', '.xpso', '.xmp', '.key', '.res') -or
+        ($_.Extension -eq '.wav' -and $_.FullName -notlike '*\data\briefing\two_ways_to_play.wav')) -or
         $_.Length -gt 200MB -or ($_.Extension -eq '.png' -and $_.FullName -notlike '*\glyphs\*' -and
         $_.FullName -notlike '*\data\startup\trg_studios.png' -and $_.FullName -notmatch '\\data\\achievements\\\d+\.png$') }
     if ($bad) { throw "not allowed in a package: $($bad.FullName -join ', ')" }

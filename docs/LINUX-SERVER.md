@@ -37,7 +37,8 @@ for work that was not there:
 4. On a headless video driver (offscreen, dummy) the main loop waits on its own condition, woken by queued work, and
    looks at SDL's events at least every 100 ms.
 5. `job_wait_floor_ms`: the guest JobManager threads' wait timeouts at least that long (a job posted wakes them at
-   once whatever the timeout). Off in the game; the server manager passes `--job_wait_floor_ms=5` to every server.
+   once whatever the timeout). The server manager passes `--job_wait_floor_ms=20` to every server, and a Custom Match
+   host's server gets it too (5 until 1 Dec 2026: the four threads 0.43% of a core each on an empty server, 0.1% at 20).
 6. An abort's stack: on Linux SIGABRT writes its stack (module+offset) to the error output, which the manager keeps as
    `game.out`, then the abort and its core go on. The US server's abort at 07:27 on 14 Nov had left no stack: its log
    was written over by the restart and its core was cut at 1 GB, all of it the console's memory.

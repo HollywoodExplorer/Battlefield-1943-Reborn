@@ -63,6 +63,9 @@ REXCVAR_DEFINE_DOUBLE(bf_mouse_zoom_sensitivity, 100.0, "BF1943/Controls",
 REXCVAR_DEFINE_BOOL(bf_vehicle_free_look, true, "BF1943/Controls",
                     "In seats without a gun or turret (drivers, passengers) the mouse turns the view like on foot, one "
                     "to one, and it stays where it is left (false: the mouse pushes the game's free look stick)");
+REXCVAR_DEFINE_BOOL(bf_look_tick_clock, true, "BF1943/Controls",
+                    "Camera turning: each game tick takes its own tick's share of the controller's turn, whatever the "
+                    "frame rate (false: the turn up to the last frame, uneven when frames and ticks differ)");
 REXCVAR_DEFINE_BOOL(bf_look_motion, true, "BF1943/Controls",
                     "Walking on every frame: the first person view and gun move on between the game's 30 Hz ticks "
                     "along the soldier's own movement (false: they step 30 times a second, as on the Xbox 360)");
@@ -258,6 +261,8 @@ struct State {
   uint32_t aim = 0, soldier = 0;
   uint32_t entity = 0;            // the soldier entity the getters are asked about (their this minus 288)
   uint64_t frame_id = 0, refreshed_frame = ~0ull;
+  uint64_t read_update = ~0ull, read_frame = 0;  // PrepareAim: the client update and our frame its readers share
+  Clock::time_point read_at{};
   uint64_t foot_camera_frame = ~0ull >> 1;  // the last frame the on foot camera controller ran (kFootCameraCaller)
   uint64_t ticks_total = 0;  // BF_DEV_CAMFRAMES
   Clock::time_point last_aim{};   // last aim update
@@ -776,10 +781,35 @@ REX_HOOK_RAW(sub_822B0B18) {
   }
   // Hand the frames' turn since the last update to the game in place of its own, and turn at the game's new speed
   // from now on.
-  const double el = std::min(std::chrono::duration<double>(g.frame_at - g.tick_at).count(), kMaxStep);
+  //
+  // How much turn each update takes (bf_look_tick_clock; 30 Nov 2026, TekRantGaming: on the ROG Ally "if you rotate
+  // the camera continuously, you will observe the gun model flickering and moving"). The stick's turn was handed up to
+  // the last frame's time (VdSwap) at every update, so each tick took the frames since the one before: at 60 FPS and
+  // 60 ticks one frame's worth every tick, but at any other frame rate one, two or none by turns, and a frame holding
+  // two ticks gave the first all of it and the second nothing. The game moves the first person gun from its own turn
+  // tick by tick, so the gun swung back and forth against the view on those ticks (run ts_gun60_90: 4.9 mm in the
+  // median frame holding two ticks, up to 45 mm, against 0.14 mm otherwise; the Ally's Custom Match at 52 FPS, 13% of
+  // its frames holding two ticks: over 5 mm on 21% of frames). Now each update takes its own tick's time of the stick's
+  // turn (the update's dt: tick_at moves on by a tick, not to the frame), and the view keeps the rest as its offset, a
+  // little ahead of the game or, after a frame of two ticks, a little behind it. The view itself is the same as before;
+  // only the game's share per tick is even. The mouse's counts are handed as they come. A hitch (two ticks out) starts
+  // again from the frame.
+  double el = std::min(std::chrono::duration<double>(g.frame_at - g.tick_at).count(), kMaxStep);
+  Clock::time_point next_tick_at = g.frame_at;
+  const bool tick_clock = REXCVAR_GET(bf_look_tick_clock) && !(fresh || moved) && g.frame_valid && dt > 1e-4 &&
+                          dt < kMaxStep && g.tick_at != Clock::time_point{};
+  if (tick_clock) {
+    const auto at = g.tick_at + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(dt));
+    const double ahead = std::chrono::duration<double>(at - g.frame_at).count();
+    if (ahead <= 2 * dt && ahead >= -2 * dt) next_tick_at = at, el = dt;
+  }
   const double give_yaw = g.mouse_yaw + g.rate_yaw * std::max(el, 0.0);
   const double give_pitch_want = pitch0 + g.mouse_pitch + g.rate_pitch * std::max(el, 0.0);
   const double new_yaw = Wrap(yaw0 + give_yaw), new_pitch = std::clamp(give_pitch_want, lo, hi);
+  // The view as the getters gave it since the last frame (the game's value plus the offset), kept: what the game did
+  // not take stays in the offset.
+  const double view_yaw_off = g.off_yaw - give_yaw;
+  const double view_pitch = g.pitch_now + g.off_pitch;
   StoreF(base, aim + 8, float(new_yaw));
   StoreF(base, aim + 0xC, float(new_pitch));
   g.wrote = true;
@@ -807,7 +837,11 @@ REX_HOOK_RAW(sub_822B0B18) {
 #endif
   g.mouse_yaw = g.mouse_pitch = 0;
   g.off_yaw = g.off_pitch = 0;
-  g.tick_at = g.frame_at;
+  if (next_tick_at != g.frame_at) {  // the tick clock: the view stays where it was, the game a little apart
+    g.off_yaw = view_yaw_off - AngleDiff(g.wrote_yaw, Wrap(yaw0 + give_yaw));  // (the float store's rounding)
+    g.off_pitch = ClampPitch(g, view_pitch) - g.wrote_pitch;
+  }
+  g.tick_at = next_tick_at;
   g.pitch_now = g.wrote_pitch;
   g.rate_yaw = dt > 1e-4 ? turn_yaw / dt : 0.0;
   g.rate_pitch = dt > 1e-4 ? turn_pitch / dt : 0.0;
@@ -909,12 +943,20 @@ double Offset(const uint8_t* base, uint32_t field, uint32_t bits, bool yaw) {
 // entity+688 (and a vector at +736). The game builds it once a tick (from sub_8220C310), and the first person
 // camera copies it every frame (sub_82201188, below; sub_821F99B0 reads it too). A hardware watch found no other
 // writer (run watch4).
+namespace bf1943 {
+void RemoteEasePlacing(uint32_t entity);  // remote_ease.cpp: other players' network corrections eased
+void RemoteEasePlaced(uint8_t* base, uint32_t entity);
+}  // namespace bf1943
 REX_EXTERN(__imp__sub_822047F8);
 REX_HOOK_RAW(sub_822047F8) {
 #if defined(BF_DEV_TOOLS)
   if (std::getenv("BF_DEV_WATCH")) g_dev_eye = ctx.r3.u32;
 #endif
+  const uint32_t entity = ctx.r3.u32;
+  bf1943::RemoteEasePlacing(entity);
   __imp__sub_822047F8(ctx, base);
+  bf1943::RemoteEasePlacing(0);
+  bf1943::RemoteEasePlaced(base, entity);
 }
 
 namespace {
@@ -1008,6 +1050,10 @@ namespace bf1943 {
 bool SeatedIn(const uint8_t* base, uint32_t entity) { return entity && !(base[entity + 1016] & 0x04); }
 }  // namespace bf1943
 
+namespace bf1943 {
+uint64_t ClientUpdates();  // tick_blend.cpp
+}  // namespace bf1943
+
 namespace {
 // The camera controller sub_8228C6F0's call of the transform: every frame on foot, never in a vehicle (runs jump1 and
 // ms_boat2: 6,797 calls on foot, none in 9,239 boat frames, where only the call from 0x8220C820 runs).
@@ -1021,9 +1067,50 @@ bool PrepareAim(PPCContext& ctx, uint8_t* base, uint32_t entity, const char* rea
   bool refresh = false;
   {
     std::lock_guard lock(g.mutex);
-    if (entity && entity == g.entity && REXCVAR_GET(bf_look) && g.refreshed_frame != g.frame_id &&
+    // Our frame (VdSwap's count and time) as this client update's first reader found it, for all its readers. VdSwap
+    // runs on the render thread, at times between the model's read and the camera's in one update of the main thread:
+    // the second then built the aim again with the next frame's turn, and walked on a frame (run ts_gun60_90: 6 of
+    // 428 updates, the gun and the view up to 5.8 degrees apart for that frame).
+    const uint64_t update = bf1943::ClientUpdates();
+    if (update != g.read_update) g.read_update = update, g.read_frame = g.frame_id, g.read_at = g.frame_at;
+#if defined(BF_DEV_TOOLS)
+    // BF_AB_LOOK_FRAME=1 (A/B tests): each reader takes our frame as it finds it, as before 0.4.8.6.
+    static const bool ab_frame = std::getenv("BF_AB_LOOK_FRAME") != nullptr;
+    if (ab_frame) g.read_frame = g.frame_id, g.read_at = g.frame_at;
+#endif
+#if defined(BF_DEV_TOOLS)
+    // BF_DEV_AIMRACE=1: the readers of one client update (the main thread's frame) against each other: an update whose
+    // readers saw different frames of ours (VdSwap's frame count moved between them) gave the gun one turn and the view
+    // another. Every 5 s: updates with a reader, updates read in two frames, the readers' order.
+    static const bool race = std::getenv("BF_DEV_AIMRACE") != nullptr;
+    if (race && entity && entity == g.entity) {
+      static uint64_t update = ~0ull, first_frame = 0, updates = 0, mixed = 0, model_first = 0, camera_only = 0;
+      static double first_off = 0, worst = 0;
+      static bool model_seen = false;
+      static auto said = Clock::now();
+      const uint64_t u = bf1943::ClientUpdates();
+      if (u != update) {
+        if (update != ~0ull && !model_seen) ++camera_only;
+        update = u, first_frame = g.frame_id, first_off = g.off_yaw, model_seen = false, ++updates;
+        if (!std::strcmp(reader, "model")) ++model_first;
+      } else if (g.frame_id != first_frame) {
+        ++mixed;
+        worst = std::max(worst, std::fabs(g.off_yaw - first_off));
+        first_frame = g.frame_id;  // count an update once
+      }
+      if (!std::strcmp(reader, "model")) model_seen = true;
+      if (Clock::now() - said > std::chrono::seconds(5)) {
+        said = Clock::now();
+        REXLOG_INFO("BF aim race: {} updates with an aim reader, {} read in two of our frames (the turn apart up to {:.3f} "
+                    "degrees), the model read first in {}, no model read in {}",
+                    updates, mixed, worst * 180.0 / kPi, model_first, camera_only);
+        updates = mixed = model_first = camera_only = 0, worst = 0;
+      }
+    }
+#endif
+    if (entity && entity == g.entity && REXCVAR_GET(bf_look) && g.refreshed_frame != g.read_frame &&
         (g.off_yaw != 0 || g.off_pitch != 0)) {
-      g.refreshed_frame = g.frame_id;
+      g.refreshed_frame = g.read_frame;
       refresh = true;
 #if defined(BF_DEV_TOOLS)
       g.refreshes++;
@@ -1058,15 +1145,119 @@ bool PrepareAim(PPCContext& ctx, uint8_t* base, uint32_t entity, const char* rea
     // boat's gunner), but the seat moves with the vehicle in the tick (TekRantGaming, 7 Nov: those seats still shook).
     if (entity && entity == g.entity && Alive(g, now) && g.frame_id - g.foot_camera_frame <= 2 &&
         !bf1943::SeatedIn(base, entity))
-      CarryMotion(base, entity, g.frame_valid ? g.frame_at : now, g.frame_id);
+      CarryMotion(base, entity, g.frame_valid ? g.read_at : now, g.read_frame);
   }
   return refresh;
 }
 }  // namespace
 
+#if defined(BF_DEV_TOOLS)
+namespace native_x_renderer {
+extern std::atomic<bool> g_frame_dump_now;  // device.cpp: NXR_FRAME_DUMP=<dir>,rain,<frames> starts when set
+}  // namespace native_x_renderer
+#if defined(_WIN32)
+namespace bf1943::dev {
+void WatchHostWrites(std::vector<const void*> addresses, double seconds, const char* label);  // dev_watch.cpp
+}  // namespace bf1943::dev
+#endif
+namespace {
+// For BF_DEV_CAMERA_WATCH: each remote soldier's last place, its step a tick and whether it is on foot.
+struct Watched {
+  uint64_t tick = 0;
+  std::array<float, 3> p{}, step{};
+  bool foot = false;
+};
+std::mutex g_watched_mutex;
+std::map<uint32_t, Watched> g_watched;
+// The remote soldier on foot running (over 2.5 m/s) nearest to `from` (within 60 m), seen in the last 10 ticks.
+bool PickWatched(const float from[3], std::array<float, 3>& p, std::array<float, 3>& step, uint32_t& entity) {
+  std::lock_guard lock(g_watched_mutex);
+  const uint64_t tick = bf1943::ClientTicks();
+  double best = 60.0 * 60.0;
+  bool found = false;
+  for (const auto& [e, w] : g_watched) {
+    const double v = std::hypot(double(w.step[0]), double(w.step[2])) * 60.0;
+    if (!w.foot || tick - w.tick > 10 || v < 2.5) continue;
+    const double d2 = (w.p[0] - from[0]) * (w.p[0] - from[0]) + (w.p[2] - from[2]) * (w.p[2] - from[2]);
+    if (d2 < best) best = d2, p = w.p, step = w.step, entity = e, found = true;
+  }
+  return found;
+}
+// BF_DEV_AIMTICKS=1: a remote soldier's own place (its aim matrix's position, +736) once a client tick, with the
+// client's update; BF_DEV_AIMWATCH=<n>: on the n-th tick a remote soldier moves 3 cm to 1 m, a hardware watch of
+// writes to that place for 3 s (who places remote soldiers between network updates: the 0.82 speed at 60 ticks).
+void DevRemoteAim(uint8_t* base, uint32_t e) {
+  static const long at = [] {
+    const char* v = std::getenv("BF_DEV_AIMWATCH");
+    return v && *v ? std::atol(v) : 0L;
+  }();
+  static const bool ticks = std::getenv("BF_DEV_AIMTICKS") != nullptr;
+  static const bool watch = std::getenv("BF_DEV_CAMERA_WATCH") != nullptr;
+  if ((!at && !ticks && !watch) || !e || e == g.entity) return;
+  const std::array<float, 3> p{LoadF(base, e + 736), LoadF(base, e + 740), LoadF(base, e + 744)};
+  static std::mutex m;
+  static std::map<uint32_t, std::pair<uint64_t, std::array<float, 3>>> last;
+  static long n = 0;
+  static int lines = 0;
+  std::lock_guard lock(m);
+  const uint64_t tick = bf1943::ClientTicks();
+  auto& l = last[e];
+  if (l.first == tick) return;
+  const double d = std::sqrt(double(p[0] - l.second[0]) * (p[0] - l.second[0]) +
+                             double(p[1] - l.second[1]) * (p[1] - l.second[1]) +
+                             double(p[2] - l.second[2]) * (p[2] - l.second[2]));
+  if (ticks && lines < 100000 && l.first && d < 5) {
+    ++lines;
+    // How sub_822047F8 placed it: from its physics object's place (" foot", the getter bf_smooth_remote eases), from
+    // a vehicle's seat (+544's +304 set: " vehicle") or from its own transform (+1016 bit 8 clear: " own").
+    auto u32 = [&](uint32_t a) {
+      const uint8_t* q = base + a;
+      return uint32_t(q[0]) << 24 | uint32_t(q[1]) << 16 | uint32_t(q[2]) << 8 | q[3];
+    };
+    const uint32_t seat = u32(e + 544);
+    const char* path = seat && u32(seat + 304) ? " vehicle" : (base[e + 1016] & 8) ? " foot" : " own";
+    REXLOG_INFO("BF aim tick: {:08X} {} {} {:.4f} {:.4f} {:.4f}{}", e, tick, bf1943::ClientUpdates(), p[0], p[1], p[2],
+                path);
+  }
+  if (watch && l.first + 1 == tick) {
+    auto w32 = [&](uint32_t a) {
+      const uint8_t* q = base + a;
+      return uint32_t(q[0]) << 24 | uint32_t(q[1]) << 16 | uint32_t(q[2]) << 8 | q[3];
+    };
+    const uint32_t seat = w32(e + 544);
+    std::lock_guard wl(g_watched_mutex);
+    Watched& w = g_watched[e];
+    w.tick = tick, w.foot = !(seat && w32(seat + 304)) && (base[e + 1016] & 8);
+    for (int c = 0; c < 3; ++c) w.step[c] = p[c] - l.second[c];
+    w.p = p;
+  }
+#if defined(_WIN32)
+  if (at && l.first + 1 == tick && d > 0.03 && d < 1.0 && ++n == at) {
+    auto u32 = [&](uint32_t a) {
+      const uint8_t* q = base + a;
+      return uint32_t(q[0]) << 24 | uint32_t(q[1]) << 16 | uint32_t(q[2]) << 8 | q[3];
+    };
+    const uint32_t phys = u32(e + ((base[e + 272] & 0x80) ? 552 : 556)), vt = phys ? u32(phys) : 0;
+    REXLOG_INFO("BF aim: remote soldier {:08X} physics {:08X} (+552 {:08X} +556 {:08X}) vtable {:08X}: {:08X} {:08X} "
+                "{:08X} {:08X} {:08X} {:08X} {:08X} {:08X}",
+                e, phys, u32(e + 552), u32(e + 556), vt, vt ? u32(vt) : 0, vt ? u32(vt + 4) : 0, vt ? u32(vt + 8) : 0,
+                vt ? u32(vt + 12) : 0, vt ? u32(vt + 16) : 0, vt ? u32(vt + 20) : 0, vt ? u32(vt + 24) : 0,
+                vt ? u32(vt + 28) : 0);
+    REXLOG_INFO("BF aim: watching remote soldier {:08X}'s place {:08X}", e, e + 736);
+    bf1943::dev::WatchHostWrites({base + e + 736, base + e + 744}, 3.0, "remote soldier place");
+  }
+#endif
+  l = {tick, p};
+}
+}  // namespace
+#endif
+
 // The first person model's placement (sub_821F99B0(entity)) reads the aim matrix too (+688): this frame's first.
 REX_EXTERN(__imp__sub_821F99B0);
 REX_HOOK_RAW(sub_821F99B0) {
+#if defined(BF_DEV_TOOLS)
+  DevRemoteAim(base, ctx.r3.u32);
+#endif
   PrepareAim(ctx, base, ctx.r3.u32, "model");
   __imp__sub_821F99B0(ctx, base);
 }
@@ -1096,6 +1287,7 @@ struct Tour {
   float look_at[3] = {};
   Clock::time_point first{}, since{};
   uint64_t frame = ~0ull;
+  bool watch = false;  // BF_DEV_CAMERA_WATCH
 } g_tour;
 
 float TourRand() {
@@ -1121,7 +1313,15 @@ void DevCameraTour(uint8_t* base, uint32_t out, uint64_t frame) {
       }
     }
     const char* v = std::getenv("BF_DEV_CAMERA_TOUR");
-    if (!t.points.empty()) {
+    // BF_DEV_CAMERA_WATCH=<spots>[:<seconds at each>] (tests, 1 Dec 2026: other players' lurches at network updates,
+    // bf_smooth_remote): the camera held 8 m back from where the nearest remote soldier running on foot will be a second
+    // later, so it runs across a still view; each spot logged; NXR_FRAME_DUMP=<dir>,rain,<frames> starts its burst at
+    // the first spot. Starts after BF_DEV_CAMERA_AFTER.
+    if (const char* w = std::getenv("BF_DEV_CAMERA_WATCH"); w && *w) {
+      t.on = t.watch = true;
+      t.spots = std::max(1, std::atoi(w));
+      if (const char* c = std::strchr(w, ':')) t.dwell = std::max(1.0, std::atof(c + 1));
+    } else if (!t.points.empty()) {
       t.on = true;
       t.spots = int(t.points.size());
       if (v && *v)
@@ -1156,7 +1356,23 @@ void DevCameraTour(uint8_t* base, uint32_t out, uint64_t frame) {
           return;
         }
       }
-      if (!t.points.empty() && !t.at_spot) {
+      if (t.watch && !t.at_spot) {
+        std::array<float, 3> p{}, step{};
+        uint32_t who = 0;
+        const float from[3] = {bf1943::g_dev_camera[0].load(), bf1943::g_dev_camera[1].load(),
+                               bf1943::g_dev_camera[2].load()};
+        if (PickWatched(from, p, step, who)) {
+          for (int k = 0; k < 3; ++k) t.look_at[k] = p[k] + step[k] * 60.0f;  // a second ahead
+          t.x = t.look_at[0] + 8.0f, t.z = t.look_at[2], t.y = p[1] + 0.3f;
+          t.look = true, t.at_spot = true, t.since = now;
+          native_x_renderer::g_frame_dump_now.store(true);
+          REXLOG_INFO("BF dev camera: watch {} of {}: soldier {:08X} at {:.1f} {:.1f} {:.1f} running {:.1f} m/s, the view 8 m "
+                      "back from {:.1f} {:.1f} {:.1f}",
+                      t.index + 1, t.spots, who, p[0], p[1], p[2], std::hypot(step[0], step[2]) * 60.0f, t.look_at[0],
+                      t.look_at[1], t.look_at[2]);
+        }
+      }
+      if (!t.watch && !t.points.empty() && !t.at_spot) {
         const auto& q = t.points[size_t(t.index)];
         t.x = q[0], t.y = q[1], t.z = q[2];
         t.look = true, t.look_at[0] = q[3], t.look_at[1] = q[4], t.look_at[2] = q[5];
@@ -1166,7 +1382,7 @@ void DevCameraTour(uint8_t* base, uint32_t out, uint64_t frame) {
       }
       // The next spot, found while the camera stays at the last one: a random place, its ground asked for, kept if it
       // is the kind wanted (every third at the coast; after 400 tries any).
-      if (t.points.empty() && (!t.at_spot || t.asked)) {
+      if (!t.watch && t.points.empty() && (!t.at_spot || t.asked)) {
         uint32_t id = 0;
         float ground = 0;
         if (t.asked && native_x_renderer::GrassProbeResult(&id, &ground) && id == t.probe) {

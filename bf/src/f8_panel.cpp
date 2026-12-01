@@ -26,6 +26,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/window.h>
 
+#include "lang.h"
 #include "launcher_kit.h"
 
 #if defined(_WIN32)
@@ -68,37 +69,43 @@ struct Row {
 
 const std::vector<Row>& Rows() {
   static const std::vector<Row> rows = {
-      {"ANTIALIASING", "Mode", "native_x_renderer_antialiasing",
-       {{"Off", "off"}, {"FXAA", "fxaa"}}, true},
-      {"RESOLUTION", "Sharpness", "native_x_renderer_sharpness",
-       {{"Off", "0.000000"}, {"Low", "0.250000"}, {"Medium", "0.500000"}, {"High", "0.800000"}, {"Upscaler's", "-1.000000"}},
+      {N_("ANTIALIASING"), N_("Mode"), "native_x_renderer_antialiasing",
+       {{N_("Off"), "off"}, {"FXAA", "fxaa"}}, true},
+      {N_("RESOLUTION"), N_("Sharpness"), "native_x_renderer_sharpness",
+       {{N_("Off"), "0.000000"}, {N_("Low"), "0.250000"}, {N_("Medium"), "0.500000"}, {N_("High"), "0.800000"},
+        {N_("Upscaler's"), "-1.000000"}},
        true},
       // King Kong's F8 row "Spatial upscaler" (debug_overlay.cpp), with the mode: taken at the start (game_menu.cpp).
-      {"RESOLUTION", "Upscaler", "native_x_renderer_scaling",
-       {{"Off", "bilinear"}, {"AMD FSR 1", "fsr"}, {"NVIDIA NIS", "nis"}}, true},
-      {"RESOLUTION", "Upscaler mode", "bf_upscaler_mode",
-       {{"Native", "native"}, {"Quality", "quality"}, {"Balanced", "balanced"}, {"Performance", "performance"}}, true},
-      {"LIGHTING", "Ambient occlusion", "native_ao_mode", {{"Off", "0"}, {"On", "1"}}},
-      {"LIGHTING", "AO strength", "native_ao_strength", {{"Light", "1"}, {"Medium", "2"}, {"Strong", "3"}}},
-      {"LIGHTING", "AO quality", "native_ao_samples", {{"Low", "1"}, {"Medium", "2"}, {"High", "3"}}},
-      {"LIGHTING", "Global illumination", "native_gi_mode", {{"Off", "0"}, {"On", "1"}}},
-      {"LIGHTING", "GI quality", "native_gi_quality", {{"Low", "1"}, {"Medium", "2"}, {"High", "3"}}},
-      {"LIGHTING", "GI distance", "native_gi_distance", {{"Near", "1"}, {"Medium", "2"}, {"Far", "3"}, {"Full", "4"}}},
-      {"SHADOWS AND EFFECTS", "Shadow quality", "native_x_renderer_shadow_scale",
-       {{"Original", "0.000000"}, {"High", "2.000000"}, {"Ultra", "4.000000"}}, true},
-      {"SHADOWS AND EFFECTS", "Motion blur", "bf_motion_blur", {{"Off", "false"}, {"On", "true"}}},
-      {"SHADOWS AND EFFECTS", "Camera shake", "bf_camera_shake", {{"Off", "false"}, {"On", "true"}}},
-      {"PICTURE", "Brightness", "bf_brightness", {}, false, -50, 50, 5, "%+.0f"},
-      {"PICTURE", "Gamma", "bf_gamma", {}, false, 0.5f, 1.5f, 0.05f, "%.2f"},
-      {"PICTURE", "Field of view", "bf_fov", {}, false, 86, 120, 2, "%.0f\xC2\xB0"},
-      {"FRAME RATE", "Frame rate cap", "frame_rate",
+      {N_("RESOLUTION"), N_("Upscaler"), "native_x_renderer_scaling",
+       {{N_("Off"), "bilinear"}, {"AMD FSR 1", "fsr"}, {"NVIDIA NIS", "nis"}}, true},
+      {N_("RESOLUTION"), N_("Upscaler mode"), "bf_upscaler_mode",
+       {{N_("Native"), "native"}, {N_("Quality"), "quality"}, {N_("Balanced"), "balanced"},
+        {N_("Performance"), "performance"}},
+       true},
+      {N_("LIGHTING"), N_("Ambient occlusion"), "native_ao_mode", {{N_("Off"), "0"}, {N_("On"), "1"}}},
+      {N_("LIGHTING"), N_("AO strength"), "native_ao_strength",
+       {{N_("Light"), "1"}, {N_("Medium"), "2"}, {N_("Strong"), "3"}}},
+      {N_("LIGHTING"), N_("AO quality"), "native_ao_samples", {{N_("Low"), "1"}, {N_("Medium"), "2"}, {N_("High"), "3"}}},
+      {N_("LIGHTING"), N_("Global illumination"), "native_gi_mode", {{N_("Off"), "0"}, {N_("On"), "1"}}},
+      {N_("LIGHTING"), N_("GI quality"), "native_gi_quality", {{N_("Low"), "1"}, {N_("Medium"), "2"}, {N_("High"), "3"}}},
+      {N_("LIGHTING"), N_("GI distance"), "native_gi_distance",
+       {{N_("Near"), "1"}, {N_("Medium"), "2"}, {N_("Far"), "3"}, {N_("Full"), "4"}}},
+      {N_("SHADOWS AND EFFECTS"), N_("Shadow quality"), "native_x_renderer_shadow_scale",
+       {{N_("Original"), "0.000000"}, {N_("High"), "2.000000"}, {N_("Ultra"), "4.000000"}}, true},
+      {N_("SHADOWS AND EFFECTS"), N_("Motion blur"), "bf_motion_blur", {{N_("Off"), "false"}, {N_("On"), "true"}}},
+      {N_("SHADOWS AND EFFECTS"), N_("Camera shake"), "bf_camera_shake", {{N_("Off"), "false"}, {N_("On"), "true"}}},
+      {N_("PICTURE"), N_("Brightness"), "bf_brightness", {}, false, -50, 50, 5, "%+.0f"},
+      {N_("PICTURE"), N_("Gamma"), "bf_gamma", {}, false, 0.5f, 1.5f, 0.05f, "%.2f"},
+      {N_("PICTURE"), N_("Field of view"), "bf_fov", {}, false, 86, 120, 2, "%.0f\xC2\xB0"},
+      {N_("FRAME RATE"), N_("Frame rate cap"), "frame_rate",
        {{"30", "30"}, {"60", "60"}, {"90", "90"}, {"120", "120"}, {"150", "150"}, {"180", "180"}, {"240", "240"},
-        {"Unlimited", "unlimited"}}},
-      {"SHOW", "Performance metrics", "bf_performance_metrics", {{"Off", "off"}, {"FPS only", "fps"}, {"Full", "full"}}},
-      {"EXPERIMENTAL", "Grass and shrubs", "native_grass", {{"Off", "false"}, {"On", "true"}}},
-      {"EXPERIMENTAL", "Grass distance", "native_grass_radius",
-       {{"Low", "45.000000"}, {"Medium", "90.000000"}, {"High", "180.000000"}, {"Extreme", "360.000000"},
-        {"Full map", "1440.000000"}}},
+        {N_("Unlimited"), "unlimited"}}},
+      {N_("SHOW"), N_("Performance metrics"), "bf_performance_metrics",
+       {{N_("Off"), "off"}, {N_("FPS only"), "fps"}, {N_("Full"), "full"}}},
+      {N_("EXPERIMENTAL"), N_("Grass and shrubs"), "native_grass", {{N_("Off"), "false"}, {N_("On"), "true"}}},
+      {N_("EXPERIMENTAL"), N_("Grass distance"), "native_grass_radius",
+       {{N_("Low"), "45.000000"}, {N_("Medium"), "90.000000"}, {N_("High"), "180.000000"},
+        {N_("Extreme"), "360.000000"}, {N_("Full map"), "1440.000000"}}},
   };
   return rows;
 }
@@ -162,15 +169,14 @@ class Panel final : public rex::ui::ImGuiDialog {
     const size_t n = RecentFrameTimes(times, 240);
     float worst = 0;
     for (size_t i = 0; i < n; ++i) worst = std::max(worst, times[i]);
-    char head[96];
-    std::snprintf(head, sizeof(head), "%.0f FPS \xC2\xB7 %.1f ms \xC2\xB7 worst %.1f", fps, ms, worst);
+    const std::string head = TRF("{:.0f} FPS \xC2\xB7 {:.1f} ms \xC2\xB7 worst {:.1f}", fps, ms, worst);
 
     if (REXCVAR_GET(bf_f8_compact)) {
-      const std::string hint = comparing_ ? "SAVED SETTINGS (F7 / LB)" : "F8 PANEL \xC2\xB7 HOLD F7 TO COMPARE";
+      const std::string hint = comparing_ ? TR("SAVED SETTINGS (F7 / LB)") : TR("F8 PANEL \xC2\xB7 HOLD F7 TO COMPARE");
       const float w = std::max(kit::TextWidth(f.ui, 14 * u, head), kit::TextWidth(f.ui, 12 * u, hint)) + 24 * u;
       const ImVec2 a(io.DisplaySize.x - 16 * u - w, 16 * u), b(io.DisplaySize.x - 16 * u, 16 * u + 50 * u);
       d->AddRectFilled(a, b, IM_COL32(18, 22, 14, int(225 * alpha)));
-      d->AddText(f.ui, 14 * u, ImVec2(a.x + 12 * u, a.y + 6 * u), IM_COL32(232, 226, 204, 255), head);
+      d->AddText(f.ui, 14 * u, ImVec2(a.x + 12 * u, a.y + 6 * u), IM_COL32(232, 226, 204, 255), head.c_str());
       d->AddText(f.ui, 12 * u, ImVec2(a.x + 12 * u, a.y + 28 * u), comparing_ ? kit::kGreenBright : IM_COL32(207, 198, 168, 255),
                  hint.c_str());
       if (over(a, b) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -184,9 +190,9 @@ class Panel final : public rex::ui::ImGuiDialog {
     d->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(201, 183, 122, 102), 0, 0, u);
     // Header: the title, the frame rate, the changes not saved; the frame time graph.
     d->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + 40 * u), IM_COL32(93, 138, 50, 90));
-    d->AddText(f.ui_bold, 20 * u, ImVec2(x0 + 12 * u, y0 + 6 * u), kit::kCream, "GRAPHICS (F8)");
+    d->AddText(f.ui_bold, 20 * u, ImVec2(x0 + 12 * u, y0 + 6 * u), kit::kCream, TR("GRAPHICS (F8)"));
     d->AddText(f.ui, 13 * u, ImVec2(x1 - 12 * u - kit::TextWidth(f.ui, 13 * u, head), y0 + 12 * u), IM_COL32(232, 226, 204, 255),
-               head);
+               head.c_str());
     float y = y0 + 48 * u;
     {
       const ImVec2 g0(x0 + 12 * u, y), g1(x1 - 12 * u, y + 40 * u);
@@ -204,9 +210,10 @@ class Panel final : public rex::ui::ImGuiDialog {
     }
     const int changed = int(trial_.size());
     if (comparing_ || changed) {
-      const std::string note = comparing_ ? "Showing your saved settings while F7 or LB is held."
-                                          : std::to_string(changed) + (changed == 1 ? " change" : " changes") +
-                                                " not saved: Save keeps them, Reset puts yours back.";
+      const std::string note =
+          comparing_     ? TR("Showing your saved settings while F7 or LB is held.")
+          : changed == 1 ? TRF("{} change not saved: Save keeps them, Reset puts yours back.", changed)
+                         : TRF("{} changes not saved: Save keeps them, Reset puts yours back.", changed);
       d->AddText(f.ui, 12 * u, ImVec2(x0 + 12 * u, y), comparing_ ? kit::kGreenBright : IM_COL32(232, 196, 106, 255), note.c_str());
       y += 18 * u;
     }
@@ -252,7 +259,7 @@ class Panel final : public rex::ui::ImGuiDialog {
       if (std::string(r.section) != section) {
         section = r.section;
         d->AddLine(ImVec2(x0 + 12 * u, yy - 21 * u), ImVec2(x1 - 12 * u, yy - 21 * u), IM_COL32(201, 183, 122, 64));
-        d->AddText(f.ui, 13 * u, ImVec2(x0 + 12 * u, yy - 20 * u), kit::kGold, r.section);
+        d->AddText(f.ui, 13 * u, ImVec2(x0 + 12 * u, yy - 20 * u), kit::kGold, TR(r.section));
       }
       const ImVec2 a(x0 + 4 * u, yy), b(x1 - 4 * u, yy + rh);
       const bool hover = in_list && over(a, b);  // a row scrolled out of the list's view takes no clicks
@@ -260,9 +267,9 @@ class Panel final : public rex::ui::ImGuiDialog {
       const bool sel = i == row_;
       if (sel) d->AddRectFilled(a, b, IM_COL32(93, 138, 50, 115));
       const ImU32 ink = r.restart ? IM_COL32(150, 146, 128, 255) : IM_COL32(232, 226, 204, 255);
-      d->AddText(f.ui, 15 * u, ImVec2(a.x + 10 * u, yy + 2 * u), ink, r.label);
-      std::string value = ValueText(r, Current(r));
-      if (r.restart) value += "  (next start)";
+      d->AddText(f.ui, 15 * u, ImVec2(a.x + 10 * u, yy + 2 * u), ink, TR(r.label));
+      std::string value = TR(ValueText(r, Current(r)));  // ValueText stays English: Step compares it with the table
+      if (r.restart) value = TRF("{}  (next start)", value);
       if (sel && !r.restart) value = "<  " + value + "  >";
       const bool trial = trial_.count(r.key) > 0;
       d->AddText(f.ui, 15 * u, ImVec2(b.x - 10 * u - kit::TextWidth(f.ui, 15 * u, value), yy + 2 * u),
@@ -277,15 +284,16 @@ class Panel final : public rex::ui::ImGuiDialog {
     // Footer: Reset, Save, Copy, Capture, Compact; Opacity; the keys.
     const float fy = bottom + 8 * u;
     d->AddLine(ImVec2(x0 + 12 * u, bottom + 2 * u), ImVec2(x1 - 12 * u, bottom + 2 * u), IM_COL32(201, 183, 122, 64));
-    static const char* kButtons[] = {"Reset", "Save", "Copy", "Capture", "Compact"};
+    static const char* kButtons[] = {N_("Reset"), N_("Save"), N_("Copy"), N_("Capture"), N_("Compact")};
     float bx = x0 + 12 * u;
     for (int i = 0; i < 5; ++i) {
-      const float bw = kit::TextWidth(f.ui, 14 * u, kButtons[i]) + 16 * u;
+      const char* label = TR(kButtons[i]);
+      const float bw = kit::TextWidth(f.ui, 14 * u, label) + 16 * u;
       const ImVec2 a(bx, fy), b(bx + bw, fy + 26 * u);
       const bool hover = over(a, b);
       const bool lit = (i == 0 || i == 1) && !trial_.empty();
       d->AddRectFilled(a, b, hover ? IM_COL32(93, 138, 50, 200) : lit ? IM_COL32(93, 138, 50, 120) : IM_COL32(48, 46, 38, 230));
-      d->AddText(f.ui, 14 * u, ImVec2(a.x + 8 * u, a.y + 3 * u), kit::kCream, kButtons[i]);
+      d->AddText(f.ui, 14 * u, ImVec2(a.x + 8 * u, a.y + 3 * u), kit::kCream, label);
       if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         if (i == 0) Reset();
         else if (i == 1) Save();
@@ -296,10 +304,9 @@ class Panel final : public rex::ui::ImGuiDialog {
       bx = b.x + 6 * u;
     }
     {
-      char op[32];
-      std::snprintf(op, sizeof(op), "Opacity %.0f%%", alpha * 100);
+      const std::string op = TRF("Opacity {:.0f}%", alpha * 100);
       const ImVec2 a(x0 + 12 * u, fy + 32 * u);
-      d->AddText(f.ui, 13 * u, a, IM_COL32(207, 198, 168, 255), op);
+      d->AddText(f.ui, 13 * u, a, IM_COL32(207, 198, 168, 255), op.c_str());
       const float tx0 = a.x + 96 * u, tx1 = x1 - 12 * u, ty = a.y + 9 * u;
       d->AddRectFilled(ImVec2(tx0, ty - u), ImVec2(tx1, ty + u), IM_COL32(232, 226, 204, 60));
       const float fx = tx0 + (tx1 - tx0) * (alpha - 0.3f) / 0.7f;
@@ -312,7 +319,8 @@ class Panel final : public rex::ui::ImGuiDialog {
       }
     }
     d->AddText(f.ui, 12 * u, ImVec2(x0 + 12 * u, fy + 56 * u), IM_COL32(207, 198, 168, 255),
-               "A or click: change \xC2\xB7 F7 / LB held: compare \xC2\xB7 F6 / RB: capture \xC2\xB7 F8 / B: close");
+               TR("A or click: change \xC2\xB7 F7 / LB held: compare \xC2\xB7 F6 / RB: capture \xC2\xB7 "
+                  "F8 / B: close"));
     if (!status_.empty() && ImGui::GetTime() - status_at_ < 4)
       d->AddText(f.ui, 12 * u, ImVec2(x0 + 12 * u, fy + 72 * u), kit::kGreenBright, status_.c_str());
   }
@@ -330,7 +338,7 @@ class Panel final : public rex::ui::ImGuiDialog {
       if (v == value || (std::atof(v.c_str()) == std::atof(value) && v.find_first_not_of("0123456789.") == std::string::npos &&
                          std::string(value).find_first_not_of("0123456789.") == std::string::npos))
         return shown;
-    if (!v.empty() && std::atof(v.c_str()) < 0) return "Default";  // a negative number: the setting's own default
+    if (!v.empty() && std::atof(v.c_str()) < 0) return N_("Default");  // a negative number: the setting's own default
     return v;
   }
   // One step of a row: the next option, or the number by its step. A trial until saved.
@@ -366,7 +374,7 @@ class Panel final : public rex::ui::ImGuiDialog {
     }
     g_frame_rate_trial.clear();
     REXLOG_INFO("BF graphics panel: {} changes saved as the player's settings", trial_.size());
-    Status(std::to_string(trial_.size()) + " changes saved as your settings.");
+    Status(TRF("{} changes saved as your settings.", trial_.size()));
     trial_.clear();
   }
   void Reset() {
@@ -374,7 +382,7 @@ class Panel final : public rex::ui::ImGuiDialog {
       if (const Row* r = Find(key)) Apply(*r, saved);
     g_frame_rate_trial.clear();
     REXLOG_INFO("BF graphics panel: {} changes put back", trial_.size());
-    Status("Your saved settings are back.");
+    Status(TR("Your saved settings are back."));
     trial_.clear();
   }
   // F7 held: the trial values put aside, the saved ones in use; let go: the trial back.
@@ -415,7 +423,7 @@ class Panel final : public rex::ui::ImGuiDialog {
       CloseClipboard();
     }
 #endif
-    Status("The settings are on the clipboard.");
+    Status(TR("The settings are on the clipboard."));
   }
   // A capture waits two frames with the panel hidden, so the picture is the game's alone.
   void Capture() { capture_frames_ = 3; }
@@ -460,7 +468,8 @@ class Panel final : public rex::ui::ImGuiDialog {
     }
 #endif
     REXLOG_INFO("BF graphics panel: capture {} ({})", png.string(), saved ? "picture and settings" : "settings only");
-    Status(saved ? "Captured to " + png.filename().string() : "Settings saved to " + txt.filename().string());
+    Status(saved ? TRF("Captured to {}", png.filename().string())
+                 : TRF("Settings saved to {}", txt.filename().string()));
   }
   void Status(std::string s) { status_ = std::move(s), status_at_ = ImGui::GetTime(); }
 

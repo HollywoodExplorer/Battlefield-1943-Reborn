@@ -94,6 +94,20 @@ uint32_t AvailableCores() {
   return n;
 }
 
+uint32_t AvailableProcessors() {
+  uint32_t n = 0;
+#if defined(_WIN32)
+  DWORD_PTR process = 0, system = 0;
+  if (GetProcessAffinityMask(GetCurrentProcess(), &process, &system))
+    for (; process; process &= process - 1) ++n;
+#else
+  cpu_set_t set;
+  if (sched_getaffinity(0, sizeof(set), &set) == 0) n = uint32_t(CPU_COUNT(&set));
+#endif
+  if (!n) n = std::thread::hardware_concurrency();
+  return n ? n : 1;
+}
+
 bool SpinWaitsAllowed() { return AvailableCores() >= uint32_t(std::max(0, REXCVAR_GET(native_x_renderer_spin_cores))); }
 
 }  // namespace native_x_renderer

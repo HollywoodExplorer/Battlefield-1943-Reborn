@@ -2304,6 +2304,36 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
     }
   }
 
+  // Modification::vertex::nan_clip: a position not a number, infinite or beyond nan_clip_largest_ replaced, and
+  // its triangles clipped away (the clip distance below, after the user clip planes').
+  spv::Id nan_clip_bad = spv::NoResult;
+  if (shader_modification.vertex.nan_clip) {
+    spv::Id position_xyzw;
+    {
+      std::unique_ptr<spv::Instruction> composite_construct_op = std::make_unique<spv::Instruction>(
+          builder_->getUniqueId(), type_float4, spv::OpCompositeConstruct);
+      composite_construct_op->addIdOperand(position_xyz);
+      composite_construct_op->addIdOperand(position_w);
+      position_xyzw = composite_construct_op->getResultId();
+      builder_->getBuildPoint()->addInstruction(std::move(composite_construct_op));
+    }
+    spv::Id largest = builder_->makeFloatConstant(nan_clip_largest_);
+    id_vector_temp_.clear();
+    for (u32 i = 0; i < 4; ++i) id_vector_temp_.push_back(largest);
+    spv::Id largest4 = builder_->makeCompositeConstant(type_float4, id_vector_temp_);
+    // (A NaN compares false: not "within" either.)
+    spv::Id within = builder_->createBinOp(
+        spv::OpFOrdLessThanEqual, type_bool_vectors[3],
+        builder_->CreateUnaryBuiltinCall(type_float4, ext_inst_glsl_std_450_, GLSLstd450FAbs, position_xyzw),
+        largest4);
+    nan_clip_bad = builder_->createUnaryOp(spv::OpLogicalNot, type_bool,
+                                           builder_->createUnaryOp(spv::OpAll, type_bool, within));
+    position_xyz = builder_->createTriOp(spv::OpSelect, type_float3,
+                                         builder_->smearScalar(spv::NoPrecision, nan_clip_bad, type_bool_vectors[2]),
+                                         const_float_vectors_0[2], position_xyz);
+    position_w = builder_->createTriOp(spv::OpSelect, type_float, nan_clip_bad, const_float_1, position_w);
+  }
+
   u32 clip_distance_next_component = 0;
   u32 cull_distance_next_component = 0;
   if (shader_modification.vertex.user_clip_plane_count) {
@@ -2344,6 +2374,18 @@ void SPIRVShaderTranslator::CompleteVertexOrTessEvalShaderInMain() {
                                                         id_vector_temp_));
       ++user_clip_plane_next_component;
     }
+  }
+  if (nan_clip_bad != spv::NoResult) {
+    REX_ASSERT(output_per_vertex_member_clip_distance_ != UINT32_MAX);
+    spv::Id distance = builder_->createTriOp(spv::OpSelect, type_float, nan_clip_bad,
+                                             builder_->makeFloatConstant(-kNanClipDistance), const_float_1);
+    id_vector_temp_.clear();
+    id_vector_temp_.push_back(
+        builder_->makeIntConstant(static_cast<int>(output_per_vertex_member_clip_distance_)));
+    id_vector_temp_.push_back(builder_->makeIntConstant(static_cast<int>(clip_distance_next_component)));
+    builder_->createStore(distance, builder_->createAccessChain(spv::StorageClassOutput, output_per_vertex_,
+                                                                id_vector_temp_));
+    ++clip_distance_next_component;
   }
 
   id_vector_temp_.clear();

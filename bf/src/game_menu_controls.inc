@@ -34,16 +34,17 @@
   // The controller's page has the same row (the user: "a version of all of this the same for controller/gamepad
   // remapping too"), for its buttons and sticks.
   SettingRow BindSetRow(const char* section, bool pad = false) {
-    SettingRow r{section, pad ? "Buttons for" : "Keys for",
-                 pad ? "Whose buttons and sticks the rows below are. Infantry: on foot, and in a gunner's or a "
-                       "passenger's seat and the stationary guns. Ground vehicles: driving a tank or a jeep. Air "
-                       "vehicles: flying a plane. Boats: driving a landing boat. Each starts as the infantry's were."
-                     : "Whose keys the bindings below are. Infantry: on foot, and in a gunner's or a passenger's seat and "
-                       "the stationary guns. Ground vehicles: driving a tank or a jeep. Air vehicles: flying a plane "
-                       "(its pitch, yaw and roll rows also take the mouse's movement). Boats: driving a landing boat. "
-                       "Each starts as the infantry's keys were.",
+    SettingRow r{section, pad ? N_("Buttons for") : N_("Keys for"),
+                 pad ? TR("Whose buttons and sticks the rows below are. Infantry: on foot, and in a gunner's or a "
+                          "passenger's seat and the stationary guns. Ground vehicles: driving a tank or a jeep. Air "
+                          "vehicles: flying a plane. Boats: driving a landing boat. Each starts as the infantry's "
+                          "were.")
+                     : TR("Whose keys the bindings below are. Infantry: on foot, and in a gunner's or a passenger's "
+                          "seat and the stationary guns. Ground vehicles: driving a tank or a jeep. Air vehicles: "
+                          "flying a plane (its pitch, yaw and roll rows also take the mouse's movement). Boats: "
+                          "driving a landing boat. Each starts as the infantry's keys were."),
                  {}};
-    for (int s = 0; s < bf1943::kBindSetCount; ++s) r.options.push_back(bf1943::BindSetName(s));
+    for (int s = 0; s < bf1943::kBindSetCount; ++s) r.options.push_back(TR(bf1943::BindSetName(s)));
     r.index = std::clamp(bind_set_, 0, int(bf1943::kBindSetCount) - 1);
     r.choose = [this](int i) {
       bind_set_ = std::clamp(i, 0, int(bf1943::kBindSetCount) - 1);
@@ -52,8 +53,8 @@
     return r;
   }
   std::string ResetBindsName() const {
-    return bind_set_ <= 0 ? std::string("Reset infantry bindings")
-                          : std::string("Reset ") + bf1943::BindSetName(bind_set_) + " bindings";
+    return bind_set_ <= 0 ? std::string(TR("Reset infantry bindings"))
+                          : TRF("Reset {} bindings", TR(bf1943::BindSetName(bind_set_)));
   }
 
   // The actions BF reads, the SDK's keybind_* settings, each named by what BF does with it (BF's own Help & Options >
@@ -61,40 +62,40 @@
   // throttle and the brake and the zoom key the second weapon, input_settings.cpp). Shared by KeyRows and the two
   // device pages.
   static constexpr std::pair<const char*, const char*> kBindActions[] = {
-      {"keybind_lstick_up", "Move forward / throttle"},
-      {"keybind_lstick_down", "Move back / brake"},
-      {"keybind_lstick_left", "Move left / turn left"},
-      {"keybind_lstick_right", "Move right / turn right"},
-      {"keybind_right_trigger", "Fire"},
-      {"keybind_left_trigger", "Zoom / second weapon"},
-      {"keybind_a", "Jump / change seat"},
-      {"keybind_b", "Enter, use, pick up / exit"},
-      {"keybind_x", "Reload"},
-      {"keybind_y", "Draw knife"},
-      {"keybind_left_shoulder", "Grenade, explosives"},
-      {"keybind_right_shoulder", "Toggle weapon / second weapon"},
-      {"keybind_lstick_press", "Sprint"},
-      {"keybind_rstick_press", "Crouch"},
-      {"keybind_back", "Command (tap), score (hold)"},
-      {"keybind_start", "Game menu"},
-      {"keybind_dpad_up", "Vehicle camera (D-pad up)"},
-      {"keybind_free_look", "Free-Look"},  // planes' and ground vehicles' only (vehicle_binds.h BindInSet)
-      {"keybind_dpad_down", "D-pad down"},
-      {"keybind_dpad_left", "D-pad left"},
-      {"keybind_dpad_right", "D-pad right"},
-      {"keybind_rstick_up", "Look up (mouse camera off)"},
-      {"keybind_rstick_down", "Look down (mouse camera off)"},
-      {"keybind_rstick_left", "Look left (mouse camera off)"},
-      {"keybind_rstick_right", "Look right (mouse camera off)"},
+      {"keybind_lstick_up", N_("Move forward / throttle")},
+      {"keybind_lstick_down", N_("Move back / brake")},
+      {"keybind_lstick_left", N_("Move left / turn left")},
+      {"keybind_lstick_right", N_("Move right / turn right")},
+      {"keybind_right_trigger", N_("Fire")},
+      {"keybind_left_trigger", N_("Zoom / second weapon")},
+      {"keybind_a", N_("Jump / change seat")},
+      {"keybind_b", N_("Enter, use, pick up / exit")},
+      {"keybind_x", N_("Reload")},
+      {"keybind_y", N_("Draw knife")},
+      {"keybind_left_shoulder", N_("Grenade, explosives")},
+      {"keybind_right_shoulder", N_("Toggle weapon / second weapon")},
+      {"keybind_lstick_press", N_("Sprint")},
+      {"keybind_rstick_press", N_("Crouch")},
+      {"keybind_back", N_("Command (tap), score (hold)")},
+      {"keybind_start", N_("Game menu")},
+      {"keybind_dpad_up", N_("Vehicle camera (D-pad up)")},
+      {"keybind_free_look", N_("Free-Look")},  // planes' and ground vehicles' only (vehicle_binds.h BindInSet)
+      {"keybind_dpad_down", N_("D-pad down")},
+      {"keybind_dpad_left", N_("D-pad left")},
+      {"keybind_dpad_right", N_("D-pad right")},
+      {"keybind_rstick_up", N_("Look up (mouse camera off)")},
+      {"keybind_rstick_down", N_("Look down (mouse camera off)")},
+      {"keybind_rstick_left", N_("Look left (mouse camera off)")},
+      {"keybind_rstick_right", N_("Look right (mouse camera off)")},
       // The seat keys (issue 80), in the ground vehicles' and the boats' tabs, one setting each (vehicle_binds.h).
-      {"keybind_seat_1", "Seat 1 (driver)"}, {"keybind_seat_2", "Seat 2"}, {"keybind_seat_3", "Seat 3"},
-      {"keybind_seat_4", "Seat 4"}, {"keybind_seat_5", "Seat 5"}, {"keybind_seat_6", "Seat 6"},
-      {"keybind_seat_7", "Seat 7"}, {"keybind_seat_8", "Seat 8"}, {"keybind_seat_9", "Seat 9"},
-      {"keybind_push_to_talk", "Push to talk (voice chat)"},
-      {"keybind_chat_all", "Chat to everyone"},
-      {"keybind_chat_team", "Chat to your team"},
-      {"keybind_chat_squad", "Chat to your squad"},
-      {"keybind_mark_problem", "Mark a problem for the log"}};
+      {"keybind_seat_1", N_("Seat 1 (driver)")}, {"keybind_seat_2", N_("Seat 2")}, {"keybind_seat_3", N_("Seat 3")},
+      {"keybind_seat_4", N_("Seat 4")}, {"keybind_seat_5", N_("Seat 5")}, {"keybind_seat_6", N_("Seat 6")},
+      {"keybind_seat_7", N_("Seat 7")}, {"keybind_seat_8", N_("Seat 8")}, {"keybind_seat_9", N_("Seat 9")},
+      {"keybind_push_to_talk", N_("Push to talk (voice chat)")},
+      {"keybind_chat_all", N_("Chat to everyone")},
+      {"keybind_chat_team", N_("Chat to your team")},
+      {"keybind_chat_squad", N_("Chat to your squad")},
+      {"keybind_mark_problem", N_("Mark a problem for the log")}};
   // The controller's button behind each button action (the bf_remap_* settings say what each button presses).
   static constexpr std::pair<const char*, const char*> kPadOfBind[] = {
       {"keybind_a", "a"}, {"keybind_b", "b"}, {"keybind_x", "x"}, {"keybind_y", "y"},
@@ -106,9 +107,10 @@
       {"a", "A"}, {"b", "B"}, {"x", "X"}, {"y", "Y"}, {"lb", "LB"}, {"rb", "RB"}, {"lt", "LT"}, {"rt", "RT"},
       {"ls", "LS"}, {"rs", "RS"}, {"back", "Back"}, {"start", "Start"}, {"up", "D-Up"}, {"down", "D-Down"},
       {"left", "D-Left"}, {"right", "D-Right"}};
-  static constexpr const char* kPadButtonLong[] = {"A", "B", "X", "Y", "Left bumper", "Right bumper", "Left trigger",
-                                                   "Right trigger", "Left stick press", "Right stick press", "Back",
-                                                   "Start", "D-pad up", "D-pad down", "D-pad left", "D-pad right"};
+  static constexpr const char* kPadButtonLong[] = {
+      "A", "B", "X", "Y", N_("Left bumper"), N_("Right bumper"), N_("Left trigger"), N_("Right trigger"),
+      N_("Left stick press"), N_("Right stick press"), "Back", "Start", N_("D-pad up"), N_("D-pad down"),
+      N_("D-pad left"), N_("D-pad right")};
 
   // 13 Nov 2026: the wheel's notches are mouse buttons for the bindings that are a button (look.cpp WheelNotch); the
   // first visit to the bindings puts the wheel where it was, on Toggle Weapon.
@@ -150,9 +152,9 @@
   // The controller's stick remapping rows of the shown set (bf_axis_*, input_settings.cpp AxisRemap): each of the game's
   // stick axes, named by what it does in that set, and the controller's axis it gets.
   static constexpr std::pair<const char*, const char*> kStickSources[] = {
-      {"Left stick X", "lx"},  {"Left stick X, inverted", "-lx"},  {"Left stick Y", "ly"},
-      {"Left stick Y, inverted", "-ly"}, {"Right stick X", "rx"}, {"Right stick X, inverted", "-rx"},
-      {"Right stick Y", "ry"}, {"Right stick Y, inverted", "-ry"}, {"Nothing", "none"}};
+      {N_("Left stick X"), "lx"},  {N_("Left stick X, inverted"), "-lx"},  {N_("Left stick Y"), "ly"},
+      {N_("Left stick Y, inverted"), "-ly"}, {N_("Right stick X"), "rx"}, {N_("Right stick X, inverted"), "-rx"},
+      {N_("Right stick Y"), "ry"}, {N_("Right stick Y, inverted"), "-ry"}, {N_("Nothing"), "none"}};
   // Each a slot as the keys' are (the stick axis's glyph in its box): a click on it, or A, waits for a stick to be
   // pushed (CapturePad); left and right go through the axes.
   void PadStickRows(std::vector<SettingRow>& rows, const char* section) {
@@ -166,14 +168,15 @@
       for (int o = 0; o < n; ++o)
         if (v == kStickSources[o].second) index = o;
       SettingRow r{section, bf1943::AxisLabel(set, a),
-                   std::string("The controller's stick axis for this (") + kStickSources[a * 2].first +
-                       " as it starts). Click the box (or A on it), then push the stick the way that should be right "
-                       "or up: pushed left or down, the axis is inverted. Left and right go through the axes. Esc keeps "
-                       "what it has; hold Esc for none. The names are the game's Normal layouts; its own Southpaw and "
-                       "the other layouts move them again. In a plane yaw, roll and pitch can each be on any stick."};
+                   TRF("The controller's stick axis for this ({} as it starts). Click the box (or A on it), then push "
+                       "the stick the way that should be right or up: pushed left or down, the axis is inverted. Left "
+                       "and right go through the axes. Esc keeps what it has; hold Esc for none. The names are the "
+                       "game's Normal layouts; its own Southpaw and the other layouts move them again. In a plane yaw, "
+                       "roll and pitch can each be on any stick.",
+                       TR(kStickSources[a * 2].first))};
       r.pad_glyphs = true;
       r.slots = {v == "none" ? std::string() : v};
-      r.value = kStickSources[index].first;
+      r.value = TR(kStickSources[index].first);
       const bool chosen = int(rows.size()) == row_;
       r.slot_cursor = chosen ? 0 : -1;
       r.slot_capture = capture_ == "axis:" + cvar ? 0 : -1;
@@ -190,8 +193,10 @@
       };
       rows.push_back(r);
     }
-    SettingRow reset{section, std::string("Reset ") + (set == 0 ? "infantry" : bf1943::BindSetName(set)) + " sticks",
-                     "Every stick axis of this tab back to its own. The other tabs keep theirs."};
+    SettingRow reset{section,
+                     set == 0 ? std::string(TR("Reset infantry sticks"))
+                              : TRF("Reset {} sticks", TR(bf1943::BindSetName(set))),
+                     TR("Every stick axis of this tab back to its own. The other tabs keep theirs.")};
     reset.activate = [this, set] {
       for (const char* a : bf1943::kStickAxes) SetCvar(bf1943::AxisCvar(set, a), a);
       REXLOG_INFO("BF settings: the {} sticks back to their own", bf1943::BindSetName(set));
@@ -216,9 +221,12 @@
     const char* bind;  // the infantry's name of its keys; the Air vehicles set's copy is the one used
   };
   static constexpr FlightAction kFlightActions[] = {
-      {"Pitch up (climb)", "pitch", -1, "keybind_rstick_up"},  {"Pitch down (dive)", "pitch", 1, "keybind_rstick_down"},
-      {"Yaw left (rudder)", "yaw", -1, "keybind_lstick_left"}, {"Yaw right (rudder)", "yaw", 1, "keybind_lstick_right"},
-      {"Roll left", "roll", -1, "keybind_rstick_left"},        {"Roll right", "roll", 1, "keybind_rstick_right"}};
+      {N_("Pitch up (climb)"), N_("pitch"), -1, "keybind_rstick_up"},
+      {N_("Pitch down (dive)"), N_("pitch"), 1, "keybind_rstick_down"},
+      {N_("Yaw left (rudder)"), N_("yaw"), -1, "keybind_lstick_left"},
+      {N_("Yaw right (rudder)"), N_("yaw"), 1, "keybind_lstick_right"},
+      {N_("Roll left"), N_("roll"), -1, "keybind_rstick_left"},
+      {N_("Roll right"), N_("roll"), 1, "keybind_rstick_right"}};
   static constexpr int kFlightCount = int(std::size(kFlightActions));
   bool capture_flight_ = false;   // the key slot waiting is a Plane flight row's (the Bindings rows share its setting)
   double flight_capture_at_ = 0;  // when a mouse box began to wait
@@ -241,9 +249,9 @@
     const FlightAction& a = kFlightActions[i];
     if (!Truthy(Cvar("bf_plane_mouse_aim"))) return "";
     if (Cvar("bf_plane_mouse_x") == a.axis)
-      return (a.sign > 0) != Truthy(Cvar("bf_mouse_invert_x_flight")) ? "Right" : "Left";
+      return (a.sign > 0) != Truthy(Cvar("bf_mouse_invert_x_flight")) ? TR("Right") : TR("Left");
     if (Cvar("bf_plane_mouse_y") == a.axis)
-      return (a.sign < 0) != Truthy(Cvar("bf_mouse_invert_y_flight")) ? "Back" : "Forward";
+      return (a.sign < 0) != Truthy(Cvar("bf_mouse_invert_y_flight")) ? TR("Backward") : TR("Forward");
     return "";
   }
   // The mouse moved `m` (+1 right or back, -1 left or forward) along x or y for a flight action: that axis flies it,
@@ -330,9 +338,9 @@
     for (const auto& [infantry, label] : kBindActions) {
       const std::string cvar = bf1943::BindCvar(bf1943::kBindAir, infantry);
       if (cvar.empty()) continue;
-      std::string what = bf1943::BindLabel(bf1943::kBindAir, infantry, label);
+      std::string what = TR(bf1943::BindLabel(bf1943::kBindAir, infantry, label));
       for (int f = 0; f < kFlightCount; ++f)
-        if (flight[f] == cvar) what = kFlightActions[f].label;
+        if (flight[f] == cvar) what = TR(kFlightActions[f].label);
       for (const std::string& k : BindTokens(Cvar(cvar))) uses[k].push_back({cvar, what});
     }
     return uses;
@@ -351,16 +359,17 @@
       const FlightAction& a = kFlightActions[i];
       const std::string cvar = FlightKeyCvar(i);
       SettingRow r{section, a.label,
-                   "What flies this in a plane, as the pilot: the mouse's movement (first box), two keys and two mouse "
-                   "buttons. Click a box (or A on it). The mouse's box then waits for the mouse to be moved the way "
-                   "that should do this: that way of the mouse flies it, and the opposite way the opposite action "
-                   "(the other mouse axis takes over what this one flew). The other boxes wait for a key or a mouse "
-                   "button. Esc keeps what a box has; hold Esc to clear it. Keys and the mouse fly together: an axis "
-                   "both fly takes the stronger. The names are the game's Normal plane controls."};
+                   TR("What flies this in a plane, as the pilot: the mouse's movement (first box), two keys and two "
+                      "mouse buttons. Click a box (or A on it). The mouse's box then waits for the mouse to be moved "
+                      "the way that should do this: that way of the mouse flies it, and the opposite way the opposite "
+                      "action (the other mouse axis takes over what this one flew). The other boxes wait for a key or "
+                      "a mouse button. Esc keeps what a box has; hold Esc to clear it. Keys and the mouse fly "
+                      "together: an axis both fly takes the stronger. The names are the game's Normal plane "
+                      "controls.")};
       r.slots.push_back(FlightMouseOf(i));
       const std::array<std::string, 4> keys = BindSlots(Cvar(cvar));
       r.slots.insert(r.slots.end(), keys.begin(), keys.end());
-      r.slot_header = "MOUSE MOVE";
+      r.slot_header = TR("MOUSE MOVE");
       std::string clashes;
       for (int k = 1; k < 5; ++k) {
         const std::string& key = r.slots[size_t(k)];
@@ -371,15 +380,15 @@
           if (other != cvar) with += (with.empty() ? "" : ", ") + what;
         if (with.empty()) continue;
         r.slot_clash |= 1u << k;
-        clashes += (clashes.empty() ? "" : " ") + key + " also: " + with + ".";
-        all_clashes.push_back(key + " (" + a.label + ", " + with + ")");
+        clashes += (clashes.empty() ? "" : " ") + TRF("{} also: {}.", key, with);
+        all_clashes.push_back(key + " (" + TR(a.label) + ", " + with + ")");
       }
       if (both && mx == a.axis) {
         r.slot_clash |= 1u;
-        clashes += std::string(clashes.empty() ? "" : " ") + "Both of the mouse's axes fly " + a.axis + ".";
-        if (a.sign < 0) all_clashes.push_back(std::string("the mouse's two axes (both ") + a.axis + ")");
+        clashes += std::string(clashes.empty() ? "" : " ") + TRF("Both of the mouse's axes fly {}.", TR(a.axis));
+        if (a.sign < 0) all_clashes.push_back(TRF("the mouse's two axes (both {})", TR(a.axis)));
       }
-      if (!clashes.empty()) r.note = "CLASH: " + clashes + " Both work at once; change one if that is not meant.";
+      if (!clashes.empty()) r.note = TRF("CLASH: {} Both work at once; change one if that is not meant.", clashes);
       const bool chosen = int(rows.size()) == row_;
       r.slot_cursor = chosen ? std::clamp(slot_cursor_, 0, 4) : -1;
       r.slot_capture = capture_ == "flight:" + std::to_string(i) ? 0
@@ -397,9 +406,9 @@
       r.nudge = [this](int by) { slot_cursor_ = std::clamp(slot_cursor_ + by, 0, 4); };
       // The pause's panel shows the boxes as text, the chosen one in brackets (KeyRows).
       for (int s = 0; s < 5; ++s) {
-        std::string shown = r.slot_capture == s ? (s == 0 ? "MOVE" : "PRESS")
+        std::string shown = r.slot_capture == s ? (s == 0 ? TR("MOVE") : TR("PRESS"))
                             : r.slots[size_t(s)].empty() ? "-"
-                            : s == 0                     ? "Mouse " + r.slots[0]
+                            : s == 0                     ? TRF("Mouse {}", r.slots[0])
                                                          : r.slots[size_t(s)];
         if ((r.slot_clash >> s) & 1u) shown += "!";
         if (chosen && r.slot_cursor == s) shown = "[" + shown + "]";
@@ -407,27 +416,28 @@
       }
       rows.push_back(r);
     }
-    SettingRow clash{section, "Clashes",
-                     "Keys, mouse buttons or mouse axes the flight rows share with something else in a plane: the "
-                     "Air vehicles bindings, Free-Look, the game menu, chat and voice. Each clash is marked red in its "
-                     "row. A clash is allowed (both happen at once), only shown."};
+    SettingRow clash{section, N_("Clashes"),
+                     TR("Keys, mouse buttons or mouse axes the flight rows share with something else in a plane: the "
+                        "Air vehicles bindings, Free-Look, the game menu, chat and voice. Each clash is marked red in "
+                        "its row. A clash is allowed (both happen at once), only shown.")};
     if (all_clashes.empty()) {
-      clash.value = "None";
+      clash.value = TR("None");
     } else {
-      clash.value = std::to_string(all_clashes.size()) + (all_clashes.size() == 1 ? " clash" : " clashes");
+      const size_t count = all_clashes.size();
+      clash.value = count == 1 ? TRF("{} clash", count) : TRF("{} clashes", count);
       std::string list;
       for (const std::string& c : all_clashes) list += (list.empty() ? "" : "; ") + c;
-      clash.note = "CLASH: " + list + ".";
+      clash.note = TRF("CLASH: {}.", list);
     }
     rows.push_back(clash);
   }
   // The section's last row: the flight rows and the plane mouse's settings back to their defaults.
   void FlightResetRow(std::vector<SettingRow>& rows, const char* section) {
-    SettingRow reset{section, "Reset plane flight",
-                     "Pitch, yaw and roll back to their defaults: I and K pitch, A and D yaw, J and L roll, the mouse's "
-                     "left and right roll and its forward and back pitch, not inverted (Free-Look in planes too), at "
-                     "sensitivity 1. The other "
-                     "Air vehicles bindings (throttle, fire, bombs...) keep theirs."};
+    SettingRow reset{section, N_("Reset plane flight"),
+                     TR("Pitch, yaw and roll back to their defaults: I and K pitch, A and D yaw, J and L roll, the "
+                        "mouse's left and right roll and its forward and back pitch, not inverted (Free-Look in planes "
+                        "too), at sensitivity 1. The other "
+                        "Air vehicles bindings (throttle, fire, bombs...) keep theirs.")};
     reset.activate = [this] {
       std::vector<std::string> names = {"bf_plane_mouse_aim",        "bf_plane_mouse_x",         "bf_plane_mouse_y",
                                         "bf_mouse_invert_x_flight", "bf_mouse_invert_y_flight", "bf_plane_mouse_sensitivity",
@@ -478,8 +488,9 @@
   }
 
   std::vector<SettingRow> DeviceControlsRows(int device) {
-    static const char* kKeyboardSections[] = {"Input", "Mouse", "Invert"};
-    static const char* kPadSections[] = {"Input", "Look", "Invert", "Aim", "Vibration", "Game layouts"};
+    static const char* kKeyboardSections[] = {N_("Input"), N_("Mouse"), N_("Invert")};
+    static const char* kPadSections[] = {N_("Input"), N_("Look"),      N_("Invert"),
+                                         N_("Aim"),   N_("Vibration"), N_("Game layouts")};
     std::vector<SettingRow> all = ControlsRows();
     std::vector<SettingRow> rows;
     auto sorted = [&](const char* section) {
@@ -488,9 +499,9 @@
           SettingRow copy = r;
           copy.section = section;
           if (copy.name == "Keyboard & mouse")
-            copy.help = "Controllers always work. With this on, a keyboard and mouse work too, at the same time: the "
-                        "mouse turns the camera and stays in the game window while you play (our menu frees it). Your "
-                        "keys are under Bindings on this page.";
+            copy.help = TR("Controllers always work. With this on, a keyboard and mouse work too, at the same time: "
+                           "the mouse turns the camera and stays in the game window while you play (our menu frees "
+                           "it). Your keys are under Bindings on this page.");
           rows.push_back(std::move(copy));
         }
     };
@@ -510,17 +521,17 @@
   // a press (CaptureBind).
   void KeyboardBindRows(std::vector<SettingRow>& rows) {
     EnsureWheelBindable();
-    rows.push_back(BindSetRow("Bindings"));
+    rows.push_back(BindSetRow(N_("Bindings")));
     const int set = std::clamp(bind_set_, 0, int(bf1943::kBindSetCount) - 1);
     bool flight_shown = false;
     for (const auto& [infantry, label] : kBindActions) {
       if (!bf1943::BindInSet(set, infantry)) continue;
-      if (FlightInBindings(set, infantry, rows, "Bindings", flight_shown)) continue;
+      if (FlightInBindings(set, infantry, rows, N_("Bindings"), flight_shown)) continue;
       const std::string cvar = bf1943::BindCvar(set, infantry);
-      SettingRow r{"Bindings", bf1943::BindLabel(set, infantry, label),
-                   "Two keys and two mouse buttons for each action: any of them does it. Click a slot (or A on it), "
-                   "then press the key or the mouse button; the mouse columns also take the side buttons and, for the "
-                   "button actions, a wheel notch. Esc keeps what it has; hold Esc to clear the slot."};
+      SettingRow r{N_("Bindings"), bf1943::BindLabel(set, infantry, label),
+                   TR("Two keys and two mouse buttons for each action: any of them does it. Click a slot (or A on it), "
+                      "then press the key or the mouse button; the mouse columns also take the side buttons and, for "
+                      "the button actions, a wheel notch. Esc keeps what it has; hold Esc to clear the slot.")};
       const std::string name = cvar;
       const bool chosen = int(rows.size()) == row_;
       const std::array<std::string, 4> slots = BindSlots(Cvar(cvar));
@@ -537,9 +548,9 @@
       r.nudge = [this](int by) { slot_cursor_ = std::clamp(slot_cursor_ + by, 0, 3); };
       rows.push_back(r);
     }
-    SettingRow reset{"Bindings", ResetBindsName(),
-                     "Every key and mouse button of this tab back to its default. The other tabs keep theirs, and the "
-                     "controller's buttons theirs (they are on the controller's page)."};
+    SettingRow reset{N_("Bindings"), ResetBindsName(),
+                     TR("Every key and mouse button of this tab back to its default. The other tabs keep theirs, and "
+                        "the controller's buttons theirs (they are on the controller's page).")};
     reset.activate = [this, set] {
       for (const auto& [infantry, label] : kBindActions) {
         if (!bf1943::BindInSet(set, infantry)) continue;
@@ -549,7 +560,7 @@
       REXLOG_INFO("BF settings: the {} keys and mouse buttons back to their defaults", bf1943::BindSetName(set));
     };
     rows.push_back(reset);
-    if (set == bf1943::kBindAir) FlightResetRow(rows, "Bindings");
+    if (set == bf1943::kBindAir) FlightResetRow(rows, N_("Bindings"));
   }
 
   // The controller's page: each button action's button, in a box as the keys' (its glyph; 18 Nov 2026). A click on
@@ -557,21 +568,21 @@
   // action that had the button takes this one's, so every action keeps one (0.4.2's swap). The sticks' own actions
   // have none to change, and chat and voice have no button.
   void PadButtonRows(std::vector<SettingRow>& rows) {
-    rows.push_back(BindSetRow("Buttons", true));
+    rows.push_back(BindSetRow(N_("Buttons"), true));
     const int set = BindSet();
     for (const auto& [cvar, label] : kBindActions) {
       std::string action;
       for (const auto& [bind, id] : kPadOfBind)
         if (std::string(cvar) == bind) action = id;
       if (action.empty()) continue;
-      SettingRow r{"Buttons", bf1943::PadLabel(set, action, label),
-                   "The controller's button for this action. Click the box (or A on it), then press the button: the "
-                   "action that had it takes this one's, so every action keeps one. Left and right go through the "
-                   "buttons. Esc keeps what it has; hold Esc for no button."};
+      SettingRow r{N_("Buttons"), bf1943::PadLabel(set, action, label),
+                   TR("The controller's button for this action. Click the box (or A on it), then press the button: the "
+                      "action that had it takes this one's, so every action keeps one. Left and right go through the "
+                      "buttons. Esc keeps what it has; hold Esc for no button.")};
       const int b = PadButtonOf(action);
       r.pad_glyphs = true;
       r.slots = {b >= 0 ? std::string(kPadButtonNames[b].first) : std::string()};
-      r.value = b >= 0 ? kPadButtonLong[b] : "None";
+      r.value = b >= 0 ? TR(kPadButtonLong[b]) : TR("None");
       const bool chosen = int(rows.size()) == row_;
       r.slot_cursor = chosen ? 0 : -1;
       r.slot_capture = capture_ == "pad:" + action ? 0 : -1;
@@ -587,16 +598,16 @@
       };
       rows.push_back(r);
     }
-    SettingRow reset{"Buttons", set == 0 ? std::string("Reset infantry buttons")
-                                         : std::string("Reset ") + bf1943::BindSetName(set) + " buttons",
-                     "Every controller button of this tab back to its own action. The other tabs keep theirs, and the "
-                     "keys theirs."};
+    SettingRow reset{N_("Buttons"), set == 0 ? std::string(TR("Reset infantry buttons"))
+                                             : TRF("Reset {} buttons", TR(bf1943::BindSetName(set))),
+                     TR("Every controller button of this tab back to its own action. The other tabs keep theirs, and "
+                        "the keys theirs.")};
     reset.activate = [this, set] {
       ResetPadButtons(set);
       REXLOG_INFO("BF settings: the {} controller's buttons back to their own actions", bf1943::BindSetName(set));
     };
     rows.push_back(reset);
-    PadStickRows(rows, "Sticks");
+    PadStickRows(rows, N_("Sticks"));
   }
 
   // A controller slot's part as its glyph in the prompts' style (the keyboard's: the Xbox Series'), `h` tall, centred
@@ -612,14 +623,14 @@
       const std::string name = std::string(id[0] == 'l' ? "stick" : "stick_r") + (id[1] == 'x' ? "_lr" : "_ud");
       const kit::Fonts& f = kit::GetFonts();
       const float gw = kit::GlyphPicture(nullptr, style, name, ImVec2(0, 0), h, false);
-      const float tw = inverted ? kit::SpacedWidth(f.typed, h * 0.36f, "INV", h * 0.05f) + h * 0.18f : 0.0f;
+      const float tw = inverted ? kit::SpacedWidth(f.typed, h * 0.36f, TR("INV"), h * 0.05f) + h * 0.18f : 0.0f;
       w = (gw > 0 ? gw : kit::Glyph(nullptr, style, id[0] == 'l' ? kit::Button::kLS : kit::Button::kRS, "", ImVec2(0, 0), h, false)) + tw;
       if (draw) {
         const ImVec2 p = at(w);
         const float drawn = gw > 0 ? kit::GlyphPicture(d, style, name, p, h)
                                    : kit::Glyph(d, style, id[0] == 'l' ? kit::Button::kLS : kit::Button::kRS, "", p, h);
         if (inverted)
-          kit::Spaced(d, f.typed, h * 0.36f, ImVec2(p.x + drawn + h * 0.18f, c.y - h * 0.24f), kit::kStamp, "INV", h * 0.05f);
+          kit::Spaced(d, f.typed, h * 0.36f, ImVec2(p.x + drawn + h * 0.18f, c.y - h * 0.24f), kit::kStamp, TR("INV"), h * 0.05f);
       }
       return w;
     }
@@ -1026,17 +1037,17 @@
     const int last = KeyboardLast() ? 0 : 1;
     const float gap = st(21), w = (b.x - a.x - gap) * 0.5f;
     int open = -1;
-    static const char* kKick[2] = {"01 \xC2\xB7 KEYBOARD AND MOUSE", "02 \xC2\xB7 CONTROLLER"};
-    static const char* kName[2] = {"KEYBOARD & MOUSE", "CONTROLLER"};
+    static const char* kKick[2] = {N_("01 \xC2\xB7 KEYBOARD AND MOUSE"), N_("02 \xC2\xB7 CONTROLLER")};
+    static const char* kName[2] = {N_("KEYBOARD & MOUSE"), N_("CONTROLLER")};
     static const std::pair<const char*, const char*> kList[2][4] = {
-        {{"MOUSE", "Sensitivity, aiming, vehicles, hold or toggle aim"},
-         {"INVERT", "On foot, vehicles, planes"},
-         {"PLANE FLIGHT", "Pitch, yaw, roll on keys or the mouse"},
-         {"BINDINGS", "28 actions \xC2\xB7 two keys, two mouse buttons"}},
-        {{"LOOK", "Sensitivity, response, dead zone, invert"},
-         {"AIM", "Hold or toggle, aim assist and its strength"},
-         {"FEEL", "Vibration, the game's own layouts"},
-         {"BUTTONS", "16 buttons, each to any action"}}};
+        {{N_("MOUSE"), N_("Sensitivity, aiming, vehicles, hold or toggle aim")},
+         {N_("INVERT"), N_("On foot, vehicles, planes")},
+         {N_("PLANE FLIGHT"), N_("Pitch, yaw, roll on keys or the mouse")},
+         {N_("BINDINGS"), N_("28 actions \xC2\xB7 two keys, two mouse buttons")}},
+        {{N_("LOOK"), N_("Sensitivity, response, dead zone, invert")},
+         {N_("AIM"), N_("Hold or toggle, aim assist and its strength")},
+         {N_("FEEL"), N_("Vibration, the game's own layouts")},
+         {N_("BUTTONS"), N_("16 buttons, each to any action")}}};
     for (int k = 0; k < 2; ++k) {
       const ImVec2 c0(a.x + float(k) * (w + gap), a.y), c1(c0.x + w, b.y);
       const bool over = ImGui::IsMouseHoveringRect(c0, c1);
@@ -1045,9 +1056,9 @@
       const bool sel = row_ == k;
       kit::PaperArt(d, c0, c1);
       d->AddRect(c0, c1, kit::kBorder, 0, 0, st(1.3f));
-      kit::Spaced(d, f.typed, st(9), ImVec2(c0.x + st(21), c0.y + st(19)), kit::kInkSection, kKick[k], st(2.2f));
+      kit::Spaced(d, f.typed, st(9), ImVec2(c0.x + st(21), c0.y + st(19)), kit::kInkSection, TR(kKick[k]), st(2.2f));
       if (k == last) {  // the stamp on the device used last
-        const char* t = "LAST USED";
+        const char* t = TR("LAST USED");
         const float size = st(15), tw = kit::GameTextWidth(kit::GameFont::kHeadlineMedium, size, t);
         const ImVec2 s1(c1.x - st(20), c0.y + st(14)), s0(s1.x - tw - st(18), s1.y);
         const ImVec2 s2(s1.x, s1.y + size + st(14));
@@ -1077,12 +1088,14 @@
           PadArt(d, ImVec2((p0.x + p1.x) * 0.5f - 300 * s, (p0.y + p1.y) * 0.5f - 200 * s), s, none);
         }
       }
-      kit::GameText(d, kit::GameFont::kHeadline, st(30), ImVec2(c0.x + st(20), c0.y + st(266)), kit::kInk, kName[k]);
+      kit::GameText(d, kit::GameFont::kHeadline, st(30), ImVec2(c0.x + st(20), c0.y + st(266)), kit::kInk,
+                    TR(kName[k]));
       float y = c0.y + st(316);
       for (const auto& [key, value] : kList[k]) {
-        kit::Spaced(d, f.typed, st(8), ImVec2(c0.x + st(21), y + st(5)), kit::kInkSection, key, st(1.8f));
-        const float vw = kit::TextWidth(f.ui_bold, st(12), value);
-        d->AddText(f.ui_bold, st(12), ImVec2(c1.x - st(21) - vw, y), kit::kInk, value);
+        kit::Spaced(d, f.typed, st(8), ImVec2(c0.x + st(21), y + st(5)), kit::kInkSection, TR(key), st(1.8f));
+        const char* shown = TR(value);
+        const float vw = kit::TextWidth(f.ui_bold, st(12), shown);
+        d->AddText(f.ui_bold, st(12), ImVec2(c1.x - st(21) - vw, y), kit::kInk, shown);
         d->AddLine(ImVec2(c0.x + st(21), y + st(24)), ImVec2(c1.x - st(21), y + st(24)), kit::kRule, 1.0f);
         y += st(30);
       }
@@ -1093,10 +1106,12 @@
       float x = o0.x + st(21);
       if (sel) x += kit::Glyph(d, PromptStyle(), kit::Button::kA, KeyFor(kit::Button::kA), ImVec2(x, (o0.y + o1.y) * 0.5f), st(21)) + st(9);
       kit::Spaced(d, f.ui_bold, st(13.5f), ImVec2(x, o0.y + (st(41) - st(13.5f) * 1.45f) * 0.5f), sel ? kit::kCream : kit::kInkFaint,
-                  "OPEN", st(2));
+                  TR("OPEN"), st(2));
       if (k == last) {
-        const float tw = kit::SpacedWidth(f.typed, st(8), "LAST USED", st(1.8f));
-        kit::Spaced(d, f.typed, st(8), ImVec2(o1.x - st(21) - tw, o0.y + st(16)), sel ? kit::kCream : kit::kInkSection, "LAST USED", st(1.8f));
+        const std::string last_used = TR("LAST USED");
+        const float tw = kit::SpacedWidth(f.typed, st(8), last_used, st(1.8f));
+        kit::Spaced(d, f.typed, st(8), ImVec2(o1.x - st(21) - tw, o0.y + st(16)), sel ? kit::kCream : kit::kInkSection,
+                    last_used, st(1.8f));
       }
       if (sel) d->AddRect(c0, c1, kit::kGreen, 0, 0, st(3));
     }
@@ -1110,16 +1125,17 @@
   // The rail's card under the categories while Controls is open: the two devices, the one used last marked.
   void ControlsDevicesCard(ImDrawList* d, const Stage& st, ImVec2 ra, ImVec2 rb, float py) {
     const kit::Fonts& f = kit::GetFonts();
-    kit::Spaced(d, f.typed, st(9.5f), ImVec2(ra.x + st(20), py), kit::kKhakiDim, "YOUR DEVICES", st(2));
+    kit::Spaced(d, f.typed, st(9.5f), ImVec2(ra.x + st(20), py), kit::kKhakiDim, TR("YOUR DEVICES"), st(2));
     const bool keyboard = KeyboardLast();
     auto device_row = [&](float yy, const char* name, bool last, bool open) {
       d->AddText(f.ui, st(11.5f), ImVec2(ra.x + st(20), yy), open ? kit::kCream : kit::kKhakiText, name);
       if (last) {
-        const float tw = kit::SpacedWidth(f.typed, st(8), "LAST USED", st(1.6f));
-        kit::Spaced(d, f.typed, st(8), ImVec2(rb.x - st(20) - tw, yy + st(3)), kit::kGreenBright, "LAST USED", st(1.6f));
+        const std::string last_used = TR("LAST USED");
+        const float tw = kit::SpacedWidth(f.typed, st(8), last_used, st(1.6f));
+        kit::Spaced(d, f.typed, st(8), ImVec2(rb.x - st(20) - tw, yy + st(3)), kit::kGreenBright, last_used, st(1.6f));
       }
       d->AddRectFilled(ImVec2(ra.x + st(20), yy + st(21)), ImVec2(rb.x - st(20), yy + st(22)), IM_COL32(241, 234, 211, 20));
     };
-    device_row(py + st(18), "Keyboard and mouse", keyboard, ctl_device_ == 0);
-    device_row(py + st(45), "Controller", !keyboard, ctl_device_ == 1);
+    device_row(py + st(18), TR("Keyboard and mouse"), keyboard, ctl_device_ == 0);
+    device_row(py + st(45), TR("Controller"), !keyboard, ctl_device_ == 1);
   }

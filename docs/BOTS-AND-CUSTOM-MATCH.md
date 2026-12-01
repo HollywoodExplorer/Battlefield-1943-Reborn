@@ -65,7 +65,17 @@ offline or LAN play and for real servers.
 - **Late joiners:** since 20 Nov a bot leaves to make room for a joining player (see "Upstream's changes" above).
 - **Where they spawn:** at their own side's soldier spawn points. Spawn points that put the soldier straight into a
   vehicle are skipped once seen.
-- **Kit:** one of the side's three kits, picked by how often human players pick each one (see "What bots learn").
+- **Class (0.4.8.6, bots2-0486):** one of the side's three kits, chosen at every spawn by quotas
+  (`bot_brain.h` `ChooseClass`, TekRantGaming's pick of 1 Dec 2026):
+  - at least one Scout for every five bots of a side;
+  - no class above 45% of a side's bots;
+  - a squad leans away from a class it already has (x0.6 a squad mate in it, as RCBot2 does);
+  - the rest by how often human players pick each one (see "What bots learn").
+
+  Before, the players' picks alone chose (about 40% Infantry, 45% Rifleman, 15% Scout from the shipped set), with
+  nothing to balance a side: in one 30-bot Guadalcanal match 14 of the US side's 26 spawns were Infantry, the bazooka
+  class. The server log gives the classes on each side every 30 s ("classes (Infantry/Rifleman/Scout)"). A bot only
+  ever holds its own kit's weapons (the game's kit gives them).
 - **Names:** a first and a last name for their side, from our own lists of common 1940s names: American given name
   first for the Marines, Japanese family name first for Japan (for example "Eugene Ross", "Fujita Makoto"). At most 15
   characters, the limit of a player's name, and never the same as another name on the server. Since 20 Nov every bot
@@ -85,14 +95,49 @@ offline or LAN play and for real servers.
 
 ### Fighting
 
-- **Sight:** enemies within 90 m, inside a field of view of 135 degrees (or within 12 m, as if heard), with nothing
-  of the level in the way of the head, chest or hips. An enemy lost from sight is still fought for 2.5 seconds, at
-  the place it was last seen.
-- **Aim:** a small error at first that shrinks while the enemy stays in sight. The bot turns at most 3.5 radians a
-  second.
-- **Fire:** bursts, then short pauses. Burst length, the use of the sights, fighting range, side steps and sprinting
-  follow the human players' measured style, each bot with its own variety (0.75 to 1.25 of each trait).
-- **Range:** a bot closes in on an enemy further than its preferred range and backs off from one much nearer.
+Rewritten for 0.4.8.6 (29 Nov 2026, TekRantGaming: "No wallhacks. No permanent enemy tracking. No omniscient
+awareness"). The rules are in `bf/src/bot_brain.h` (plain arithmetic, tested by `bf/tests/bot_brain_tests.cpp`) and
+how they read the game in `bots.cpp` (`Perceive`, `Think`). See "Perception and combat (0.4.8.6)" below for the reasons
+and the measurements.
+
+- **Sight:** a cone of focused vision round where the bot's head points (100 degrees across and about 105 high at the
+  regular level), a wider band (150 degrees) that notices only movement and gunfire, and nothing behind it. Soldiers
+  are noticed up to 110 m, vehicles up to 230 m. Anything in the cone must be in line of sight by the game's own ray
+  test from the bot's eyes to the enemy's chest, head or hips (a vehicle's hull): the level, buildings, rocks, trees,
+  vehicles and soldiers stop it, and a ray the game could not cast counts as no sight. A player who has crouched (its
+  ChangePose presses, input concept 15, counted) is looked for at a crouching soldier's height and is harder to make
+  out.
+- **Spotting takes time:** awareness of each enemy builds while it is in sight, quickly near the middle of the view,
+  close, moving or firing, slowly at the edge, far off or standing still, and a head over a wall at 40% of the speed.
+  Out of sight it fades. An enemy is spotted at full awareness; only then can it be fought.
+- **Hearing:** gunfire (70 m, a vehicle's gun twice that), sprinting (14 m) and walking (6 m) feet, engines (60 m) and
+  planes give a rough place (2 m plus 15% of the distance off) and suspicion, never a spot: the bot turns to look.
+- **Under fire:** an enemy firing with its aim on the bot tells it the rough way the shots come from; it turns to look
+  and may take cover, but must still see the shooter to fire back.
+- **Callouts:** a bot that spots an enemy tells its side; bots within 90 m of the place hear it a second or two later,
+  4 m off, and look that way (suspicion only).
+- **Memory:** a spotted enemy's last seen place is kept 9 s (6 to 15 by level). The bot watches that place, may go
+  carefully to it (rarely into several enemies, never after the memory is gone) or throws a grenade there (see
+  "Grenades" below) if it has
+  one and the enemy went behind cover 8 to 26 m off. It never fires at an enemy it does not see.
+- **Reaction:** from spotted to the first shot 0.32 to 0.62 s (by level), slower for a surprise, quicker for an enemy it
+  was already looking for.
+- **Aim:** an error when it takes a target, bigger the further it had to turn, settling over about a second to a sway
+  that never goes; more sway for a moving target or while it moves itself; the aim lags a moving target by 0.2 s. It
+  turns at most 3 radians a second, slowing onto the point. The trigger is held only while its aim sits on the point
+  it aims at (the target's size at that range), so its hits come from that error, not from a perfect line.
+- **Fire:** bursts (an automatic's as the players fire them), a rifle's taps, a bolt-action's single shots. A soldier
+  beyond 30 m within its weapon's reach: the bot stands, aims down its sights and fires, with a side step now and
+  then, as a player does; out of its reach it closes in. Before (run dmg7_wake24, Wake, 24 bots) 80% of the bots'
+  trigger time was at 50 to 100 m, walking in and side stepping from the hip: 0.27 hits a second of trigger. After
+  (dmg8_wake24): 1.03 hits a second, its fights nearer (25 to 50 m the most). Kills moved less (9 to 10 in 374 s):
+  most hits at range are small (the game's damage falls off with distance, two in three under 15) and soldiers heal
+  between them.
+- **Range and plans:** a bot fights at its preferred range (closer when further, back when much nearer). Every 1.5 to
+  3 s it weighs its plan (`bot_brain.h` ChoosePlan): fight; **cover** when fire comes its way, after a long exchange in
+  the open or against a tank (a grid cell 3.5 to 10 m off that the enemy's eyes cannot see, by the game's rays);
+  **retreat** when outnumbered with nobody of its side near; **avoid** a tank it has nothing for (to cover from it, or
+  back to its side's nearest flag).
 - **Dynamic aggression (`bf_bots_dynamic_aggression`, on):** when the human players on the other side are well
   ahead, a side's bots press harder. Every 2 seconds the server compares the humans' kills of that side's bots with
   its bots' kills of humans (older kills fade, half gone in 2 minutes) and the flags each side holds. The side's
@@ -113,16 +158,206 @@ offline or LAN play and for real servers.
   gun) and tells the anti-tank weapon (M18, M18_jap), the rifle grenade (M1Garand_rgl, Type5_rgl) and a thrown grenade
   (US_Pineapple_Gren, Jap_Type97_Gren) apart by their names; the server log lists each kit's weapons as the level
   starts. An enemy in a tank is fought only with the anti-tank weapon or a rifle grenade (15 to 140 m); a bot with
-  neither left leaves the tank alone and goes on with its flag. It picks a slot with the game's SelectWeapon1 to 4 (run weap1: the
-  server took them; the pad's Y swap is actions 9 and 19 together) and waits about a second before firing. The
+  neither left leaves the tank alone and goes on with its flag. It switches as a player's buttons do
+  (see "Weapon switching" below) and fires only once the server says the weapon is in its hands. The
   anti-tank weapon goes at an enemy in a vehicle within 150 m (a plane only within 120 m and 40 m over the bot), the
   rifle grenade at an enemy on foot 35 to 140 m off, a thrown explosive at one 8 to 25 m off just lost behind cover.
   One shot at a time, aimed up for the distance, 5, 6 and 3 a life at most; back to its gun when the fight ends. A
   bot's kills are logged with the weapon that made them. The names matched, the slot order and the arcs (shots at 70,
   40 and 18 m/s) are guesses until a match's log shows them.
-- These numbers are fixed in the code for now. There is no difficulty setting yet.
+- **Equipment (0.4.8.6):** the kit's weapons are told apart by name: the anti-tank weapon (M18, M18_jap), the rifle
+  grenade, the grenade, the Specialist's explosive pack (Expack, Expack_Jap: never used before 0.4.8.6), its pistol and
+  the Support's wrench, and the primary's kind (bolt-action, automatic, rifle). A tank gets the anti-tank weapon (8 to
+  140 m) or a rifle grenade (15 to 110 m), never rifle fire; a Specialist stalks a tank that does not point its gun its
+  way to a point 6 m behind it (on to where it last saw it when the hull hides it), throws its pack from under 10 m,
+  keeps the detonator in hand, backs off and sets it off from 12 m (with the pack in hand LT, input concept 11,
+  throws it and the trigger sets it off: the game's own prompt, "LT throw charges, RT detonate charges", run
+  pack6_human; until 30 Nov 2026 the bots pulled the trigger to throw, and no pack ever left their hands); a bot
+  with nothing for a tank gets out of its way. In cover after a shot, a bot peeks back out to fire again. Tank trials
+  (30 Nov 2026, runs tank4 to tank7): a Support bot against a moving Sherman spotted it in 0.27 s and went cover,
+  rocket, peek, rocket, cover (4 rockets); an Assault bot fired 6 rifle grenades from 20 to 35 m; a Specialist
+  stalked, threw from 8 m and set the pack off from 12 to 13 m. A jeep's or a boat's crew gets the anti-tank weapon
+  or rifle fire; a low plane the anti-tank weapon. A Specialist with its bolt-action takes its pistol under 12 m. A
+  bot that hears or is told of a tank and has something for it goes to meet it, 45 m short.
+  **Until 30 Nov 2026 none of this happened in the game:** the
+  bots asked for their weapons with SelectWeapon1 to 4, which the server ignores, so every "rocket", rifle grenade,
+  grenade and pack was a shot of the bot's gun (a client's pictures, run heavy2: a Support bot "firing its M18" with
+  its Thompson in its hands), and no tank took damage. Fixed by weapon switching below.
+- **Weapon switching (0.4.8.6):** the server keeps the name of the weapon in a soldier's hands (the object at the
+  soldier's +0x200, a string at +0x13C..+0x140, empty until a life's first switch). A player's buttons, read from it
+  (runs pady1 and weap5_k0 to k2): input concept 17 swaps the gun and the kit's secondary (Thompson and M18_US,
+  Garand and US_riflegrenade, m1903 and m1911), 18 takes the grenade (US-HG; the trigger throws it and the gun comes
+  back) or the Specialist's explosive pack (Expack_US, still in hand after the throw), 9 and 19 together the tool or
+  blade (Wrench_US, bayonet_US, Knife); SelectWeapon1 to 4 and 20 do nothing. A bot presses the button for the kind
+  it wants every 0.7 s until the server's name is that kind, gives up after 6 tries (back to its gun), and fires
+  0.25 s after it has it. The names each kit's weapons show in a bot's hands are logged once
+  ("in a bot's hands is its ..."). Run dmg5_guad24 (24 bots, Guadalcanal, the developer damage log): the M18, the
+  rifle grenade and both sides' grenades in hand; two Chi-Has hit by bot rockets from 21 to 31 m, one from 100% to
+  15% and 3%, the other to 64% and 29%. Every hit came from under 32 m and one rocket at 125 m and the rifle grenades
+  from 57 to 74 m missed, so a bot takes its anti-tank weapon to a tank within 90 m and its rifle grenade within 60 m
+  (a light vehicle 90 and 70 m).
+- **Difficulty (0.4.8.6):** `bf_bots_difficulty` 0 recruit, 1 regular (default), 2 veteran, 3 elite sets all of it
+  (see "Bot settings"); higher levels notice, react, aim and decide better and remember longer. No level sees behind
+  itself or through anything.
+
+### Perception and combat (0.4.8.6)
+
+TekRantGaming's brief of 29 Nov 2026 asked for bots that "see what they are supposed to see" and "play by the same
+fundamental rules as human players". What the bots did until then, and why players saw wallhacks:
+
+| Before 0.4.8.6 | Effect |
+|---|---|
+| Any enemy within 12 m counted as seen, whichever way the bot faced ("as if heard") | it turned and shot at players behind it |
+| Once it had a target, its field of view was not checked again | it tracked a player all the way round behind itself |
+| A ray the game could not cast counted as a clear view | sight through anything, now and then |
+| A lost enemy was fought 2.5 s at its last place, and fired at for 0.5 s after it went out of sight | shots into the wall a player had just stepped behind |
+| Spotted, aimed and fired in one think (a quarter second) | instant lock |
+| A tank's gun saw all round; a pilot knew every enemy soldier near its flag | omniscient vehicles |
+| Bots without an anti-tank weapon ignored a tank and walked on | walking at tanks |
+
+How the new rules read the game (`bots.cpp`):
+
+- **BuildActors**, once a tick: every soldier's place (its vehicle's when it sits in one), speed, whether it fires
+  (a human's trigger from its input; a bot's own) or sprints, where it aims (a human's input aim), its vehicle's kind
+  (tank, plane, light).
+- **Perceive**, at each think (and from a tank's gun sight or a plane's nose, with a wider cone and the rays started
+  outside the hull): hearing, being shot at and callouts first (no rays), then up to 4 lines of sight to enemies in the
+  cone (the target and one spotted enemy always; the others within 0.5 ms of rays a tick; a pair's answer is shared
+  0.3 s between the two soldiers, since sight is about the same both ways). Each bot keeps up to 12 contacts.
+- **Think**: the target (a spotted enemy in sight; one with an anti-tank weapon puts tanks first), its weapon
+  (`ChooseWeapon`), its plan (`ChoosePlan`), the aim, the trigger, and the moves (`FindCover`, `RetreatPoint`). With no
+  target: grenades where an enemy was lost, pursuit or watching, looking at sounds, cover from unseen fire, meeting a
+  tank it was told of.
+
+Telemetry:
+
+- `bf_bots_audit` (`BF_BOT_AUDIT=1`): a line every 30 s with an independent check, by its own rays, of what each bot on
+  foot fights: targets taken from behind or with no line of sight, shots fired with no line of sight, the time from
+  spotting to the first shot (in the sighting it fires in: an enemy spotted, lost and seen again counts from its
+  coming back into sight); and the perception's own counts (spotted by sight, sound, fire, callout; looks the ray
+  budget did not allow).
+- `BF_BOT_DAMAGE_LOG=1` (developer builds, the server): every hit the game deals, as its own damage handlers see it:
+  a vehicle's (the amount and its health before and after), a soldier's (the amount, the shooter and the distance
+  between them; the shooter is the player at **(giver) - 220, as the game's own handler reads it) and a prop's.
+  Hits per distance against the audit's shot samples give the bots' lethality.
+- `BF_BOT_INPUTLOG=1` (developer builds, the server): each human player's presses as they change, with the weapon
+  in its hands: which button brings out, throws or sets off what.
+- `bf_bots_log_perception` (`BF_BOT_PERCEPTION=1`): every sound noticed, spot (how far, how many degrees off the view,
+  how long in sight, the reaction), loss of sight, plan, cover place and weapon pick, with the reason.
+- The developer scenarios (`BF_BOT_SCENARIO`, developer builds, with `BF_BOTS=2 BF_BOT_SCENARIO_TEAM=1`): the first bot
+  observes, the second stands in for an enemy player; each trial's place is found from the grid round the observer, on
+  any map. `wall` (the stand-in behind a solid wall 6 to 22 m off: no ray reaches its head, chest or hips; it stands,
+  side-steps, then fires at the observer), `clear` (the same in clear sight), `behind_walk` and `behind_run` (it walks
+  or runs up to the observer's back), `break` (in sight 7 s, then behind cover), `tank_still` and `tank_move` (the
+  stand-in drives a tank; the observer's kit from `BF_BOT_SCENARIO_KIT`, 0 Support, 1 Assault, 2 Specialist, or none
+  with `BF_BOT_SCENARIO_NOEQUIP=1`). With `BF_BOT_SCENARIO_HUMAN=1` the test's own scripted player is the stand-in and
+  the observer walks to its place round the player (for first person pictures). One line a trial: "BF bots scenario
+  ...: heard, turned, spotted, first shot, shots with no line of sight, awareness at most".
+
+Measured, server only (no humans, `BF_BOTS_PLAY_ALONE=1`), the same shipped grid, 5 minutes:
+
+| Wake Island, 24 bots | before | after |
+|---|---|---|
+| shots fired with no line of sight to the target (samples every 0.25 s) | 88 of 258 (34.1%) | 1 of 115 (0.9%) |
+| targets taken with no line of sight | 20 of 115 (17.4%) | 0 of 42 |
+| targets taken over 60 degrees off the bot's facing | 7.8% | 4.8% (peripheral movement or a sound first) |
+| server ticks | 60 | 60 |
+
+With the later fixes (run sight_wake3): 0 of 517 shot samples with no line of sight, 1 of 167 targets taken with
+none, no target taken from outside the peripheral view (over 80 degrees off), the bots' thinking 0.08 ms a tick.
+
+62 bots on Guadalcanal (64 slots, 7 minutes, CPU load 5 to 15%): the released code 5.74 ms a tick (thinking 0.38),
+the new code 5.31 to 5.51 ms (thinking 0.25), 60 server ticks both; 0 of 650 shot samples blind.
+
+The scenarios (run scn_guad4, Guadalcanal, bots): in clear sight 29 to 35 m, spotted in 0.3 to 0.5 s, first shot 0.8
+to 1.1 s; behind a wall 20 m away while the stand-in fired at it, heard and turned to the sound, never spotted, never
+fired; walked up to from behind (20 m), heard at about 6 m, turned and spotted 1.1 s later, first shot 0.5 s after
+that; run up to from behind, heard at once, turned once close; behind cover after being shot at, no shot after it got
+there. With the test's own player as the stand-in (runs hum_guad6 to 8, first person pictures): behind a wall 25 m
+away, never noticed; in clear sight 21 to 26 m, spotted in 0.3 to 0.55 s, first shot 0.8 to 1.1 s; the player walking
+up to a bot's back from 13 m was heard at 5 m, the bot turned, spotted the player 1 s later and fired 0.65 s after.
+
+Known: with all bots on both sides (no humans) the new bots kill fewer of each other than the old ones (12 to 14
+against 33 to 45 in 7 minutes with 62 bots): they wait to spot and react, take cover and fall back, and never fire
+at what they cannot see. Their aim model was corrected on 30 Nov (a settled aim was off by its full sway every shot).
+
+### Grenades (0.4.8.6, bots2-0486)
+
+TekRantGaming, 1 Dec 2026: "I don't want the bots to constantly throw grenades, as that would be annoying, I think it
+would be nice to have that behaviour in there where they can throw grenades"; his pick: occasional.
+- **When:** once a second a bot with a grenade left scores the enemies it knows of (`bot_brain.h` `GrenadeScore`,
+  YaPB's and Game AI Pro's pattern). Worth a grenade:
+  - two or more enemies within 4 m of each other;
+  - one just gone behind cover (or showing only its head over it);
+  - one dug in (not moving for 3 s) out of sight;
+  - one in a flag's area.
+- **Never:**
+  - under 9 m (its own blast) or over 30 m;
+  - with one of its side within 6 m of the spot;
+  - with the arc blocked (two rays, up over the middle and down to the spot).
+- **How often:** a bot waits 30 to 45 s after a throw, and a side throws at most two in any 10 s.
+- **The throw:** the grenade taken (button 18), aimed up for the arc with a looser aim than a rifle's, thrown with the
+  trigger; the gun comes back by itself.
+- **Before:** one rule (an enemy lost behind cover 8 to 26 m off under 3 s ago), and half the bots that took a
+  grenade never threw it (their aim did not settle in time).
 
 ### Getting around
+
+**0.4.8.6 (bots2-0486): a navigation mesh, a better grid, and no more standing still.** TekRantGaming, 1 Dec 2026:
+"Still quite often found bots stuck in certain locations or just standing still as if they'd given up. But still
+can't figure out how to break fences." The study behind it (bot-research-0486, the shared notes) found:
+- a pinned bot stopped pushing for 20 s on purpose (the "given up" bots);
+- the 2 m grid treated a wall's or a fence's top as a 1.4 m step and missed doorways off a cell's centre line;
+- stuck bots closed the steps round them one by one until no way was left;
+- the shipped Guadalcanal and Iwo Jima grids were refused on every server;
+- the melee at a fence reset itself, so one bot swung 44 times at one wall.
+
+- **The navigation mesh** (`bot_nav.h`, `bot_nav.cpp`; Recast & Detour 1.6.0, zlib, `bf/third_party/recastnavigation`):
+  - Where a map has `data/bots/navmesh/<map>.nav` (or the server's own `bots/navmesh/<map>.nav`), bots on foot route
+    over it. Routes go round walls and through doorways, up stairs and ramps to upper floors, with 0.4 m kept from
+    walls.
+  - Its routes cost what the grid's did: often walked steps cheaper, where the side died dearer, the ways into its
+    flag, 35 m round a tank it cannot hurt four times dearer.
+  - Off the mesh (a deck, a vehicle's side) or in the water, a bot uses the grid; vehicles keep their own steering.
+- **How a mesh is made** (developer builds, once per map; there is no level source, so the level is sampled as the
+  game's own ray test sees it):
+  - Run a server with `BF_BOT_NAVBUILD=1` and one bot. Every 0.2 m column of the play area (the spawns' and flags'
+    120 m round) gets rays from above for its floors (up to six, 6 m apart at most: roofs, upper floors, decks).
+  - Rays across at the knee and waist find what is thin: a fence, a rail, a thin wall.
+  - Recast turns each 25.6 m tile into polygons, and the mesh is saved to `bots/navmesh/<map>.nav`.
+  - Guadalcanal: 980 tiles, 47 million rays, 4.5 minutes on the development PC. Parked vehicles are looked through.
+  - The files go in `bf/data/bots/navmesh/` and ship beside the signed shared set, unsigned (TekRantGaming's choice,
+    1 Dec 2026). A missing or damaged file leaves the map on the grid.
+- **Fences:**
+  - The game lets a soldier break a wooden fence with melee (B on foot: the Infantry's wrench, the Rifleman's bayonet,
+    the Scout's knife). The fence objects have health in the game data.
+  - In the mesh, something thin and lower than 1.7 m is a fence's area: routes may cross it (four times the cost of
+    ground), and the point where a route enters it is marked. A bot coming to that point with something at its waist
+    swings first, before pushing at it.
+  - On the grid, a square where a swing cleared the way is remembered, and the next bot there swings first.
+  - A swing that clears the way is logged ("broke what was in its way"); the steps there are opened again.
+  - Two swings that do not clear it mark the place as unbreakable for the level (a sandbag wall, a kerb, barbed
+    wire): never swung at again, and the routes go round it (YaPB's model).
+  - A bot's tries count per place (3 m round), so a side step no longer resets them.
+- **Getting unstuck** (`bot_brain.h` `UnstickStage`): stuck is under 0.6 m in 2 s while asking to move, forward or
+  sideways. Each time in a row goes one step further:
+  1. a side step (with a jump every second time);
+  2. backing off the way it came;
+  3. a new way, with the step in front closed (on a mesh route, the spot kept off 20 s);
+  4. 12 s without coming 3 m: back along its own trail (a point every 2 m it walked) to 10 m or more back;
+  5. 20 s pinned: its flag given up for 2 minutes, and the trail walk again.
+
+  It never stands still: until 0.4.8.6 a bot still pinned 25 s on stopped pushing for 20 s. A bot whose every step
+  out of its square is closed by stuck closures has them cleared (the rays try again), and a search that finds no way
+  is not repeated for 2 s.
+- **The grid's steps** (`bot_brain.h` `StepWalkable`):
+  - A climb over 0.55 m between two 2 m cells is a step only where the ground half way lies between them (a slope).
+    Where it is level with one end, it is a ledge (a wall's top, a fence's rail), closed.
+  - Down is always a step within the limit.
+  - A second ray at the knee finds a fence's lower rail or a sandbag row the chest-high ray passed over.
+  - Grids are "BGR3" from 0.4.8.6. Older ones (BGR2, and BGR1 apart from their wrong water) keep their cells, and
+    their steps are tested again by the level's scan. The shipped Guadalcanal and Iwo Jima grids were refused on
+    every server before.
 
 - No navigation data ships with the game, so the bots build their own: a grid of 2 m cells learned with the game's
   own ray test (its collision), and an A* search over it.
@@ -369,8 +604,25 @@ names. The backend keeps which official server handed each file in (its folder n
 | `bf_bots_squad_humans` | cvar | off | A human in no squad is put in a squad with its side's bots, as its leader. |
 | `bf_bot_chat` | cvar | on | Bots write in All, Team and Squad, and answer players. |
 | `bf_bots_dynamic_aggression` | cvar | on | Bots press harder when the human players are well ahead (see "Fighting"). |
+| `bf_bots_difficulty` | cvar; the server manager's edit form, "Bot skill" (`bots_skill` in server.json) | 1 | 0 recruit, 1 regular, 2 veteran, 3 elite: sets every value below. |
+| `bf_bots_fov` | cvar | 0 (level's: 90 to 110) | The focused field of view, degrees across. |
+| `bf_bots_fov_vertical` | cvar | 0 (105) | The field of view's height, degrees. |
+| `bf_bots_view_distance` | cvar | 0 (level's: 85 to 140) | The furthest a soldier on foot is noticed, metres (vehicles 1.8 times or more). |
+| `bf_bots_detect_time` | cvar | 0 (level's: 0.3 to 0.85) | Seconds to spot a still soldier in the middle of the view up close. |
+| `bf_bots_reaction_ms` | cvar | 0 (level's: 190 to 550) | The shortest time from spotted to the first shot. |
+| `bf_bots_accuracy` | cvar | 1.0 | A scale on the level's aim (2: half the error). |
+| `bf_bots_turn_rate` | cvar | 0 (level's: 2.3 to 4.2) | Radians a second. |
+| `bf_bots_memory` | cvar | 0 (level's: 6 to 15) | Seconds a lost enemy's last seen place is kept. |
+| `bf_bots_hearing` | cvar | 1.0 | A scale on the hearing ranges (0: deaf). |
+| `bf_bots_aggression` | cvar | -1 (level's) | 0 careful to 1 reckless: pursuit, retreat, cover. |
+| `bf_bots_cover` | cvar | -1 (level's) | 0 to 1: how readily a pressed bot takes cover. |
+| `bf_bots_engage_range` | cvar | 1.0 | A scale on the preferred fighting range. |
+| `bf_bots_equipment` | cvar | on | Rocket launchers, rifle grenades, grenades and explosive packs. |
+| `bf_bots_audit` | cvar | off | A sight audit every 30 s (below); also `BF_BOT_AUDIT=1`. |
+| `bf_bots_navmesh` | cvar | on | Bots on foot route over the map's navigation mesh where it has one (off: the 2 m grid only; for A/B tests). |
+| `bf_bots_log_perception` | cvar | off | Each bot's sights, sounds, plans and weapon picks in the log; also `BF_BOT_PERCEPTION=1`. |
 
-There is no difficulty setting yet, no Co-op mode (bots on one team only) and no bot settings in the
+There is no Co-op mode (bots on one team only) and no bot settings in the
 server manager. They were asked for (D198) and are not built.
 
 ## Custom Match options
@@ -544,7 +796,7 @@ holds **Back to Night Ops (N)** (see WEATHER-AND-SKY.md).
 
 ## Known gaps
 
-- No difficulty setting, no Co-op mode, no settings for bots in the server manager. Aggression changes by itself
+- No Co-op mode, no settings for bots in the server manager (the cvars above go through `BF_SERVER_GAME_ARGS`). Aggression changes by itself
   (`bf_bots_dynamic_aggression`); it has no level to pick.
 - Bots play Conquest flags only. Air Superiority with bots, and bots on Coral Sea, have not been tested.
 - Bots flank only under pressure (dynamic aggression at 0.5 or more), and do not take cover under fire (the fight has
@@ -621,6 +873,7 @@ Reported by the player on 19 Nov 2026 and not yet fixed or not yet confirmed fix
 | `bf_bots` | `bots.cpp` | 0 (clamped to 0 to 24) |
 | `bf_bots_squad_humans` | `bots.cpp` | true |
 | `bf_bots_shared_data` | `bots.cpp` | true |
+| `bf_bots_navmesh` | `bots.cpp` | true |
 | `bf_bots_share` | `bots.cpp` | false (the server manager sets it on an official package) |
 | `bf_bots_share_minutes` | `bots.cpp` | 15 |
 | `bf_bots_share_min_players` | `bots.cpp` | 3 |
@@ -644,6 +897,14 @@ Reported by the player on 19 Nov 2026 and not yet fixed or not yet confirmed fix
 | `BF_DEV_WORLD_PANEL=<seconds>` | developer | Opens the F9 panel by itself in a test run. |
 | `BF_DEV_WORLD_PANEL_TIME`, `BF_DEV_WORLD_PANEL_BACK=<s>` | developer | The time that test types; its click on Back to Night Ops. |
 | `BF_DEV_FREE_CAM=<s>`, `BF_DEV_FREE_CAM_SCRIPT` | developer | The free camera on in a test run, flown by a scripted pad (free_cam.cpp). |
+| `BF_BOT_AUDIT=1` | any | The sight audit (`bf_bots_audit`). |
+| `BF_BOT_PERCEPTION=1` | any | The perception log (`bf_bots_log_perception`). |
+| `BF_BOT_SCENARIO=all`, or a list of `clear,wall,behind_walk,behind_run,break` | developer | The perception scenarios (with `BF_BOTS=2` and `BF_BOT_SCENARIO_TEAM=1`): see "Perception and combat (0.4.8.6)". |
+| `BF_BOT_SCENARIO_TEAM=<1 or 2>` | developer | Every bot joins that side. |
+| `BF_BOT_NAVBUILD=1` | developer | Makes the level's navigation mesh (one bot, standing still; see "Getting around"), saved to `bots/navmesh/<map>.nav`. |
+| `BF_BOT_NAVBUILD_MS=<ms>` | developer | Its rays' time a tick (40 by default; 200 on a build server alone). |
+| `BF_BOT_NAVBUILD_EXIT=1` | developer | The program ends once the mesh is saved. |
+| `BF_BENCH_FREECAM=<s>,spot` with `BF_BENCH_SPOT=<x>,<y>,<z>,<look x>,<look y>,<look z>` | developer | A client's free camera still at a place, filming the bots there (bench_freecam.cpp). |
 
 - `BF_HOST_LAN_AT_START=1` makes the game host a LAN Custom Match from its saved choices as it starts (the game also
   uses it to restart into a LAN host).

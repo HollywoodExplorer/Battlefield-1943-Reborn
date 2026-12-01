@@ -389,7 +389,8 @@
   bool OpenNews(const char* why) {
     news_feed_ = NewsFeedNow();
     if (!news_feed_) {
-      menu_error_ = news::Done() ? "No news right now: it could not be reached." : "The news is on its way. Try again in a moment.";
+      menu_error_ = news::Done() ? TR("No news right now: it could not be reached.")
+                                  : TR("The news is on its way. Try again in a moment.");
       menu_error_at_ = ImGui::GetTime();
       REXLOG_INFO("BF news: News asked for ({}): no feed yet", why);
       return false;
@@ -460,7 +461,8 @@
   static std::string NewsKicker(const news::Item& it) {
     std::string k = it.kicker;
     if (k.empty()) {
-      k = it.kind == "video" ? "Video" : it.kind == "update" ? "Patch notes" : it.kind == "event" ? "Upcoming" : "News";
+      k = it.kind == "video" ? TR("Video") : it.kind == "update" ? TR("Patch notes")
+          : it.kind == "event" ? TR("Upcoming") : TR("News");
       if (const std::string d = news::ShortDate(it.date); !d.empty()) k += " \xC2\xB7 " + d;
     }
     return Upper(k);
@@ -536,27 +538,28 @@
     if (edition.empty() && !feed.items.empty()) {
       std::string newest;
       for (const news::Item& it : feed.items) newest = std::max(newest, it.date);
-      if (!newest.empty()) edition = news::ShortDate(newest) + " edition";
+      if (!newest.empty()) edition = TRF("{} edition", news::ShortDate(newest));
     }
-    const std::string edition_line = "NEWS" + (edition.empty() ? "" : " \xC2\xB7 " + Upper(edition));
-    const std::string new_line = news_new_count_ > 0 ? fmt::format("{} NEW SINCE YOUR LAST VISIT", news_new_count_) : "";
+    const std::string edition_line = TR("NEWS") + (edition.empty() ? "" : " \xC2\xB7 " + Upper(edition));
+    const std::string new_line = news_new_count_ > 0 ? TRF("{} NEW SINCE YOUR LAST VISIT", news_new_count_) : "";
     const float gh = st(18);
     const float gw = kit::Glyph(nullptr, style, kit::Button::kB, KeyFor(kit::Button::kB), ImVec2(0, 0), gh, false);
-    const float tw = kit::SpacedWidth(f.ui_bold, st(12), "CLOSE", st(1.5f));
+    const std::string close_label = TR("CLOSE"), masthead = TR("FIELD DISPATCH");
+    const float tw = kit::SpacedWidth(f.ui_bold, st(12), close_label, st(1.5f));
     const ImVec2 c1 = P(1066 - 14, 46), c0(c1.x - (st(10) + gw + st(10) + tw + st(12) + st(10) + st(10)), P(0, 10).y);
-    float hx = P(20, 0).x + kit::GameTextWidth(kit::GameFont::kHeadline, st(25), "FIELD DISPATCH") + st(20);
+    float hx = P(20, 0).x + kit::GameTextWidth(kit::GameFont::kHeadline, st(25), masthead) + st(20);
     const float ew = kit::SpacedWidth(f.typed, st(10), edition_line, st(2.5f));
     const float nw = new_line.empty() ? 0 : kit::SpacedWidth(f.typed, st(9.5f), new_line, st(2));
     StormHeader(d, st, wa, P(1066, 56), ImVec2(hx, hx + ew), ImVec2(c0.x - st(24) - nw, c0.x - st(24)));
     StormLine(d, st, P(0, 56), P(1066, 60), storm_flash);
-    kit::GameText(d, kit::GameFont::kHeadline, st(25), ImVec2(P(20, 0).x, P(0, 16).y), kit::kCream, "FIELD DISPATCH");
+    kit::GameText(d, kit::GameFont::kHeadline, st(25), ImVec2(P(20, 0).x, P(0, 16).y), kit::kCream, masthead);
     kit::Spaced(d, f.typed, st(10), ImVec2(hx, P(0, 24).y), kit::kGold, edition_line, st(2.5f));
     {  // Close: its glyph, the word, the cross; a click
       const bool hover = ImGui::IsMouseHoveringRect(c0, c1);
       d->AddRectFilled(c0, c1, hover ? IM_COL32(22, 40, 62, 245) : IM_COL32(8, 16, 26, 235));
       float x = c0.x + st(10);
       x += kit::Glyph(d, style, kit::Button::kB, KeyFor(kit::Button::kB), ImVec2(x, (c0.y + c1.y) * 0.5f), gh) + st(10);
-      kit::Spaced(d, f.ui_bold, st(12), ImVec2(x, (c0.y + c1.y) * 0.5f - st(8)), kit::kStripText, "CLOSE", st(1.5f));
+      kit::Spaced(d, f.ui_bold, st(12), ImVec2(x, (c0.y + c1.y) * 0.5f - st(8)), kit::kStripText, close_label, st(1.5f));
       x += tw + st(12);
       const ImVec2 xc(x + st(5), (c0.y + c1.y) * 0.5f);
       d->AddLine(ImVec2(xc.x - st(5), xc.y - st(5)), ImVec2(xc.x + st(5), xc.y + st(5)), kit::kStripText, st(2));
@@ -573,7 +576,7 @@
     bool embedded = false;
     if (video && news::VideoAvailable()) {
       d->AddRectFilled(va, vb, IM_COL32(0, 0, 0, 255));
-      const std::string loading = "LOADING THE VIDEO";
+      const std::string loading = TR("LOADING THE VIDEO");
       kit::Spaced(d, f.typed, st(10), ImVec2((va.x + vb.x - kit::SpacedWidth(f.typed, st(10), loading, st(2))) * 0.5f, (va.y + vb.y) * 0.5f - st(6)),
                   kit::kKhakiDim, loading, st(2));
       void* hwnd = window_ && window_() ? window_()->GetNativeWindowHandle() : nullptr;
@@ -588,7 +591,7 @@
         const bool hover = ImGui::IsMouseHoveringRect(va, vb);
         d->AddRectFilled(va, vb, IM_COL32(0, 0, 0, hover ? 30 : 60));
         NewsPlayMark(d, ImVec2((va.x + vb.x) * 0.5f, (va.y + vb.y) * 0.5f), st(hover ? 52 : 46));
-        const std::string cap = "PLAYS ON YOUTUBE";
+        const std::string cap = TR("PLAYS ON YOUTUBE");
         kit::Spaced(d, f.typed, st(9.5f), ImVec2((va.x + vb.x - kit::SpacedWidth(f.typed, st(9.5f), cap, st(2))) * 0.5f, vb.y - st(26)),
                     kit::kCream, cap, st(2));
         if (hover && clicked) NewsPrimary(*lead);
@@ -597,7 +600,7 @@
     // ---- beside it: the kicker, the title, the text, the buttons
     const float rx = P(603, 0).x, rw = st(436);
     if (lead) {
-      const std::string chip = order_is_lead() ? "LEAD STORY" : NewsKicker(*lead);
+      const std::string chip = order_is_lead() ? TR("LEAD STORY") : NewsKicker(*lead);
       const float cw = kit::SpacedWidth(f.ui_bold, st(10), chip, st(1.2f));
       const ImVec2 k0(rx, P(0, 80).y), k1(rx + st(10) + st(8) + cw + st(10), P(0, 100).y);
       d->AddRectFilled(k0, k1, kStormAccent);
@@ -607,7 +610,7 @@
         kit::Spaced(d, f.typed, st(10), ImVec2(k1.x + st(12), k0.y + st(5)), kit::kInkSection, date, st(2.5f));
       if (news_new_ids_.count(lead->id)) {
         const float dx = k1.x + st(12) + (lead->date.empty() ? 0 : kit::SpacedWidth(f.typed, st(10), Upper(news::ShortDate(lead->date)), st(2.5f)) + st(12));
-        kit::Spaced(d, f.typed, st(10), ImVec2(dx, k0.y + st(5)), kStormAccent, "NEW", st(2.5f));
+        kit::Spaced(d, f.typed, st(10), ImVec2(dx, k0.y + st(5)), kStormAccent, TR("NEW"), st(2.5f));
       }
       // The title in the game's lettering, as large as fits (two lines at most).
       const std::string title = Upper(lead->title);
@@ -638,13 +641,13 @@
       // The buttons: the link or Watch on YouTube; Mute while the video plays here.
       const bool has_primary = !lead->link.empty() || video;
       if (has_primary) {
-        const std::string label = !lead->button.empty() ? Upper(lead->button) : !lead->link.empty() ? "OPEN" : "WATCH ON YOUTUBE";
+        const std::string label = !lead->button.empty() ? Upper(lead->button) : !lead->link.empty() ? TR("OPEN") : TR("WATCH ON YOUTUBE");
         const float lw = kit::GameTextWidth(kit::GameFont::kText, st(14), label, st(1));
         const ImVec2 b0(rx, P(0, 246).y), b1(rx + st(12) + st(20) + st(10) + lw + st(16), P(0, 280).y);
         if (StormButton(d, st, b0, b1, kit::Button::kA, label)) NewsPrimary(*lead);
         if (news_focus_ == 0) d->AddRect(ImVec2(b0.x - st(3), b0.y - st(3)), ImVec2(b1.x + st(3), b1.y + st(6)), kit::kInk, 0, 0, st(2));
         if (embedded) {
-          const std::string m = news_muted_ ? "SOUND ON" : "MUTE";
+          const std::string m = news_muted_ ? TR("SOUND ON") : TR("MUTE");
           const float mw = kit::GameTextWidth(kit::GameFont::kText, st(14), m, st(1));
           const ImVec2 m0(b1.x + st(12), b0.y), m1(m0.x + st(12) + st(20) + st(10) + mw + st(14), b1.y);
           const bool hover = ImGui::IsMouseHoveringRect(m0, m1);
@@ -655,8 +658,8 @@
         }
       }
     } else {
-      kit::GameText(d, kit::GameFont::kHeadline, st(26), ImVec2(rx, P(0, 112).y), kit::kInk, "NO NEWS RIGHT NOW");
-      d->AddText(f.ui, st(13.5f), ImVec2(rx, P(0, 150).y), kit::kInkFaint, "The servers' state and what is coming up are below.");
+      kit::GameText(d, kit::GameFont::kHeadline, st(26), ImVec2(rx, P(0, 112).y), kit::kInk, TR("NO NEWS RIGHT NOW"));
+      d->AddText(f.ui, st(13.5f), ImVec2(rx, P(0, 150).y), kit::kInkFaint, TR("The servers' state and what is coming up are below."));
     }
     // ---- the Reborn servers, live from the server list
     {
@@ -671,17 +674,17 @@
       for (const ServerInfo& sv : ours) playing += sv.players;
       const ServerNotice notice = list_.notice();
       const float x0 = s0.x + st(16), x1 = s1.x - st(14);
-      kit::Spaced(d, f.typed, st(9.5f), ImVec2(x0, s0.y + st(9)), kit::kInkSection, "REBORN SERVERS \xC2\xB7 NOW", st(2.5f));
+      kit::Spaced(d, f.typed, st(9.5f), ImVec2(x0, s0.y + st(9)), kit::kInkSection, TR("REBORN SERVERS \xC2\xB7 NOW"), st(2.5f));
       std::string right;
       ImU32 right_col = kStormAccent;
-      if (notice.active()) right = "CLOSED", right_col = kit::kStamp;
-      else if (!list_.asked()) right = "ASKING";
-      else if (!list_.reachable()) right = "NOT REACHABLE", right_col = kit::kStamp;
-      else right = fmt::format("{} PLAYING", playing);
+      if (notice.active()) right = TR("CLOSED"), right_col = kit::kStamp;
+      else if (!list_.asked()) right = TR("ASKING");
+      else if (!list_.reachable()) right = TR("NOT REACHABLE"), right_col = kit::kStamp;
+      else right = TRF("{} PLAYING", playing);
       kit::Spaced(d, f.typed, st(9.5f), ImVec2(x1 - kit::SpacedWidth(f.typed, st(9.5f), right, st(2.5f)), s0.y + st(9)), right_col, right, st(2.5f));
       float y = s0.y + st(26);
       if (notice.active()) {
-        for (const std::string& l : NewsWrap(f.ui_bold, st(12.5f), notice.title.empty() ? std::string("Maintenance") : notice.title, x1 - x0, 1))
+        for (const std::string& l : NewsWrap(f.ui_bold, st(12.5f), notice.title.empty() ? std::string(TR("Maintenance")) : notice.title, x1 - x0, 1))
           d->AddText(f.ui_bold, st(12.5f), ImVec2(x0, y), kit::kStamp, l.c_str()), y += st(17);
         for (const std::string& l : NewsWrap(f.ui, st(11.5f), notice.text, x1 - x0, 2))
           d->AddText(f.ui, st(11.5f), ImVec2(x0, y), kit::kInkFaint, l.c_str()), y += st(15);
@@ -695,7 +698,7 @@
           const float cw = kit::SpacedWidth(f.typed, st(9.5f), count, st(1));
           float rw = cw;  // the count and the mark before it
           if (sv.promoted) {  // a promoted community server (Promoted, plasma.py): marked, never passed off as ours
-            const char* mark = "TRUSTED";  // a Trusted Community Server, said short in this small box
+            const char* mark = TR("TRUSTED");  // a Trusted Community Server, said short in this small box
             const float mw = kit::SpacedWidth(f.typed, st(8.5f), mark, st(1.5f));
             kit::Spaced(d, f.typed, st(8.5f), ImVec2(x1 - cw - st(10) - mw, y + st(3.5f)), IM_COL32(138, 112, 40, 255), mark, st(1.5f));
             rw += mw + st(10);
@@ -707,9 +710,9 @@
           y += st(19);
         }
         if (ours.empty() && list_.reachable())
-          d->AddText(f.ui, st(12.5f), ImVec2(x0, y), kit::kInkFaint, "No Reborn server is listed right now."), y += st(19);
+          d->AddText(f.ui, st(12.5f), ImVec2(x0, y), kit::kInkFaint, TR("No Reborn server is listed right now.")), y += st(19);
       }
-      std::string foot = ours.size() > 3 && !notice.active() ? fmt::format("+ {} MORE", ours.size() - 3) : "";
+      std::string foot = ours.size() > 3 && !notice.active() ? TRF("+ {} MORE", ours.size() - 3) : "";
       if (!feed.status.empty()) foot += (foot.empty() ? "" : " \xC2\xB7 ") + Upper(feed.status);
       if (!foot.empty())
         kit::Spaced(d, f.typed, st(8.5f), ImVec2(x0, s1.y - st(16)), kit::kInkSection, NewsFit(f.typed, st(8.5f), foot, (x1 - x0) * 0.82f), st(1.5f));
@@ -734,7 +737,7 @@
       if (news_new_ids_.count(it.id)) {
         const ImVec2 n0(c1.x - st(36), c0.y + st(6)), n1(c1.x - st(6), c0.y + st(20));
         d->AddRectFilled(n0, n1, kStormNew);
-        kit::Spaced(d, f.ui_bold, st(8.5f), ImVec2(n0.x + st(5), n0.y + st(1.5f)), IM_COL32(255, 255, 255, 255), "NEW", st(1));
+        kit::Spaced(d, f.ui_bold, st(8.5f), ImVec2(n0.x + st(5), n0.y + st(1.5f)), IM_COL32(255, 255, 255, 255), TR("NEW"), st(1));
       }
       const float tx = c0.x + st(12), tw = card_w - st(24);
       kit::Spaced(d, f.typed, st(8.5f), ImVec2(tx, c0.y + st(66)), kStormAccent, NewsFit(f.typed, st(8.5f), NewsKicker(it), tw * 0.8f), st(1.8f));
@@ -756,13 +759,13 @@
         d->AddTriangleFilled(ImVec2(row_x1 + st(4), cy - st(8)), ImVec2(row_x1 + st(4), cy + st(8)), ImVec2(row_x1 + st(14), cy), kStormAccent);
     }
     if (cards == 0 && has_items) {
-      d->AddText(f.ui, st(12.5f), ImVec2(row_x0, P(0, 420).y), kit::kInkFaint, "More news soon.");
+      d->AddText(f.ui, st(12.5f), ImVec2(row_x0, P(0, 420).y), kit::kInkFaint, TR("More news soon."));
     }
     if (upcoming) {
       const ImVec2 u0 = P(603, 411), u1 = P(1039, 540);
       d->AddRectFilled(ImVec2(u0.x + st(2), u0.y + st(4)), ImVec2(u1.x + st(2), u1.y + st(4)), IM_COL32(0, 0, 0, 34));
       d->AddRectFilled(u0, u1, kStormCard);
-      kit::Spaced(d, f.typed, st(9.5f), ImVec2(u0.x + st(14), u0.y + st(11)), kit::kInkSection, "COMING UP", st(2.5f));
+      kit::Spaced(d, f.typed, st(9.5f), ImVec2(u0.x + st(14), u0.y + st(11)), kit::kInkSection, TR("COMING UP"), st(2.5f));
       float y = u0.y + st(30);
       const size_t rows = std::min<size_t>(4, feed.upcoming.size());
       for (size_t i = 0; i < rows; ++i) {
@@ -776,14 +779,14 @@
     // ---- the foot: the prompts, how to move, how to open it again
     d->AddRectFilled(P(0, 556), P(1066, 557), kit::kRule);
     Input foot;
-    std::vector<Cue> cues = {{kit::Button::kA, news_focus_ == 0 ? "OPEN" : "SHOW"}};
-    if (embedded) cues.push_back({kit::Button::kY, news_muted_ ? "SOUND ON" : "MUTE"});
-    if (cards > 0) cues.push_back({kit::Button::kLB, "ITEMS"});
-    cues.push_back({kit::Button::kB, "CLOSE"});
+    std::vector<Cue> cues = {{kit::Button::kA, news_focus_ == 0 ? TR("OPEN") : TR("SHOW")}};
+    if (embedded) cues.push_back({kit::Button::kY, news_muted_ ? TR("SOUND ON") : TR("MUTE")});
+    if (cards > 0) cues.push_back({kit::Button::kLB, TR("ITEMS")});
+    cues.push_back({kit::Button::kB, close_label});
     const float pw = Prompts(d, st, P(27, 563), cues, foot, 13);
     kit::Spaced(d, f.typed, st(8.5f), ImVec2(P(27, 0).x + pw + st(10), P(0, 574).y), kit::kInkSection,
-                "STICK OR D-PAD MOVES \xC2\xB7 MOUSE CLICKS ANYTHING", st(1.8f));
-    const std::string reopen = "REOPEN: NEWS ON THE MAIN MENU";
+                TR("STICK OR D-PAD MOVES \xC2\xB7 MOUSE CLICKS ANYTHING"), st(1.8f));
+    const std::string reopen = TR("REOPEN: NEWS ON THE MAIN MENU");
     kit::Spaced(d, f.typed, st(8.5f), ImVec2(P(1039, 0).x - kit::SpacedWidth(f.typed, st(8.5f), reopen, st(1.8f)), P(0, 574).y),
                 kit::kInkSection, reopen, st(1.8f));
     // ---- input: the controller and keyboard (the menu's own), the wheel, Esc pressed inside the player

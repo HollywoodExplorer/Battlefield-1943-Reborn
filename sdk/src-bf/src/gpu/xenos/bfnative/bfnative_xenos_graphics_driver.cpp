@@ -124,9 +124,18 @@ const XenosSettings* GetXenosSettings() {
   return cp ? &cp->GetXenosSettings() : nullptr;
 }
 
-const Hooks kHooks = {kHooksVersion,   sizeof(Hooks),  IsActive,         SetDrawObserver, SetOcclusionQueryResolver,
-                      SetSignalGate,   NoteSwapIssued, GetSwapCounts,    SetSwapObserver, GetGammaRamp,
-                      GetPhysicalMemory, GetPhysicalWriteWatch, GetXenosSettings, SetDetachObserver};
+uint32_t GetSignalSequence() {
+  return CommandProcessor::SignalSequence();
+}
+
+bool WaitForSignal(uint32_t seen, uint32_t timeout_us) {
+  return CommandProcessor::WaitForSignal(seen, timeout_us);
+}
+
+const Hooks kHooks = {kHooksVersion,     sizeof(Hooks),         IsActive,         SetDrawObserver,   SetOcclusionQueryResolver,
+                      SetSignalGate,     NoteSwapIssued,        GetSwapCounts,    SetSwapObserver,   GetGammaRamp,
+                      GetPhysicalMemory, GetPhysicalWriteWatch, GetXenosSettings, SetDetachObserver, GetSignalSequence,
+                      WaitForSignal};
 
 }  // namespace
 

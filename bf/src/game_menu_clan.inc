@@ -52,7 +52,7 @@
       p = text_filter::TagProblem::kNone;
     }
     if (p == text_filter::TagProblem::kNone) return true;
-    name_error_ = text_filter::TagProblemText(p);
+    name_error_ = TR(text_filter::TagProblemText(p));
     tag_mode_ = true;
     REXLOG_INFO("BF clan tag: \"{}\" refused on the name page ({})", tag_text_, text_filter::TagProblemCode(p));
     return false;
@@ -125,15 +125,15 @@
       }
     };
     if (code_mode_) {
-      kit::Spaced(d, f.typed, st(14), ImVec2(x, y), kit::kInkFaint, "RECOVERY CODE", st(2));
+      kit::Spaced(d, f.typed, st(14), ImVec2(x, y), kit::kInkFaint, TR("RECOVERY CODE"), st(2));
       y += st(22);
       box(x, w, name_text_, true, account::kCodeLength);
       y += st(66);
       return;
     }
     const float tw = st(170), gap = st(16), nx = x + tw + gap, nw = w - tw - gap;
-    kit::Spaced(d, f.typed, st(14), ImVec2(x, y), tag_mode_ ? kit::kInk : kit::kInkFaint, "CLAN TAG", st(2));
-    kit::Spaced(d, f.typed, st(14), ImVec2(nx, y), tag_mode_ ? kit::kInkFaint : kit::kInk, "SOLDIER NAME", st(2));
+    kit::Spaced(d, f.typed, st(14), ImVec2(x, y), tag_mode_ ? kit::kInk : kit::kInkFaint, TR("CLAN TAG"), st(2));
+    kit::Spaced(d, f.typed, st(14), ImVec2(nx, y), tag_mode_ ? kit::kInkFaint : kit::kInk, TR("SOLDIER NAME"), st(2));
     // The tag as others will see it: the Dev tag (the developers') in its colours, the backend's word.
     const std::string worn = clan::OwnTag();
     if (clan::OwnTagConfirmed() && clan::IsDevTag(worn)) {
@@ -152,7 +152,7 @@
     if (!box_menu_) return false;
     ImDrawList* fd = ImGui::GetForegroundDrawList();
     const kit::Fonts& f = kit::GetFonts();
-    static const char* const kItems[] = {"PASTE", "CLEAR"};
+    static const char* const kItems[] = {N_("PASTE"), N_("CLEAR")};
     const float iw = st(180), ih = st(42);
     const ImVec2 p0 = box_menu_at_, p1(p0.x + iw, p0.y + ih * 2);
     fd->AddRectFilled(ImVec2(p0.x + st(4), p0.y + st(4)), ImVec2(p1.x + st(4), p1.y + st(4)), IM_COL32(0, 0, 0, 90));
@@ -162,7 +162,7 @@
       const bool hover = ImGui::IsMouseHoveringRect(a, b);
       fd->AddRectFilled(a, b, hover ? kit::kPaperLight : kit::kPaperDim);
       if (hover) fd->AddRectFilled(a, ImVec2(a.x + st(4), b.y), kit::kGreen);
-      kit::Spaced(fd, f.typed, st(16), ImVec2(a.x + st(16), a.y + st(12)), kit::kInk, kItems[i], st(2));
+      kit::Spaced(fd, f.typed, st(16), ImVec2(a.x + st(16), a.y + st(12)), kit::kInk, TR(kItems[i]), st(2));
       if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) hit = i;
     }
     fd->AddRect(p0, p1, kit::kInk, 0, 0, st(1.5f));
@@ -177,7 +177,7 @@
   }
   // The error line's words when nothing is wrong: what the box with the typing takes.
   const char* NameFieldHint() const {
-    if (code_mode_) return "20 letters and numbers";
-    return tag_mode_ ? "Clan tag: 2 to 4 letters or numbers, or leave it blank (RB or F4: back to the name)"
-                     : "3 to 15 letters, numbers or underscores (RB or F4: your clan tag)";
+    if (code_mode_) return TR("20 letters and numbers");
+    return tag_mode_ ? TR("Clan tag: 2 to 4 letters or numbers, or leave it blank (RB or F4: back to the name)")
+                     : TR("3 to 15 letters, numbers or underscores (RB or F4: your clan tag)");
   }

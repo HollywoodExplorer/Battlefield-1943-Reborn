@@ -41,6 +41,7 @@ inline constexpr u32 kXSocketError = static_cast<u32>(-1);
 inline constexpr u32 kMaxSocketLength = static_cast<u32>(std::numeric_limits<i32>::max());
 
 struct PendingReceive;
+struct ReceiveWorker;
 
 /** Guest layout of a generic socket address. */
 struct XSOCKADDR {
@@ -160,6 +161,9 @@ struct SocketObject final : kernel::IXAMObject {
   std::mutex receive_mutex;
   /** The overlapped receive that has not been joined, empty when there is none. */
   std::unique_ptr<PendingReceive> pending_receive;
+  /** Battlefield 1943 Reborn patch: the thread that runs this socket's overlapped receives, made at the first (declared
+   * last: it stops before the socket it reads is torn down). */
+  std::unique_ptr<ReceiveWorker> receive_worker;
 
   /**
    * Creates the native socket for the address family, type and protocol of the object.

@@ -175,6 +175,14 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
     swap_observer_.store(observer, std::memory_order_release);
   }
   u64 GetSwapsExecuted() const { return swaps_executed_.load(std::memory_order_acquire); }
+  /**
+   * Battlefield 1943 Reborn (perf-0486, 30 Nov 2026): a count of the guest visible signals written (the read pointer
+   * write-back, scratch registers, memory writes, event writes, interrupts), raised after each write, and a wait for it
+   * to change, so a guest thread that polls one of them (Direct3D's frame throttle) can sleep until the next one.
+   */
+  static u32 SignalSequence();
+  /** Waits until SignalSequence() is not `seen` or `timeout_us` passed; true when it changed. */
+  static bool WaitForSignal(u32 seen, u32 timeout_us);
   /** The guest's gamma ramp as it wrote it, with a version that changes on each write. */
   void GetGammaRamp(bfnative::GammaRamp& ramp);
 
@@ -398,6 +406,9 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
   XenosGraphicsDriverBase* graphics_system_ = nullptr;
   xenos::RegisterFile* register_file_ = nullptr;
   rex::log::OncePerKey<xenos::RegisterFile::kRegisterCount> unknown_write_once_;
+  // Battlefield 1943 Reborn patch (perf-0486): set by a processor whose WriteRegister is this class's own (the null
+  // one, under NativeXRenderer), so WriteRegistersFromMem may store plain ranges directly.
+  bool plain_register_writes_ = false;
 
   std::atomic<bool> worker_running_;
   ScopeGuard worker_thread_;
@@ -450,6 +461,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
     kGateSiteCount,
   };
   void PassSignalGate(GateSite site);
+  static void NoteSignalWritten();  // after a gate site's write: SignalSequence() + 1, its waiters woken
   void LogGateStats(u64 swaps);
   void NoteSwapExecuted();
   bool ResolveOcclusionQuery(u32 sample_count_address);

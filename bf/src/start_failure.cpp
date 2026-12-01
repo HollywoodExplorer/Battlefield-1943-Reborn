@@ -41,6 +41,8 @@ extern char** environ;
 #include <rex/logging.h>
 #include <rex/rex_app.h>
 
+#include "lang.h"
+
 namespace bf1943 {
 namespace {
 
@@ -125,27 +127,29 @@ void TellStartFailure(rex::SelfQuitCause cause, const char* reason, double since
     case SelfQuitCause::kNone:
       return;
     case SelfQuitCause::kModuleLaunchFailed:
-      what = "The game could not start.\n\nBattlefield 1943's program file did not load. Your game files may be "
-             "incomplete or damaged.";
+      what = N_("The game could not start.\n\nBattlefield 1943's program file did not load. Your game files may be "
+                "incomplete or damaged.");
       break;
     case SelfQuitCause::kRuntimeSetupFailed:
-      what = "The game could not start.\n\nIts graphics, sound or files could not be set up.";
+      what = N_("The game could not start.\n\nIts graphics, sound or files could not be set up.");
       break;
     case SelfQuitCause::kSettingsFailed:
-      what = "Battlefield 1943 Reborn could not start.\n\nOne of its settings or start options was not accepted.";
+      what = N_("Battlefield 1943 Reborn could not start.\n\nOne of its settings or start options was not accepted.");
       break;
     case SelfQuitCause::kInitFailed:
-      what = "Battlefield 1943 Reborn could not start.\n\nIts window or graphics could not be set up.";
+      what = N_("Battlefield 1943 Reborn could not start.\n\nIts window or graphics could not be set up.");
       break;
     case SelfQuitCause::kGuestExited:
       // A game that ran and then ended is no failure to start: only one that ended while it was starting.
       if (!(since_launch >= 0 && since_launch < 45.0)) return;
-      what = "The game closed by itself while it was starting.";
+      what = N_("The game closed by itself while it was starting.");
       break;
   }
-  std::string text = what;
-  if (!log.empty()) text += "\n\nThe log has the details:\n" + Utf8(log);
-  text += "\n\nIf this keeps happening, send us that file: Report an issue on the main menu has our Discord.";
+  // The box in the player's language (TR); `what` stays English for the log.
+  std::string text = TR(what);
+  if (!log.empty()) text += "\n\n" + TRF("The log has the details:\n{}", Utf8(log));
+  text += "\n\n";
+  text += TR("If this keeps happening, send us that file: Report an issue on the main menu has our Discord.");
   std::string one_line = what;
   for (char& c : one_line)
     if (c == '\n') c = ' ';
@@ -162,7 +166,8 @@ void TellStartFailure(rex::SelfQuitCause cause, const char* reason, double since
     }
   }
 #endif
-  text += "\n\nOn a controller: A closes this, X shows the log.";
+  text += "\n\n";
+  text += TR("On a controller: A closes this, X shows the log.");
 
   // The game's window goes first: a box over a fullscreen game can end up behind it, and the picture left in the
   // window is a frozen page of the launcher. By its own handle on Windows: the window is the runtime's SDL's, and
@@ -219,8 +224,8 @@ void TellStartFailure(rex::SelfQuitCause cause, const char* reason, double since
 
   enum { kClose = 0, kOpenFolder = 1 };
   const SDL_MessageBoxButtonData buttons[] = {
-      {0, kOpenFolder, "Show the log"},  // short: the box cuts a long caption off (run sqmsg3)
-      {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kClose, "Close"},
+      {0, kOpenFolder, TR("Show the log")},  // short: the box cuts a long caption off (run sqmsg3)
+      {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kClose, TR("Close")},
   };
   SDL_MessageBoxData box{};
   box.flags = SDL_MESSAGEBOX_ERROR;

@@ -204,13 +204,16 @@ community's servers are online around the clock.
 <td width="50%" valign="top">
 
 ### Reborn servers
-Run by TekRantGaming at 60 Hz in Europe (EU Central), all with bots, on Wake Island, Guadalcanal and Iwo Jima:
+Run by TekRantGaming at 60 Hz in Europe (EU Central), on Wake Island, Guadalcanal and Iwo Jima:
 
-| Server | Players |
-| :--- | :---: |
-| **1943 Reborn: Classic** | 24 |
-| **1943 Reborn: Night Ops** | 32 |
-| **1943 Reborn: Daybreak** | 32 |
+| Server | Players | Bots |
+| :--- | :---: | :---: |
+| **1943 Reborn: Classic** | 24 | Yes |
+| **1943 Reborn: Classic (No Bots)** | 24 | No |
+| **1943 Reborn: Reborn Operations** | 24 | Yes |
+| **1943 Reborn: Reborn Operations 32** | 32 | Yes |
+
+Reborn Operations servers play Night Ops and Daybreak rounds in a shuffled rotation.
 
 Community servers sit beside them under **Community**.
 

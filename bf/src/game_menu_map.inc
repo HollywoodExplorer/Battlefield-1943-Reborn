@@ -62,9 +62,9 @@
       half *= 0.97f;
     }
     // ---- the head: what the map shows, and the button that changes it
-    kit::Spaced(d, f.typed, st(10), ImVec2(x0 + st(2), y), kit::kInkSection, wide ? "MAP \xC2\xB7 THE WHOLE BATTLE" : "MAP \xC2\xB7 THE ISLAND", st(2));
+    kit::Spaced(d, f.typed, st(10), ImVec2(x0 + st(2), y), kit::kInkSection, wide ? TR("MAP \xC2\xB7 THE WHOLE BATTLE") : TR("MAP \xC2\xB7 THE ISLAND"), st(2));
     if (can_zoom) {
-      const std::string hint = wide ? "THE ISLAND" : "THE WHOLE BATTLE";
+      const std::string hint = wide ? TR("THE ISLAND") : TR("THE WHOLE BATTLE");
       const float tw = kit::SpacedWidth(f.typed, st(9.5f), hint, st(1.5f));
       const float gw = kit::Glyph(d, PromptStyle(), kit::Button::kX, KeyFor(kit::Button::kX), ImVec2(0, 0), st(14), false);
       const float gx = x1 - st(2) - tw - st(6) - gw;

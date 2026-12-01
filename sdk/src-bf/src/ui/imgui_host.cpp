@@ -367,6 +367,11 @@ ImDrawData* ImGuiHost::BuildFrame() {
 
   io.DisplaySize.x = static_cast<f32>(display_width_) / content_scale_;
   io.DisplaySize.y = static_cast<f32>(display_height_) / content_scale_;
+  // Battlefield 1943 Reborn patch (1 Dec 2026): the display's density as ImGui expects it (DisplaySize logical, the
+  // framebuffer content_scale times that), as v0.10 had it. Without it every glyph was made at the logical size and
+  // stretched by Windows' scaling (TekRantGaming: the launcher's text "seems small", 250 %: made at 1.00x, drawn 2.5x;
+  // the game's MatchTextToDisplay reads this). The renderers place and clip by their own target size, not by this.
+  io.DisplayFramebufferScale = ImVec2(content_scale_, content_scale_);
 
   ImGui::NewFrame();
   capture_.Update(io);

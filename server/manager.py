@@ -213,6 +213,8 @@ MAINTENANCE_FILE = os.path.join(DATA, 'maintenance.json')
 # Promoted community servers (TekRantGaming, 16 Nov 2026): their host keys, read by our own main backend
 # (plasma.py --promoted-file, Promoted) within seconds of a change. manager.py promote, demote, promoted.
 PROMOTED_FILE = os.path.join(DATA, 'promoted_servers.json')
+# What the main backend last told this host (1 Dec 2026): whether it is a Trusted Community Server's (Manager.trust_known).
+TRUST_FILE = os.path.join(DATA, 'trusted_host.json')
 # Moderation (server/bans.py, docs/MODERATION.md): this manager's own ban list (its servers only), the Reborn network's
 # list (only on the machine that runs the main backend: the official manager), the moderation log, and the players its
 # servers had in the last week (the page's lookup; addresses in it kept SEEN_DAYS at most).
@@ -534,7 +536,11 @@ def game_installed():
 
 def new_server(name, port):
     return {'name': name, 'description': '', 'maps': [k for k, _, _ in MAPS], 'round_end_delay': 45, 'listed': True,
-            'night': False, 'daybreak': False, 'port': port, 'max_players': DEFAULT_SIZE, 'bots': 0, 'tickets': 'auto', 'autostart': True,
+            # Reborn Operations (1 Dec 2026): event 'reborn_ops' plays Night Ops and Daybreak rounds (times), dealt by
+            # the server's rotation (deck, alternate or the maps' own order: list); '' is Classic. Coral Sea sits out its
+            # rounds unless event_coral (bots sit Coral Sea out). night / daybreak: kept for a manager from before.
+            'event': '', 'times': ['night', 'dawn'], 'rotation': 'deck', 'event_coral': False,
+            'night': False, 'daybreak': False, 'port': port, 'max_players': DEFAULT_SIZE, 'bots': 0, 'bots_skill': 1, 'tickets': 'auto', 'autostart': True,
             'tick': 0, 'team_balance': True, 'balance_gap': 2, 'balance_min_players': 4, 'balance_delay': 20,
             'balance_block_stacking': True,
             # The server's world (gmhost.py's World; 14 Nov 2026): its clock and weather, per cent where it says, and
@@ -543,7 +549,21 @@ def new_server(name, port):
             'fog': 0, 'ground_fog': 0, 'wind': 30, 'cloud_height': 450, 'admins': '',
             # The Weather switch (D254; the user, 28 Nov 2026): the weather system and volumetric clouds in players'
             # games only when it is on (Night Ops and Daybreak always have it); off, the game's own sky, graded for the hour.
-            'weather_system': False}
+            'weather_system': False,
+            # Customise the world (TekRantGaming, 1 Dec 2026: "if they select classic, it should have pretty much locked
+            # into that preset. They can customize it. The second they customize it, it shouldn't be classed as classic
+            # anymore"): off, a Classic server keeps the original game's world (CLASSIC_WORLD below; gmhost.py refuses
+            # an admin's F9 change); on, the world above is the host's and the server is listed as Reborn Operations.
+            'custom_world': False}
+
+
+# A Classic server's world (gmhost.py CLASSIC_WORLD): the original game's, as new_server() has it.
+CLASSIC_WORLD = {'day_night': False, 'time': 16.0, 'day_minutes': 0, 'cloud_cover': 35, 'cloud_rate': 33, 'weather': 0,
+                 'fog': 0, 'ground_fog': 0, 'wind': 30, 'cloud_height': 450, 'weather_system': False}
+# Reborn Operations' world as shipped (TekRantGaming, 1 Dec 2026, with the trusted servers' presets): its rounds set the
+# clock, clouds, weather and fog, and these three, which would stay for every round, are the preset's too (plasma.py
+# REBORN_WORLD: a trusted server with others is listed as a normal community server).
+REBORN_WORLD = {'cloud_rate': 33, 'wind': 30, 'cloud_height': 450}
 
 
 def clean_text(value, limit):
@@ -627,12 +647,27 @@ def clean_config(raw):
         # places free for joining players and has bots leave as players join).
         with contextlib.suppress(TypeError, ValueError):
             entry['bots'] = max(0, min(entry['max_players'], int(s.get('bots') or 0)))
+        # Their skill (0.4.8.6, bf_bots_difficulty: 0 recruit, 1 regular, 2 veteran, 3 elite; bots.cpp bot_brain.h): how
+        # soon they notice, react, aim and decide. No level sees through walls or behind itself.
+        with contextlib.suppress(TypeError, ValueError):
+            entry['bots_skill'] = max(0, min(3, int(s.get('bots_skill', 1))))
         with contextlib.suppress(TypeError, ValueError):
             entry['tickets'] = server_tickets(s.get('tickets'))
         entry['listed'] = s.get('listed') is not False
-        entry['night'] = s.get('night') is True
-        # Daybreak (26 Nov 2026): the second event, one or the other (Night Ops first, as gmhost.py takes them).
-        entry['daybreak'] = s.get('daybreak') is True and not entry['night']
+        # Reborn Operations (1 Dec 2026): Night Ops and Daybreak servers are one kind now. A server saved as Night Ops
+        # or Daybreak (night / daybreak, 0.4.8 to 0.4.8.5) is a Reborn Operations server of that time only, so its
+        # owner's choice carries over with no file rewritten.
+        times = [t for t in ('night', 'dawn') if isinstance(s.get('times'), list) and t in s['times']]
+        if s.get('event') == 'reborn_ops':
+            entry['event'], entry['times'] = 'reborn_ops', times or ['night', 'dawn']
+        elif s.get('night') is True:
+            entry['event'], entry['times'] = 'reborn_ops', ['night']
+        elif s.get('daybreak') is True:
+            entry['event'], entry['times'] = 'reborn_ops', ['dawn']
+        entry['rotation'] = s.get('rotation') if s.get('rotation') in ('deck', 'alternate', 'list') else 'deck'
+        entry['event_coral'] = s.get('event_coral') is True
+        entry['night'] = entry['event'] == 'reborn_ops' and entry['times'] == ['night']
+        entry['daybreak'] = entry['event'] == 'reborn_ops' and entry['times'] == ['dawn']
         entry['day_night'] = s.get('day_night') is True
         with contextlib.suppress(TypeError, ValueError):
             entry['time'] = max(0.0, min(23.75, float(s.get('time', 16.0))))
@@ -647,6 +682,19 @@ def clean_config(raw):
             entry['weather_system'] = s.get('weather_system') is True
         else:
             entry['weather_system'] = any(entry[k] > 0 for k in ('weather', 'fog', 'ground_fog'))
+        # Classic or customised (1 Dec 2026): a Classic server not customised has the original game's world, whatever
+        # was saved. A server.json from before the switch is customised when its world showed anything in players'
+        # games (day and night or the weather system on); then it keeps its world and is listed as Reborn Operations.
+        if entry['event'] == 'reborn_ops':
+            entry['custom_world'] = False
+        elif 'custom_world' in s:
+            entry['custom_world'] = s.get('custom_world') is True
+        else:
+            entry['custom_world'] = entry['day_night'] or entry['weather_system']
+        if entry['event'] != 'reborn_ops' and not entry['custom_world']:
+            entry.update(CLASSIC_WORLD)
+        if entry['event'] == 'reborn_ops':
+            entry.update(REBORN_WORLD)
         entry['admins'] = ','.join(a for a in (''.join(c for c in part if c in '0123456789abcdefABCDEF').upper()[:8]
                                                for part in str(s.get('admins') or '').replace(';', ',').replace(' ', ',').split(','))
                                    if a)[:400]
@@ -682,6 +730,13 @@ def clean_config(raw):
     with contextlib.suppress(TypeError, ValueError):
         tick = int(raw.get('tick') or TICK_HZ)
     out['tick'] = tick if tick in (30, 60, 75, 100) else TICK_HZ  # 75 and 100: experimental
+    # Updates a second each player gets (the game's bf_net_update_rate, 0.4.8.6: 20, the player's game asks for 10).
+    # About 11 kB/s to each player at 20 (a full 64 player server ~6 Mbit/s up); 10, the game's own, halves it for a
+    # host whose upload is short.
+    rate = 20
+    with contextlib.suppress(TypeError, ValueError):
+        rate = int(raw.get('update_rate') or 20)
+    out['update_rate'] = min(60, max(10, rate))
     out['lan_only'] = raw.get('lan_only') is True
     out['public_address'] = clean_text(raw.get('public_address'), 64)
     out['upnp'] = raw.get('upnp') is not False
@@ -763,6 +818,17 @@ if WINDOWS:
     def kill_pid(pid):
         subprocess.run(['taskkill', '/PID', str(int(pid)), '/T', '/F'], capture_output=True,
                        creationflags=0x08000000)
+
+    def pid_started(pid):
+        """When a running process started (seconds since 1970), or None when that cannot be read."""
+        handle = _k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        handle = ctypes.c_void_p(handle)
+        times = [ctypes.c_ulonglong(0) for _ in range(4)]  # creation, exit, kernel, user (FILETIMEs)
+        ok = _k32.GetProcessTimes(handle, *[ctypes.byref(t) for t in times])
+        _k32.CloseHandle(handle)
+        return times[0].value / 1e7 - 11644473600.0 if ok else None  # 100 ns since 1601 -> seconds since 1970
 else:
     import signal
 
@@ -787,6 +853,30 @@ else:
                 time.sleep(0.1)
                 if not pid_image(pid):
                     return
+
+    def pid_started(pid):
+        """When a running process started (seconds since 1970), or None when that cannot be read: its start in clock
+        ticks after boot (/proc/<pid>/stat field 22) plus the boot time (/proc/stat btime)."""
+        try:
+            with open('/proc/%d/stat' % int(pid)) as f:
+                ticks = int(f.read().rsplit(')', 1)[1].split()[19])
+            with open('/proc/stat') as f:
+                boot = next(int(line.split()[1]) for line in f if line.startswith('btime '))
+            return boot + ticks / os.sysconf('SC_CLK_TCK')
+        except (OSError, ValueError, IndexError, StopIteration):
+            return None
+
+
+LOG_LIMIT = 64 << 20  # a log that only grows is moved to <name>.prev past this, at the start of what writes it
+
+
+def rotate_big(path, limit=LOG_LIMIT):
+    """A log past `limit` becomes <path>.prev (the one before it goes): the host's, the backend's and the manager's
+    logs were appended to for as long as a server package lived (30 Nov 2026), and a log written every day is never
+    90 days old for the cleanup that keeps the privacy promise."""
+    with contextlib.suppress(OSError):
+        if os.path.getsize(path) > limit:
+            os.replace(path, path + '.prev')
 
 
 def spawn(args, env=None, cwd=None, output=None):
@@ -1051,6 +1141,9 @@ class Manager:
         self.update = {'state': 'idle', 'latest': '', 'text': '', 'checked': 0, 'asset': '', 'progress': 0}
         self.quit = threading.Event()
         self.restart_after_quit = False
+        self.backend_restarts = []                   # when our backend was started again after it ended (watch)
+        self.closing = False                         # quitting: the watch starts nothing again (stop_for_quit)
+        rotate_big(os.path.join(LOGS, 'manager.log'))
         os.makedirs(LOGS, exist_ok=True)
         # Moderation: the lists (read again when they change), the log, the players seen (moderation methods below).
         bans = bans_module()
@@ -1128,6 +1221,15 @@ class Manager:
             self.sessions[session] = now + 12 * 3600
             return session
 
+    def trust_known(self):
+        """Whether the main backend last said this host is a trusted (promoted) one (TRUST_FILE)."""
+        if getattr(self, 'trust_seen', None) is None:
+            try:
+                self.trust_seen = json.loads(read_text(TRUST_FILE, '') or '{}').get('approved') is True
+            except (ValueError, AttributeError):
+                self.trust_seen = False
+        return self.trust_seen
+
     # ---- the servers
     def server_dir(self, n):
         return os.path.join(LOGS, 'server%d' % n)
@@ -1198,6 +1300,8 @@ class Manager:
                          '--network-bans', NETWORK_BANS_FILE,
                          # The shared bot data (server/botdata.py): the official servers' hand-offs and the merged set.
                          '--bot-data', os.path.join(DATA, 'botdata')]
+            for name in ('backend.log', 'backend.out'):
+                rotate_big(os.path.join(LOGS, name))
             self.backend = spawn(args, output=os.path.join(LOGS, 'backend.out'))
             self.backend_mode = mode
             self.note('the %s started (PID %d)' % ('main backend' if mode == 'official' else 'LAN backend', self.backend.pid))
@@ -1206,6 +1310,13 @@ class Manager:
     def commands(self, n):
         s = self.cfg['servers'][n - 1]
         maps = [m for m in s['maps'] if m in MAP_LEVEL] or ['wake']
+        # Reborn Operations: its rounds' times, dealt with the maps by the server's rotation (server_rotation.cpp).
+        # Coral Sea (Air Superiority; bots sit it out) is left out of its rounds unless the owner put it in, and the
+        # server never starts on it then.
+        reborn = s.get('event') == 'reborn_ops' and self.flags['night_ops']
+        skip_coral = reborn and not s.get('event_coral') and 'coral' in maps and any(m != 'coral' for m in maps)
+        if skip_coral and maps[0] == 'coral':
+            maps = maps[1:] + maps[:1]
         directory = self.server_dir(n)
         address = '127.0.0.%d' % (LOOPBACK_BASE + n)
         game = [game_exe(), '--game_data_root=' + os.path.join(DATA, 'game'),
@@ -1217,9 +1328,15 @@ class Manager:
                 '--bf_gm_max_players=%d' % s['max_players'],
                 # Each team's tickets: automatic (scaled to the size above), the map's own, or the owner's count.
                 '--bf_match_tickets=%d' % tickets_flag(s.get('tickets', 'auto'))]
+        if reborn:
+            game += ['--bf_rotation_times=' + ','.join(s.get('times') or ['night', 'dawn']),
+                     '--bf_rotation_style=' + s.get('rotation', 'deck')]
+            if skip_coral:
+                game.append('--bf_rotation_skip=coral')
         # Its bots, when it has any (none: the flag left out, so BF_SERVER_GAME_ARGS below may still give some).
         if s['bots']:
             game.append('--bf_bots=%d' % s['bots'])
+            game.append('--bf_bots_difficulty=%d' % s.get('bots_skill', 1))
         # The shared bot data: an official server hands what its bots learn to the shared set (its host sends it to
         # the main backend, which sends the merged set back); any server may start from it or not (the owner's choice).
         if self.flags['official']:
@@ -1237,12 +1354,16 @@ class Manager:
         # The game simulates at the rate set here: the server's own, else the manager's.
         tick = s.get('tick') or self.cfg['tick']
         game.append('--bf_tick_rate=%d' % tick)
-        # Frostbite's idle job threads look for work every 1 ms; woken at once by a job anyway, they look every 5 ms on
-        # a server (14 Nov 2026: an empty Linux server 30% of a core before this and the SDK's own wait fixes, 11%
-        # after; the tick's work the same under a live match).
-        game.append('--job_wait_floor_ms=5')
+        game.append('--bf_net_update_rate=%d' % self.cfg['update_rate'])  # updates a second each player gets
+        # Frostbite's idle job threads look for work every 1 ms; woken at once by a job anyway, they look every 20 ms on
+        # a server (14 Nov 2026: 5 ms, an empty Linux server 30% of a core before this and the SDK's own wait fixes, 11%
+        # after; 1 Dec 2026: 20 ms, their cost 0.43% of a core each -> 0.1%, the tick's work the same with 62 bots).
+        game.append('--job_wait_floor_ms=20')
         # More game flags for every server (tests and tuning): BF_SERVER_GAME_ARGS, separated by spaces.
-        game += os.environ.get('BF_SERVER_GAME_ARGS', '').split()
+        extra = os.environ.get('BF_SERVER_GAME_ARGS', '').split()
+        if extra:  # they come last and win over server.json's own (bots, size): said, so an owner can see why
+            self.note('server %d: BF_SERVER_GAME_ARGS adds %s (these win over server.json)' % (n, ' '.join(extra)))
+        game += extra
         backend = (BACKEND_BIND or '127.0.0.1') if self.own_backend() else self.cfg['backend']
         host = [sys.executable, '-I', os.path.join(HERE, 'gmhost.py'), '--backend', backend + ':18250',
                 '--listen', '0.0.0.0:%d' % s['port'], '--game-server', '%s:%d' % (address, GAME_PORT),
@@ -1263,10 +1384,9 @@ class Manager:
             host += ['--description', s['description'].replace('"', "'")]
         if not s['listed']:
             host.append('--unlisted')
-        if s['night'] and self.flags['night_ops']:
-            host.append('--night')
-        elif s.get('daybreak') and self.flags['night_ops']:  # the same package flag: a game with the events
-            host.append('--daybreak')
+        if reborn:  # (the package flag: a game with the events, every package since 0.4.8)
+            host += ['--event', 'reborn_ops', '--times', ','.join(s.get('times') or ['night', 'dawn']),
+                     '--event-file', os.path.join(directory, 'user', 'rotation_event.txt')]
         host += ['--time', str(s['time']), '--day-minutes', str(s['day_minutes']),
                  '--cloud-cover', str(s['cloud_cover'] / 100), '--cloud-rate', str(s['cloud_rate'] / 100),
                  '--weather', str(s['weather'] / 100), '--fog', str(s['fog'] / 100),
@@ -1276,6 +1396,8 @@ class Manager:
             host.append('--day-night')
         if s.get('weather_system'):  # D254
             host.append('--weather-system')
+        if s.get('custom_world') and not reborn:  # the host's own world: listed as Reborn Operations
+            host.append('--custom-world')
         if s['admins']:
             host += ['--admins', s['admins']]
         if self.flags['official']:
@@ -1289,10 +1411,13 @@ class Manager:
         # server has no reason to have, and a Windows server often has no audio device at all (the official machine:
         # none); v0.11 stops the game when no audio driver starts ("module 'rexapu' failed to init, no audio driver is
         # available"). A server plays nothing anyway: SDL's dummy driver, on every platform.
-        env.setdefault('SDL_AUDIO_DRIVER', 'dummy')
+        # Set, not defaulted (30 Nov 2026): a manager started from a desktop session or Steam inherits that session's
+        # SDL_VIDEODRIVER (x11, wayland) or audio driver, and a server that then looks for a display or a sound card it
+        # has no use for fails to start, again and again.
+        env['SDL_AUDIO_DRIVER'] = 'dummy'
         if not WINDOWS:  # no display on a server: SDL's offscreen video driver; the program's own libraries first
-            env.setdefault('SDL_VIDEO_DRIVER', 'offscreen')
-            env.setdefault('SDL_VIDEODRIVER', 'offscreen')
+            env['SDL_VIDEO_DRIVER'] = 'offscreen'
+            env['SDL_VIDEODRIVER'] = 'offscreen'
             env['LD_LIBRARY_PATH'] = os.pathsep.join(x for x in (os.path.dirname(game_exe()), env.get('LD_LIBRARY_PATH')) if x)
         return game, host, env, directory
 
@@ -1308,15 +1433,30 @@ class Manager:
             self.ensure_backend()
             game, host, env, directory = self.commands(n)
             os.makedirs(os.path.join(directory, 'user'), exist_ok=True)
+            # (Reborn Operations' rotation_event.txt too: the new run writes its own first round; its deck stays.)
             for old in (os.path.join(directory, 'user', 'current_map.txt'), os.path.join(directory, 'status.json'),
-                        os.path.join(directory, 'broadcast.json')):
+                        os.path.join(directory, 'broadcast.json'), os.path.join(directory, 'user', 'rotation_event.txt')):
                 with contextlib.suppress(OSError):
                     os.remove(old)
             # The last run's log and error output kept for one more start (14 Nov 2026: a crash of the US server left
             # nothing behind, its log written over by the restart and its error output thrown away).
+            # A start after the server's process ended by itself (a crash, the tick watchdog) also keeps that run's two
+            # files under its time, the last 3 such (30 Nov 2026: a server crashing three times in a row kept only the
+            # last crash's; on Linux with core files off game.out holds the only stack).
+            if why == 'started again':
+                stamp = time.strftime('%Y%m%d-%H%M%S')
+                for name in ('server.log', 'game.out'):
+                    with contextlib.suppress(OSError):
+                        shutil.copyfile(os.path.join(directory, name), os.path.join(directory, '%s.ended-%s' % (name, stamp)))
+                    with contextlib.suppress(OSError):
+                        kept = sorted(f for f in os.listdir(directory) if f.startswith(name + '.ended-'))
+                        for old in kept[:-3]:
+                            os.remove(os.path.join(directory, old))
             for name in ('server.log', 'game.out'):
                 with contextlib.suppress(OSError):
                     os.replace(os.path.join(directory, name), os.path.join(directory, name + '.prev'))
+            for name in ('host.log', 'host.out'):
+                rotate_big(os.path.join(directory, name))
             state = self.run.setdefault(n, {'restarts': [], 'wait_until': 0})
             state['game'] = spawn(game, env=env, cwd=os.path.dirname(game_exe()), output=os.path.join(directory, 'game.out'))
             state['host'] = spawn(host, output=os.path.join(directory, 'host.out'))
@@ -1367,6 +1507,28 @@ class Manager:
                 self.backend = None
                 self.note('the backend stopped')
 
+    def stop_for_quit(self):
+        """The manager closing (Quit on its page, Ctrl+C, Stop servers.bat, systemd's stop on a restart or a reboot):
+        every server stops, but the ones that were running stay wanted, so the manager's next start brings them back
+        (30 Nov 2026: stop_all forgot them, so after `systemctl restart` or a reboot no server came back)."""
+        self.closing = True  # the watch starts nothing again from now on (its servers stop here, still wanted)
+        wanted = self.running_servers()
+        with self.lock:  # whether anything is still running (the page's quit and the closing both come here)
+            alive = any(st.get(k) and st[k].poll() is None for st in self.run.values() for k in ('game', 'host'))
+        for n in list(self.run):
+            self.stop_server(n, keep_wanted=True)
+        with self.lock:
+            if self.backend:
+                stop_process(self.backend)
+                self.backend = None
+                self.note('the backend stopped')
+        with contextlib.suppress(OSError):
+            write_atomic(os.path.join(LOGS, 'wanted.json'), json.dumps(wanted))
+        if wanted and alive:
+            self.note('%s %s stopped; %s again with the manager' % (
+                'server' if len(wanted) == 1 else 'servers', ', '.join(str(n) for n in wanted),
+                'it starts' if len(wanted) == 1 else 'they start'))
+
     def save_wanted(self):
         """Which servers were running, for the next start of the manager (and after an update)."""
         with self.lock:
@@ -1383,13 +1545,26 @@ class Manager:
             pids = os.path.join(LOGS, name, 'pids.txt')
             if not name.startswith('server') or not os.path.exists(pids):
                 continue
+            try:
+                written = os.path.getmtime(pids)
+            except OSError:
+                continue
             for text in read_text(pids).split():
-                if not text.isdigit():
+                if not text.isdigit() or int(text) == os.getpid():
                     continue
                 image = pid_image(int(text)).lower()
-                if 'bf1943' in image or 'python' in image:
-                    kill_pid(int(text))
-                    self.note('stopped a leftover of %s (PID %s)' % (name, text))
+                if not ('bf1943' in image or 'python' in image):
+                    continue
+                # 30 Nov 2026: after a restart of the machine (or a long while) the number may be another program's
+                # now: Windows and Linux give numbers out again. A leftover was started before its pids.txt was written;
+                # a process that started later is not ours, whatever its name (another Python, a player's own game).
+                started = pid_started(int(text))
+                if started is None or started > written + 5:
+                    self.note('PID %s of %s is another program now (started after the list was written): left alone' %
+                              (text, name))
+                    continue
+                kill_pid(int(text))
+                self.note('stopped a leftover of %s (PID %s)' % (name, text))
             with contextlib.suppress(OSError):
                 os.remove(pids)
 
@@ -1453,7 +1628,7 @@ class Manager:
         out = {'n': n, 'name': s['name'], 'port': s['port'], 'wanted': bool(state.get('wanted')), 'state': 'stopped',
                'players': 0, 'names': [], 'map': '', 'next_map': '', 'why': state.get('why', ''), 'reachable': None,
                'reachable_local': None, 'address': '', 'since': state.get('since', 0), 'listed': s['listed'],
-               'official': False, 'hidden': ''}
+               'official': False, 'hidden': '', 'trusted': False, 'trust_approved': False, 'trust_why': ''}
         if state.get('wanted') and not (game_up and host_up):
             wait = state.get('wait_until', 0) - time.time()
             out['state'] = 'waiting' if wait > 0 else 'restarting'
@@ -1472,6 +1647,15 @@ class Manager:
         for key in ('players', 'map', 'next_map', 'reachable', 'reachable_local', 'address', 'official', 'hidden'):
             if key in status:
                 out[key] = status[key]
+        # A Trusted Community Server (1 Dec 2026): what the main backend told the host (gmhost.py "trust"). The
+        # approval is the host's (its host key), so it is kept for the page while the servers are stopped too.
+        if 'trust_approved' in status and out['state'] == 'running':
+            out['trust_approved'] = status['trust_approved'] is True
+            out['trusted'] = status.get('trusted') is True
+            out['trust_why'] = str(status.get('trust_why', ''))[:160]
+            if out['trust_approved'] != self.trust_known():
+                self.trust_seen = out['trust_approved']
+                write_atomic(TRUST_FILE, json.dumps({'approved': out['trust_approved'], 'at': int(time.time())}) + '\n')
         if isinstance(status.get('names'), list):
             out['names'] = [str(x)[:32] for x in status['names']][:64]
         if isinstance(status.get('roster'), list):  # moderation: each player's id, address and account (gmhost.py)
@@ -1494,7 +1678,7 @@ class Manager:
                 for n in numbers:
                     with self.lock:
                         state = self.run.get(n)
-                        if not state or not state.get('wanted') or n > len(self.cfg['servers']):
+                        if not state or not state.get('wanted') or n > len(self.cfg['servers']) or self.closing:
                             continue
                         gone = [k for k in ('game', 'host') if not state.get(k) or state[k].poll() is not None]
                         if not gone or time.time() < state.get('wait_until', 0):
@@ -1514,11 +1698,18 @@ class Manager:
                     except RuntimeError as e:
                         self.note('server %d could not be started again: %s' % (n, e))
                 with self.lock:
-                    backend_gone = self.backend and self.backend.poll() is not None
+                    backend_gone = self.backend and self.backend.poll() is not None and not self.closing
                 if backend_gone:
-                    self.note('the backend ended; starting it again')
-                    with contextlib.suppress(RuntimeError):
-                        self.ensure_backend()
+                    # At once three times in ten minutes, then once a minute (30 Nov 2026: a backend that ended at its
+                    # start, its port taken, was started again every 2 s with a line each time, for good).
+                    now = time.time()
+                    recent = [t for t in self.backend_restarts if t > now - 600]
+                    if len(recent) < 3 or now - recent[-1] >= 60:
+                        self.backend_restarts = recent + [now]
+                        self.note('the backend ended; starting it again' + (
+                            ' (%d times in 10 minutes: once a minute now)' % (len(recent) + 1) if len(recent) >= 2 else ''))
+                        with contextlib.suppress(RuntimeError):
+                            self.ensure_backend()
                 self.tick_countdowns()
                 with contextlib.suppress(Exception):
                     self.note_seen()
@@ -1819,7 +2010,7 @@ class Manager:
             with contextlib.suppress(OSError):
                 write_atomic(os.path.join(LOGS, 'wanted.json'), json.dumps(wanted))
             target = update_target()
-            count = install_package(path, target)
+            count = install_package(path, target, self.note)
             self.note('update: %d files of version %s in %s' % (count, self.update.get('latest', ''), target))
             self.update.update(state='restarting', text='Starting again on version %s' % self.update.get('latest', ''))
             self.restart_after_quit = True
@@ -1856,7 +2047,7 @@ class Manager:
 
     def update_loop(self):
         """With auto update on: the feed looked at ten minutes after the start and every half hour."""
-        wait = 600 if self.version != 'dev' else 10 ** 9
+        wait = 600 if self.version != 'dev' else 10 ** 6  # (10 ** 9 is past Windows' longest wait: the thread died)
         with contextlib.suppress(ValueError):  # a test's first look, in seconds
             wait = float(os.environ.get('BF_SERVER_UPDATE_FIRST') or wait)
         while not self.quit.wait(wait):
@@ -2206,6 +2397,7 @@ class Manager:
             return {
                 'version': self.version, 'platform': 'windows' if WINDOWS else 'linux', 'official': self.flags['official'],
                 'night_ops': self.flags['night_ops'], 'config': cfg, 'servers': servers,
+                'trust_approved': self.trust_known(),  # a Trusted Community Server's host (server_status)
                 'backend': {'mode': self.own_backend(), 'running': backend_up},
                 'game_installed': game_installed(), 'install': dict(self.install),
                 'update': {k: v for k, v in self.update.items() if k not in ('url', 'sums', 'file')},
@@ -2232,7 +2424,7 @@ class Manager:
         its maps, the region, the mode) applies when it is started again: the page says so."""
         with self.lock:
             merged = dict(self.cfg)
-            for key in ('servers', 'region', 'tick', 'lan_only', 'public_address', 'upnp', 'auto_update',
+            for key in ('servers', 'region', 'tick', 'update_rate', 'lan_only', 'public_address', 'upnp', 'auto_update',
                         'update_warning_minutes', 'start_servers', 'version_gate', 'required_version', 'web_remote',
                         'public_page', 'shared_bot_data'):
                 if key in new:
@@ -2272,13 +2464,20 @@ def merge_package_flags(new_path, old_path):
             f.write(json.dumps(merged, separators=(',', ':')))
 
 
-def install_package(archive, target):
+def install_package(archive, target, note=None):
     """A release's server package (a zip, or a tar.gz) over the program in `target`. The host's own things are never
     touched: server.json, official.key, the game, the logs, the updates. A file in use on Windows (the running
     Python's) is moved aside first."""
     keep_names = {'server.json', 'official.key', 'package.json'}
     keep_folders = {'game', 'logs', 'updates', 'program'}
     os.makedirs(target, exist_ok=True)
+    # An update into the data folder's "program" (a package folder the manager cannot write, an AppImage) starts from
+    # the running package's package.json, so the host's own flags go with it (30 Nov 2026: the first such update wrote
+    # {"night_ops":true} alone there, and after the hand-over an official server was a community one, the main machine
+    # without its backend).
+    own_flags, new_flags = os.path.join(ROOT, 'package.json'), os.path.join(target, 'package.json')
+    if os.path.abspath(target) != os.path.abspath(ROOT) and os.path.exists(own_flags) and not os.path.exists(new_flags):
+        shutil.copyfile(own_flags, new_flags)
     work = os.path.join(target, '.update-%d' % os.getpid())
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -2303,6 +2502,7 @@ def install_package(archive, target):
             top = os.path.join(work, entries[0])  # a package with its one folder at the top
         if not os.path.exists(os.path.join(top, 'server', 'manager.py')):
             raise RuntimeError('This is not a server package (no server/manager.py in it).')
+        new_files = program_files(top)  # before the files are moved out of it below
         count = 0
         for folder, folders, files in os.walk(top):
             relative = os.path.relpath(folder, top)
@@ -2330,6 +2530,10 @@ def install_package(archive, target):
                     os.replace(source, destination)
                 count += 1
         remove_retired_files(target)
+        dropped = remove_dropped_files(new_files, target)
+        if dropped and note:
+            note('update: %d program files the new package no longer has removed (%s)' % (
+                len(dropped), ', '.join(dropped[:8]) + (' ...' if len(dropped) > 8 else '')))
         return count
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -2341,6 +2545,41 @@ def install_package(archive, target):
 # the same ones out of the build digest.
 RETIRED_PROGRAM_FILES = ('bin/rexruntime.dll', 'bin/rexgpu-bfnative.dll', 'bin/librexruntime.so',
                          'bin/librexgpu-bfnative.so', 'bin/amd_fidelityfx_vk.dll')
+
+
+PROGRAM_FOLDERS = ('bin', 'server', 'python')  # the build check's (gmhost.py BUILD_FOLDERS)
+KEPT_PROGRAM_FILE = re.compile(r'^(core|vgcore)(\.[0-9]+)?$|\.(pyc|pyo|old)$')  # caches, set aside, crash cores
+
+
+def program_files(root):
+    """The program files (bin, server, python) under root, relative, without caches, set aside files and crash cores."""
+    out = set()
+    for sub in PROGRAM_FOLDERS:
+        for base, dirs, names in os.walk(os.path.join(root, sub)):
+            dirs[:] = [d for d in dirs if d != '__pycache__']
+            out.update(os.path.relpath(os.path.join(base, n), root).replace(os.sep, '/') for n in names
+                       if not KEPT_PROGRAM_FILE.search(n))
+    return out
+
+
+def remove_dropped_files(new, target):
+    """The program files (bin, server, python) in `target` that the new package (its program_files, `new`) does not have:
+    removed, or set aside as .old when in use (Windows), which a later start removes. 30 Nov 2026: an update only ever
+    removed the hand kept RETIRED_PROGRAM_FILES, so any other file a release dropped stayed, changed the build check's
+    digest, and the main backend hid the server (27 Nov: every community server updated from 0.4.8 to 0.4.8.2). Python's
+    caches and crash cores are left. Returns the paths removed."""
+    if not any(rel.startswith('server/') for rel in new):
+        return []  # not a whole package: nothing removed
+    gone = []
+    for rel in sorted(program_files(target) - new):
+        path = os.path.join(target, *rel.split('/'))
+        try:
+            os.remove(path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.replace(path, path + '.old')
+        gone.append(rel)
+    return gone
 
 
 def remove_retired_files(root):
@@ -2680,7 +2919,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == '/api/quit':
             m.keep_servers = bool(data.get('keep_servers'))
             if not data.get('keep_servers'):
-                threading.Thread(target=m.stop_all, daemon=True).start()
+                threading.Thread(target=m.stop_for_quit, daemon=True).start()
             m.note('the manager is closing%s' % (' (the servers keep running until this machine restarts)' if data.get('keep_servers') else ''))
             threading.Timer(0.5, m.quit.set).start()
         else:
@@ -2733,7 +2972,9 @@ def open_firewall(m):
     script = os.path.join(ROOT, 'open_firewall.ps1')
     if not os.path.exists(script):
         raise RuntimeError('open_firewall.ps1 is not in the package.')
-    subprocess.Popen(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script],
+    # Every port this manager's servers and pages use (the script opens the usual ones anyway, and these beside them).
+    ports = ','.join('%s:%d' % (proto, port) for port, proto in m.wanted_ports())
+    subprocess.Popen(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Ports', ports],
                      creationflags=0x08000000)
     m.note('Windows Firewall: asked to open the servers\' ports')
 
@@ -2999,17 +3240,34 @@ def run(args):
     m = Manager()
     port = args.port or m.cfg['web_port']
     Handler.manager = m
-    try:
-        server = Server(('0.0.0.0' if m.cfg['web_remote'] and m.cfg['web_password'] else '127.0.0.1', port), Handler)
-    except OSError as e:
-        print('The manager\'s page could not be opened on port %d (%s). Another program may use it: pass --port.' % (port, e))
-        return 1
+    # Started by an update (BF_SERVER_AFTER_UPDATE), the old manager may hold the port a moment longer: tried again for
+    # up to 10 s (30 Nov 2026: on Windows, with no address reuse, a lost race left the host with no manager at all).
+    tries = 20 if os.environ.get('BF_SERVER_AFTER_UPDATE') else 1
+    for attempt in range(tries):
+        try:
+            server = Server(('0.0.0.0' if m.cfg['web_remote'] and m.cfg['web_password'] else '127.0.0.1', port), Handler)
+            break
+        except OSError as e:
+            if attempt + 1 < tries:
+                time.sleep(0.5)
+                continue
+            print('The manager\'s page could not be opened on port %d (%s). Another program may use it: pass --port.' % (port, e))
+            return 1
     write_atomic(STATE, json.dumps({'pid': os.getpid(), 'port': port, 'token': m.token}), mode=0o600)
     m.note('manager %s started: http://127.0.0.1:%d/ (data in %s)' % (m.version, port, DATA))
     m.clear_leftovers()
     remove_update_leftovers(m.note)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=m.watch, daemon=True).start()
+    if not WINDOWS:
+        # A kill or a closed terminal (SIGTERM, SIGHUP) closes the manager as its quit does (30 Nov 2026: outside systemd,
+        # whose stop runs "quit" first, the manager ended at once, its servers left running in their own sessions and
+        # wanted.json not written). Ctrl+C stays KeyboardInterrupt.
+        def closing(signum, _frame):
+            m.note('the manager is closing (signal %d)' % signum)
+            m.quit.set()
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, closing)
     m.public_page()  # the public stats page, when it is on
     threading.Thread(target=m.update_loop, daemon=True).start()
     # The servers that were running come back: at a start with "start the servers with the manager" on, and always
@@ -3041,7 +3299,7 @@ def run(args):
     m.quit.set()
     restart = m.restart_after_quit
     if not restart:
-        m.stop_all()
+        m.stop_for_quit()  # the running servers stay wanted: the next start brings them back
     # The router's forwards (UPnP) go with the manager, unless servers are really left running (quit --keep-servers;
     # 16 Nov 2026: the stop_all above still stops them, so today they always go).
     with m.lock:
@@ -3051,6 +3309,7 @@ def run(args):
     else:
         m.close_ports('an update restarts the manager' if restart else 'the manager closed')
     server.shutdown()
+    server.server_close()  # the page's port free before an update starts the new manager on it
     m.close_local_page()
     with contextlib.suppress(OSError):
         os.remove(STATE)
@@ -3225,6 +3484,8 @@ def main():
                 k = str(r.get('key', '')).lower()
                 now = live.get(k, [])
                 state = ('; now: ' + ', '.join('%s (%s)' % (h['name'], 'shown as trusted' if h.get('promoted') else
+                                                            'trusted, paused: %s' % (h.get('preset_why') or 'no preset')
+                                                            if h.get('trust_paused') else
                                                             h.get('hidden') or 'not listed') for h in now)) if now \
                     else '; not registered now'
                 print('%s  since %s  %s%s' % (k, r.get('since', '?'), r.get('note', ''), state))
@@ -3237,7 +3498,9 @@ def main():
                 print('%-64s  game %-4s %-32s %s:%s  v%s  %d/%d  %s' % (
                     h.get('host_key') or '(no host key: an older package)', h.get('gid'), h.get('name', '')[:32],
                     h.get('from'), h.get('port'), h.get('version') or '?', h.get('players', 0), h.get('max_players', 0),
-                    'PROMOTED' if h.get('promoted') else 'promoted, not shown: %s' % (h.get('hidden') or 'not listed')
+                    'PROMOTED' if h.get('promoted') else 'promoted, paused (a normal community server): %s' % (
+                        h.get('preset_why') or 'no preset') if h.get('trust_paused') else
+                    'promoted, not shown: %s' % (h.get('hidden') or 'not listed')
                     if h.get('promoted_key') else 'hidden: %s' % h['hidden'] if h.get('hidden') else
                     'listed' if h.get('listed') else 'not listed'))
             return 0
@@ -3316,6 +3579,13 @@ def main():
             return 0
     except RuntimeError as e:
         print(str(e))
+        return 1
+    except PermissionError as e:
+        # 30 Nov 2026: a Linux service's first start with a data folder its user cannot write in ended in a traceback,
+        # again every 10 s; what to do is said instead.
+        print('The manager cannot write in its data folder %s (%s). Give that folder to the user the manager runs as%s.'
+              % (DATA, e, '' if WINDOWS else ', as root for example: install -d -o bf1943 -g bf1943 %s (the user and '
+                 'paths of bf1943-reborn-server.service)' % DATA))
         return 1
     return 0
 

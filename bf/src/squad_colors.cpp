@@ -38,6 +38,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cstdio>
+
+#include <sys/mman.h>  // mincore
+#include <unistd.h>
 #endif
 
 #include <rex/cvar.h>
@@ -81,12 +86,10 @@ void StoreF(uint8_t* base, uint32_t a, float f) {
 // used here before, took up to 100 us in the game's large committed regions, for every marker and every team mate
 // every frame: 12 FPS at the start of a round with bots, the user, 20 Nov 2026).
 bool Mapped(const uint8_t* base, uint32_t address, uint32_t size) {
-#if defined(_WIN32)
+  // Linux too (ally-0486, 30 Nov 2026): dev::GuestReadable reads through process_vm_readv there; this returned false
+  // on Linux since 19 Nov (written a day before the Linux read existed), so map icons and the smooth squad markers
+  // never took the chosen colour for a Linux player.
   return address >= 0x10000 && bf1943::dev::GuestReadable(base, address, size);
-#else
-  (void)base, (void)address, (void)size;
-  return false;
-#endif
 }
 
 // The colours replaced: the squad's light blue and the player's olive, as the game's floats (big endian words).
@@ -178,13 +181,38 @@ int Find(const uint8_t* base, uint32_t a, const Known& k) {
 // Every copy of the squad's and the player's colours in guest memory (the original's, or a choice's from before in
 // this run), made the chosen one's.
 void Scan(uint8_t* base, int target, uint32_t used) {
-#if defined(_WIN32)
   const auto t0 = std::chrono::steady_clock::now();
   const Known known = KnownColours(target, used);
   uint32_t squad_to[3], player_to[3];
   Words(target, false, squad_to), Words(target, true, player_to);
   const uint32_t flash_to = kColours[target].flash;
   int squad = 0, player = 0, flash = 0;
+  // One writable range of guest memory [start, end): every copy of a known colour in it made the chosen one's.
+  auto scan_range = [&](uint64_t start, uint64_t end) {
+    for (uint64_t p = start; p + 12 <= end; p += 4) {
+      const uint32_t at = uint32_t(p);
+      // The Flash HUD's own copies (run hud_names3): its text fields' colour 0xFF82A9DF (alpha, red, green, blue;
+      // the squad list's names) and its scripts' value 0x0082A9DF (the colour the HUD's script gives the list).
+      // A choice's own as the same two words, its alpha 0xFF or 0x00.
+      if (const uint32_t v = Load32(base, at); (v >> 24) == 0xFF || (v >> 24) == 0x00) {
+        bool hit = false;
+        for (int i = 0; i < known.flashes && !hit; ++i) hit = (v & 0xFFFFFFu) == known.flash[i];
+        if (hit) {
+          const uint32_t nv = (v & 0xFF000000u) | flash_to;
+          uint8_t* q = base + at;
+          q[0] = uint8_t(nv >> 24), q[1] = uint8_t(nv >> 16), q[2] = uint8_t(nv >> 8), q[3] = uint8_t(nv);
+          ++flash;
+          continue;
+        }
+      }
+      const int which = Find(base, at, known);
+      if (which < 0) continue;
+      const bool pl = known.player[which];
+      StoreWords(base, at, pl ? player_to : squad_to);
+      ++(pl ? player : squad);
+    }
+  };
+#if defined(_WIN32)
   for (uint64_t a = 0x00010000; a < 0x100000000ull;) {
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(base + a, &mbi, sizeof(mbi))) break;
@@ -193,37 +221,59 @@ void Scan(uint8_t* base, int target, uint32_t used) {
     const bool image = start >= 0x80000000ull && start < 0xA0000000ull;
     const bool writable = mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY);
     if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && writable && !image)
-      for (uint64_t p = start; p + 12 <= end; p += 4) {
-        const uint32_t at = uint32_t(p);
-        // The Flash HUD's own copies (run hud_names3): its text fields' colour 0xFF82A9DF (alpha, red, green, blue;
-        // the squad list's names) and its scripts' value 0x0082A9DF (the colour the HUD's script gives the list).
-        // A choice's own as the same two words, its alpha 0xFF or 0x00.
-        if (const uint32_t v = Load32(base, at); (v >> 24) == 0xFF || (v >> 24) == 0x00) {
-          bool hit = false;
-          for (int i = 0; i < known.flashes && !hit; ++i) hit = (v & 0xFFFFFFu) == known.flash[i];
-          if (hit) {
-            const uint32_t nv = (v & 0xFF000000u) | flash_to;
-            uint8_t* q = base + at;
-            q[0] = uint8_t(nv >> 24), q[1] = uint8_t(nv >> 16), q[2] = uint8_t(nv >> 8), q[3] = uint8_t(nv);
-            ++flash;
-            continue;
-          }
-        }
-        const int which = Find(base, at, known);
-        if (which < 0) continue;
-        const bool pl = known.player[which];
-        StoreWords(base, at, pl ? player_to : squad_to);
-        ++(pl ? player : squad);
-      }
+      scan_range(start, end);
     if (end <= a) break;
     a = end;
   }
+#else
+  // Linux (ally-0486): the process's mappings (/proc/self/maps) inside the guest's 4 GB, read and write, outside the
+  // image; the same ranges VirtualQuery gives on Windows (pages held read-only for the renderer's write watch are
+  // left out on both).
+  // Only pages already in memory are read (mincore): a page the game never touched holds no colour, and reading it
+  // would make the kernel give it memory (the guest's memory is a shared mapping): the first version read every
+  // mapped page, took 10 s and 1.9 GB of the ROG Ally's memory (run a_new_1). The physical memory's 0xC0000000 and
+  // 0xE0000000 views are the same pages as 0xA0000000's, so only that one is read.
+  const long page = std::max(4096L, sysconf(_SC_PAGESIZE));
+  std::vector<unsigned char> resident;
+  auto scan_resident = [&](uint64_t start, uint64_t end) {
+    start = (start + uint64_t(page) - 1) & ~uint64_t(page - 1);
+    for (uint64_t chunk = start; chunk < end;) {
+      const uint64_t chunk_end = std::min<uint64_t>(end, chunk + (64ull << 20));
+      const size_t pages = size_t((chunk_end - chunk + uint64_t(page) - 1) / uint64_t(page));
+      resident.assign(pages, 0);
+      if (mincore(base + chunk, size_t(chunk_end - chunk), resident.data()) == 0) {
+        for (size_t i = 0; i < pages;) {
+          if (!(resident[i] & 1)) {
+            ++i;
+            continue;
+          }
+          size_t j = i;
+          while (j < pages && (resident[j] & 1)) ++j;
+          scan_range(chunk + uint64_t(i) * uint64_t(page), std::min<uint64_t>(chunk_end, chunk + uint64_t(j) * uint64_t(page)));
+          i = j;
+        }
+      }
+      chunk = chunk_end;
+    }
+  };
+  if (FILE* maps = std::fopen("/proc/self/maps", "r")) {
+    const uint64_t lo = uint64_t(reinterpret_cast<uintptr_t>(base)), hi = lo + 0x100000000ull;
+    char line[512];
+    while (std::fgets(line, sizeof(line), maps)) {
+      unsigned long long from = 0, to = 0;
+      char perms[8] = {};
+      if (std::sscanf(line, "%llx-%llx %7s", &from, &to, perms) != 3 || perms[0] != 'r' || perms[1] != 'w') continue;
+      if (to <= lo || from >= hi) continue;
+      const uint64_t start = std::max<uint64_t>(from, lo + 0x00010000) - lo, end = std::min<uint64_t>(to, hi) - lo;
+      if (end <= start || (start >= 0x80000000ull && start < 0xA0000000ull) || start >= 0xC0000000ull) continue;
+      scan_resident(start, std::min<uint64_t>(end, 0xC0000000ull));
+    }
+    std::fclose(maps);
+  }
+#endif
   REXLOG_INFO("BF HUD: the squad's colour made {} in {} places and {} of the Flash HUD's, the player's in {}, in {:.0f} ms",
               kColours[target].value, squad, flash, player,
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-#else
-  (void)base, (void)target, (void)used;
-#endif
 }
 
 // A client player's soldier's feet as they are now (its soldier at +0x138, its vtable 0x82007518, its feet at +0x3D0;

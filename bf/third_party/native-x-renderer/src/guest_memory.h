@@ -141,6 +141,7 @@ class GuestMemory final : public rex::graphics::SharedMemory {
 
   // Once a frame (DrawPath::EndFrame): the frames count the writes of pages rewritten every frame (D97).
   void EndFrame();
+  void CheckMirror();  // NXR_MIRROR_CHECK (a diagnosis aid)
   // Pages left unwatched now, and bytes of them compared since the last call (D97, D110).
   uint32_t unwatched_pages() const { return unwatched_pages_; }
   uint64_t TakeUnwatchedHashedBytes() {

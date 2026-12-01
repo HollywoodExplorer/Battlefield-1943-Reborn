@@ -61,7 +61,7 @@ struct GammaRamp {
   uint64_t version; /**< Changes whenever the guest writes either of them. */
 };
 
-inline constexpr uint32_t kHooksVersion = 2;
+inline constexpr uint32_t kHooksVersion = 3;
 
 /** The table the bfnative driver module exports. Every call is safe from any thread. */
 struct Hooks {
@@ -93,6 +93,13 @@ struct Hooks {
    * title's memory there (its SharedMemory's and PrimitiveProcessor's listeners). On the detaching thread. (Version 2.)
    */
   bool (*SetDetachObserver)(DetachObserver observer, void* user);
+  /**
+   * A count of the guest visible signals the command processor wrote (fences, write-backs, interrupts), raised after
+   * each write, and a wait until it is no longer `seen` (true) or `timeout_us` passed (false): a guest thread that polls
+   * a fence can sleep until the next signal instead of spinning. (Version 3, perf-0486.)
+   */
+  uint32_t (*GetSignalSequence)();
+  bool (*WaitForSignal)(uint32_t seen, uint32_t timeout_us);
 };
 
 using GetHooksFn = const Hooks* (*)();

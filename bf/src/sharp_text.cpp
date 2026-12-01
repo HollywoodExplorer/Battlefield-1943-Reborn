@@ -373,7 +373,16 @@ bool UpscaleImage(uint32_t width, uint32_t height, uint32_t format, bool tiled, 
 }  // namespace
 
 // From the pad hook (auto_join.cpp): the option into NativeXRenderer (drawn at once).
-void SharpTextTick() { native_x_renderer::SetUpscaledTextures(std::string(REXCVAR_GET(bf_hud_scale)) == "high"); }
+void SharpTextTick() {
+  const bool high = std::string(REXCVAR_GET(bf_hud_scale)) == "high";
+  native_x_renderer::SetUpscaledTextures(high);
+  // win-0486 (30 Nov 2026): the copies are made only while they are drawn (NativeXRenderer's
+  // native_x_renderer_upscale_when_shown): turned on, the patcher's atlases are offered again to get theirs (the
+  // fonts and pictures get theirs at their next draw).
+  static bool was_high = high;
+  if (high && !was_high) native_x_renderer::RepatchTextures("the HUD scale");
+  was_high = high;
+}
 
 void InstallSharpText(const std::filesystem::path& game_dir) {
   SharpTextTick();

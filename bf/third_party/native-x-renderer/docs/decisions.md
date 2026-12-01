@@ -7698,3 +7698,79 @@ Type 100 aimed in with its smoke at the receiver's sides and its top clear (the 
 changeteam); the Thompson aimed in as at the hip, its cloud behind its receiver from that view; the Garand's draws the
 weapon's all the way in (py up to 11.4, none out of range, its wet copy drawn with NXR_WET_TINT=99). The Garand's
 wetness was forced on for the check, not seen in real rain.
+
+## D256 — A vertex with no real position: its triangles clipped away, as NVIDIA drops them (2026-11-30, Claude for Battlefield 1943 Reborn)
+
+**Why:** a player's report relayed by TekRantGaming, 30 Nov 2026: black "GPU artifacting" at the horizon stretching
+across the screen, since 0.4.8.1. His photo is of the ROG Ally on a TV: Wake Island at Daybreak, first person on the
+spawn ship, two black screen-aligned rectangles over the sky and the far sea, one corner exactly on the crosshair, the
+davits and the rail drawn over them.
+
+**Found** (side session horizon-0486; the runs' folders F:\horizon-0486\runs\ahz_*, notes in the shared side-session
+notes, horizon-band-0486.md):
+- Only on AMD: the Ally (Z1 Extreme, RADV), the Linux build and the Windows build under Proton alike, with a match
+  hosted from the game (Daybreak, 23 bots). Never on this RTX 4070 Ti, not even GPU-bound at 4800x2700. About one Ally
+  run in three shows it, then on every lap of the free camera; the others never.
+- NXR_STAGE_DUMP (new): the rectangles are in the scene's colour before the renderer's own sky, flat (4,5,4, alpha
+  255) where the game's clear (76,76,76, alpha 0) should be, with depth that keeps the sky and the later sea out; so
+  the game's draws, not the sky, clouds, fog, AO/GI, night or post passes. NXR_CLEAR_LOG (new): no partial clears.
+- In-run A/B (a switch flipped every second within one match; run-to-run spread is too large for anything else):
+  leaving out the draws whose vertex shader indexes its constants by register (skinned models) took the band from
+  60 frames of 1312 to 0 of 1320 (run ahz_dyn2). A clip plane just in front of the eye changed nothing (37 against 36,
+  ahz_eye2). Screen-aligned slabs from a mesh are vertices projected to the far edges; a corner on the screen's middle is
+  a vertex AMD's rasterizer took as (0, 0): a position that is not a number. NVIDIA's rasterizer drops a triangle with
+  such a vertex (its known behaviour; not seen side by side here: in this PC's runs the test soldier was never next to
+  the camera), AMD's draws it.
+
+**What:**
+- SpirvShaderTranslator `Modification::vertex::nan_clip`: at the end of the vertex shader a position with a component
+  not a number, infinite or beyond 1e20 becomes (0, 0, 0, 1), and one more clip distance, 1 for other vertices and
+  -1e6 for that one, clips its triangles down to their good edge (nothing of them is drawn); a triangle of only such
+  vertices is clipped whole. Points and rectangle lists keep their own paths (no change).
+- DrawPath sets it on every other draw where the device has clip distances (ClipDistanceSupported); diligent_patches/
+  0013 enables shaderClipDistance where the device has it (every desktop GPU). NXR_NAN_CLIP=0 turns it off;
+  NXR_AB_NAN_CLIP=1 turns it off in every other period of NXR_AB_PERIOD frames (default 60), for an in-run A/B.
+
+**Tested** (dev builds of this change; the Ally with TekRantGaming's own settings file, a hosted Daybreak match with 23
+bots, the bench free camera at deck height, one frame in six dumped and scanned for dark in the sky):
+- In-run A/B on the Ally: with the clip 0 band frames of 1308 and of 1331, without it 80 of 1310 and 53 of 1340 (runs
+  ahz_nan1, ahz_nan3; two other runs showed no band either way).
+- This PC (NVIDIA): consecutive frames across an on/off switch differ no more than others (Daybreak 3.52 against 3.46,
+  Night Ops 1.90 against 1.91, of 255, the camera moving): nothing NVIDIA shows changes; the sky, sun, sea and Night
+  Ops' night look as before.
+- Final build (4ade9e4f + the diagnosis aids, b7a607c7): three more Ally A/B runs, with the clip 0 of 1330, 0 of 1328,
+  0 of 1330, without it 71 of 1331, 50 of 1322, 181 of 1334. All five runs that showed the band: with the clip 0 of
+  6627 frames, without it 435 of 6637 (an off-by-one of the analysis first put the 4 frames drawn just before a switch in
+  the wrong phase: checked, all fix-off). Three quiet runs had none either way.
+- First person at the spawn's davits facing the sunrise (the player's photo), the fix on, 5 minutes: no band (run
+  ahz_ffp; its 351 flagged frames were the HUD's black "YOUR TEAM CAPTURED" lines).
+- Frame time: this PC's bench (uncapped, Wake Island, 23 bots, the flags lap) on 273.0 and 260.7 fps, off 265.1 and
+  271.2; the Ally (no dumps, 5 minutes each, interleaved) on 12.91 and 14.41 ms, off 14.34 and 14.36 ms: no cost.
+- Classic (the hour's day light) on this PC: across the switch 5.29 against 5.22 within.
+
+**Open** (for the Ally session): with the clip on, some runs still show thin diagonal dark wedges or slabs from the test
+soldier's helmet (fix-on run ahz_fon2: 34 frames; Proton run ahz_fwin1: 52 in the fix-on phase, 110 off). They are not
+the screen-aligned band: the bench free camera stands inside the test soldier's own head there, so they are most
+likely that model's parts at the eye, a test artefact; or vertices thrown far but finite (below the 1e20 limit).
+NXR_NAN_CLIP_LARGEST=<value> sets the limit for a test (1e8 queued, not run). The Windows build under Proton showed
+them more than the Linux build.
+
+## D257 — Fewer pipeline compiling threads on a power-limited APU (2026-12-01, Claude for Battlefield 1943 Reborn)
+
+**Why:** D135 compiles pipelines on all but two hardware threads. On a handheld the CPU and the integrated GPU share
+one power budget (a ROG Ally holds about 15 W in play), so a cold start (every update wipes the shaders) ran 14
+compiling threads flat out: the process used 14.4 to 15.2 cores while starting, and the level's loading had 13 and 15
+frames over 50 ms. With 6 threads (Battlefield 1943 Reborn's runs cs_6_1, cs_6_2 against cs_def_1, cs_def_2: fresh
+caches, Wake Island hosted with 31 bots) the game reached play as fast (36 and 37 s against 34 and 38), with 4 and 4
+loading frames over 50 ms, 7.3 to 9.1 cores while starting, and its stored pipelines made sooner after the first draw
+(1.4 s against 2.5 to 2.8); the first seconds of play were alike.
+
+**What:** device.cpp: when `native_x_renderer_compile_threads` is automatic (0) and the GPU the device will be made
+on is integrated (vulkan_device's adapter, or with automatic choice: no discrete adapter present, DiligentCore taking
+a discrete one first) and the system has a battery of its own (Linux: a power_supply of type Battery whose scope is
+not Device, so a controller's battery does not count; Windows: GetSystemPowerStatus), the count is capped at
+`native_x_renderer_compile_threads_apu` (6; 0 = no cap). The start's log line names it: "pipelines compile on 6
+threads (D135; D257: an integrated GPU on battery-powered hardware)". Desktops (no battery) and discrete GPUs keep
+D135's count exactly.
+
+**Measured** (ROG Ally, one build, the cap on and off by native_x_renderer_compile_threads_apu, cold starts: runs v257_off_1/2, v257_on_1/2, with cs_def/cs_6 before): the log line names D257 on the Ally; loading frames over 50 ms 13, 13 off against 4, 4 on (and 13, 15 against 4, 4 before); the process's cores while starting 14.4 to 15.2 against 7.2 to 9.5; stored pipelines made 2.7 to 2.8 s after the first draw against 1.4 to 1.8; time to play over all eight cold starts 34, 38, 34, 37 s off (35.8 on average) against 37, 36, 36, 39 on (37.0): about a second later, for a third of the loading hitches; the first seconds of play alike.

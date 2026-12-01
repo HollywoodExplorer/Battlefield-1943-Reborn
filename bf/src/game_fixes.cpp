@@ -179,6 +179,310 @@ void NoteBadTable(const char* where, uint32_t table, uint32_t buckets, uint32_t 
 }
 }  // namespace
 
+// win-0486 (30 Nov 2026): the game's memcpy (sub_827BE2D0: r3 the destination, r4 the source, r5 the bytes; r3 back
+// unchanged) as the host's. The recompiled copy loop runs byte, word and 8-byte guest loads and stores one at a time
+// (each a volatile access), and Clang 22 (SDK v0.11+ needs Clang 20 or later) made it about three times slower than the
+// Clang 19 build of 0.4.8: 2.1% of the level load's decompression thread on 0.4.8, 6.6-6.9% on 0.4.8 rebuilt with
+// Clang 22 (runs ld_load_*prof_*), where the load took 3.3 s against 4.4-4.8. Only copies whose ranges do not overlap and
+// do not cross into the physical view at 0xE0000000 are taken; the others run the game's own loop, so its exact
+// behaviour with overlapping ranges is kept. bf_host_memcpy false: the game's loop always (A/B tests).
+REXCVAR_DEFINE_BOOL(bf_host_memcpy, true, "BF1943",
+                    "The game's memcpy runs as the host's for copies that do not overlap (false: the game's own loop)");
+REX_EXTERN(__imp__sub_827BE2D0);
+REX_HOOK_RAW(sub_827BE2D0) {
+  const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
+  const uint64_t dst_end = uint64_t(dst) + n, src_end = uint64_t(src) + n;
+  const bool apart = dst_end <= src || src_end <= dst;
+  const bool one_view = (dst >= 0xE0000000u) == (dst_end - 1 >= 0xE0000000u) &&
+                        (src >= 0xE0000000u) == (src_end - 1 >= 0xE0000000u);
+  if (n && apart && one_view && dst_end <= 0x100000000ull && src_end <= 0x100000000ull &&
+      REXCVAR_GET(bf_host_memcpy)) {
+    std::memcpy(REX_RAW_ADDR(dst), REX_RAW_ADDR(src), n);
+    return;  // r3 is still the destination, as the game's returns it
+  }
+  __imp__sub_827BE2D0(ctx, base);
+}
+
+// win-0486 (30 Nov 2026): the game's zlib crc32 (sub_8268C378: r3 the crc so far, r4 the data, r5 the bytes; r3 back;
+// 0 for no data), which its level loads run over everything they inflate: a table lookup a byte, and 6.7% of the
+// load's decompression thread on 0.4.8 against 15-22% on Clang 22 builds (runs ld_load_*prof_*). The same CRC-32
+// (the reflected 0xEDB88320, zlib's) on the host, eight bytes a step (slicing by 8). Its first 64 calls are also run
+// by the game's own and compared: any difference turns it off for the run and says so. bf_host_crc32 false: the
+// game's own always (A/B tests).
+REXCVAR_DEFINE_BOOL(bf_host_crc32, true, "BF1943",
+                    "The game's zlib crc32 runs on the host, eight bytes a step (false: the game's own loop)");
+namespace {
+struct Crc32Tables {
+  uint32_t t[8][256];
+  Crc32Tables() {
+    for (uint32_t i = 0; i < 256; ++i) {
+      uint32_t c = i;
+      for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      t[0][i] = c;
+    }
+    for (uint32_t i = 0; i < 256; ++i)
+      for (int s = 1; s < 8; ++s) t[s][i] = (t[s - 1][i] >> 8) ^ t[0][t[s - 1][i] & 0xFF];
+  }
+};
+uint32_t HostCrc32(uint32_t crc, const uint8_t* p, uint32_t n) {
+  static const Crc32Tables tables;
+  const auto& t = tables.t;
+  crc = ~crc;
+  while (n >= 8) {
+    uint32_t a, b;
+    std::memcpy(&a, p, 4), std::memcpy(&b, p + 4, 4);  // little endian host: the bytes in order
+    a ^= crc;
+    crc = t[7][a & 0xFF] ^ t[6][(a >> 8) & 0xFF] ^ t[5][(a >> 16) & 0xFF] ^ t[4][a >> 24] ^ t[3][b & 0xFF] ^
+          t[2][(b >> 8) & 0xFF] ^ t[1][(b >> 16) & 0xFF] ^ t[0][b >> 24];
+    p += 8, n -= 8;
+  }
+  while (n--) crc = (crc >> 8) ^ t[0][(crc ^ *p++) & 0xFF];
+  return ~crc;
+}
+std::atomic<int> g_crc32_checks{64};
+std::atomic<bool> g_crc32_bad{false};
+}  // namespace
+REX_EXTERN(__imp__sub_8268C378);
+REX_HOOK_RAW(sub_8268C378) {
+  const uint32_t crc = ctx.r3.u32, data = ctx.r4.u32, n = ctx.r5.u32;
+  const uint64_t end = uint64_t(data) + n;
+  if (!data || !n || !REXCVAR_GET(bf_host_crc32) || g_crc32_bad.load(std::memory_order_relaxed) ||
+      end > 0x100000000ull || (data >= 0xE0000000u) != (end - 1 >= 0xE0000000u)) {
+    __imp__sub_8268C378(ctx, base);
+    return;
+  }
+  const uint32_t host = HostCrc32(crc, REX_RAW_ADDR(data), n);
+  if (g_crc32_checks.load(std::memory_order_relaxed) > 0) {
+    const int left = g_crc32_checks.fetch_sub(1);
+    if (left > 0) {
+      __imp__sub_8268C378(ctx, base);  // the game's own, for the comparison (r3 its result)
+      if (ctx.r3.u32 != host) {
+        g_crc32_bad.store(true);
+        REXLOG_WARN("BF game fix: the host's crc32 gave {:08X} where the game's gave {:08X} ({} bytes): the game's from "
+                    "now on", host, ctx.r3.u32, n);
+      } else if (left == 1 && !g_crc32_bad.load()) {
+        REXLOG_INFO("BF game fix: the host's crc32 gave the game's result in all of its first 64 calls: the host's from now on");
+      }
+      return;  // the game's result either way
+    }
+  }
+  ctx.r3.u64 = host;
+}
+
+// win-0486 (1 Dec 2026): the game's zlib inflate_fast (sub_8268E570, zlib 1.2.3: r3 the z_stream, r4 `start`), the
+// biggest part of a level load's decompression: 15% of that thread on 0.4.8 against 25-28% on Clang 22 builds (runs
+// ld_load_*prof_*). The same routine (zlib 1.2.3's inffast.c) on the host, over the guest's stream and state (big
+// endian fields) and its code tables (4-byte entries: op, bits, val). Taken only when the input, the output (with what
+// is already out) and the window each lie on one side of the physical view at 0xE0000000. Any error the routine would
+// report (an invalid code or distance) is left to the game's own: the stream is put back as it was and the game's runs.
+// The first 64 calls also run the game's after the host's from the same start and compare the output and the stream:
+// any difference turns the host's off for the run, with a warning. bf_host_inflate false: the game's always.
+REXCVAR_DEFINE_BOOL(bf_host_inflate, true, "BF1943",
+                    "The game's zlib inflate_fast runs on the host (false: the game's own)");
+namespace {
+std::atomic<int> g_inflate_checks{64};
+std::atomic<bool> g_inflate_bad{false};
+inline uint32_t Be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+inline void SetBe32(uint8_t* p, uint32_t v) { p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v); }
+bool OneView(uint64_t start, uint64_t end) {  // [start, end) on one side of 0xE0000000, inside 4 GB
+  if (end <= start) return end == start;
+  return end <= 0x100000000ull && (start >= 0xE0000000ull) == (end - 1 >= 0xE0000000ull);
+}
+// zlib 1.2.3 inflate_fast on guest memory. Returns false, having written nothing to the stream, where the game's own
+// must run (an error to report, or memory this cannot address simply); the output bytes may then be part written,
+// which the game's own writes again.
+bool HostInflateFast(uint8_t* base, uint32_t strm_addr, uint32_t start) {
+  uint8_t* strm = REX_RAW_ADDR(strm_addr);
+  const uint32_t state_addr = Be32(strm + 28);
+  if (!state_addr || !OneView(strm_addr, uint64_t(strm_addr) + 32) || !OneView(state_addr, uint64_t(state_addr) + 92))
+    return false;
+  uint8_t* state = REX_RAW_ADDR(state_addr);
+  const uint32_t next_in = Be32(strm + 0), avail_in = Be32(strm + 4), next_out = Be32(strm + 12),
+                 avail_out = Be32(strm + 16);
+  const uint32_t wsize = Be32(state + 40), whave = Be32(state + 44), write = Be32(state + 48),
+                 window_addr = Be32(state + 52), lencode = Be32(state + 76), distcode = Be32(state + 80),
+                 lenbits = Be32(state + 84), distbits = Be32(state + 88);
+  uint32_t hold = Be32(state + 56), bits = Be32(state + 60);
+  if (avail_in < 6 || avail_out < 258 || start < avail_out || lenbits > 15 || distbits > 15) return false;
+  const uint32_t done = start - avail_out;  // already output in this call of inflate (beg = out - done)
+  if (!OneView(next_in, uint64_t(next_in) + avail_in) || !OneView(uint64_t(next_out) - done, uint64_t(next_out) + avail_out) ||
+      (wsize && !OneView(window_addr, uint64_t(window_addr) + wsize)) || !OneView(lencode, uint64_t(lencode) + (4u << 15)) ||
+      !OneView(distcode, uint64_t(distcode) + (4u << 15)) || next_out < done)
+    return false;
+  const uint8_t* in = REX_RAW_ADDR(next_in);
+  const uint8_t* const last = in + (avail_in - 5);
+  uint8_t* out = REX_RAW_ADDR(next_out);
+  uint8_t* const beg = out - done;
+  uint8_t* const end = out + (avail_out - 257);
+  const uint8_t* const window = wsize ? REX_RAW_ADDR(window_addr) : nullptr;
+  const uint8_t* const lcode = REX_RAW_ADDR(lencode);
+  const uint8_t* const dcode = REX_RAW_ADDR(distcode);
+  const uint32_t lmask = (1u << lenbits) - 1, dmask = (1u << distbits) - 1;
+  bool end_of_block = false;
+  do {
+    if (bits < 15) hold += uint32_t(*in++) << bits, bits += 8, hold += uint32_t(*in++) << bits, bits += 8;
+    uint32_t here = Be32(lcode + 4 * (hold & lmask));
+    for (;;) {  // dolen
+      uint32_t op = (here >> 16) & 0xFF;
+      hold >>= op, bits -= op;
+      op = here >> 24;
+      if (op == 0) {
+        *out++ = uint8_t(here);
+        break;
+      }
+      if (op & 16) {
+        uint32_t len = here & 0xFFFF;
+        op &= 15;
+        if (op) {
+          if (bits < op) hold += uint32_t(*in++) << bits, bits += 8;
+          len += hold & ((1u << op) - 1);
+          hold >>= op, bits -= op;
+        }
+        if (bits < 15) hold += uint32_t(*in++) << bits, bits += 8, hold += uint32_t(*in++) << bits, bits += 8;
+        here = Be32(dcode + 4 * (hold & dmask));
+        for (;;) {  // dodist
+          op = (here >> 16) & 0xFF;
+          hold >>= op, bits -= op;
+          op = here >> 24;
+          if (op & 16) {
+            uint32_t dist = here & 0xFFFF;
+            op &= 15;
+            if (bits < op) {
+              hold += uint32_t(*in++) << bits, bits += 8;
+              if (bits < op) hold += uint32_t(*in++) << bits, bits += 8;
+            }
+            dist += hold & ((1u << op) - 1);
+            hold >>= op, bits -= op;
+            op = uint32_t(out - beg);
+            const uint8_t* from;
+            if (dist > op) {  // from the window
+              op = dist - op;
+              if (op > whave || !window) return false;  // "invalid distance too far back": the game's reports it
+              if (write == 0) {
+                from = window + wsize - op;
+                if (op < len) {
+                  len -= op;
+                  do *out++ = *from++; while (--op);
+                  from = out - dist;
+                }
+              } else if (write < op) {
+                from = window + wsize + write - op;
+                op -= write;
+                if (op < len) {
+                  len -= op;
+                  do *out++ = *from++; while (--op);
+                  from = window;
+                  if (write < len) {
+                    op = write;
+                    len -= op;
+                    do *out++ = *from++; while (--op);
+                    from = out - dist;
+                  }
+                }
+              } else {
+                from = window + write - op;
+                if (op < len) {
+                  len -= op;
+                  do *out++ = *from++; while (--op);
+                  from = out - dist;
+                }
+              }
+              while (len > 2) *out++ = *from++, *out++ = *from++, *out++ = *from++, len -= 3;
+              if (len) {
+                *out++ = *from++;
+                if (len > 1) *out++ = *from++;
+              }
+            } else {  // from the output, byte by byte (an overlap repeats, as zlib's)
+              from = out - dist;
+              do *out++ = *from++, *out++ = *from++, *out++ = *from++, len -= 3; while (len > 2);
+              if (len) {
+                *out++ = *from++;
+                if (len > 1) *out++ = *from++;
+              }
+            }
+            break;
+          }
+          if ((op & 64) == 0) {  // a second level distance code
+            here = Be32(dcode + 4 * ((here & 0xFFFF) + (hold & ((1u << op) - 1))));
+            continue;
+          }
+          return false;  // "invalid distance code"
+        }
+        break;
+      }
+      if ((op & 64) == 0) {  // a second level length code
+        here = Be32(lcode + 4 * ((here & 0xFFFF) + (hold & ((1u << op) - 1))));
+        continue;
+      }
+      if (op & 32) {  // end of block
+        end_of_block = true;
+        break;
+      }
+      return false;  // "invalid literal/length code"
+    }
+  } while (!end_of_block && in < last && out < end);
+  // The unused bytes back, as zlib does.
+  const uint32_t unused = bits >> 3;
+  in -= unused, bits -= unused << 3, hold &= (1u << bits) - 1;
+  const uint32_t new_in = next_in + uint32_t(in - REX_RAW_ADDR(next_in));
+  const uint32_t new_out = next_out + uint32_t(out - REX_RAW_ADDR(next_out));
+  SetBe32(strm + 0, new_in);
+  SetBe32(strm + 12, new_out);
+  SetBe32(strm + 4, in < last ? 5 + uint32_t(last - in) : 5 - uint32_t(in - last));
+  SetBe32(strm + 16, out < end ? 257 + uint32_t(end - out) : 257 - uint32_t(out - end));
+  SetBe32(state + 56, hold), SetBe32(state + 60, bits);
+  if (end_of_block) SetBe32(state + 0, 11);  // TYPE
+  return true;
+}
+}  // namespace
+REX_EXTERN(__imp__sub_8268E570);
+REX_HOOK_RAW(sub_8268E570) {
+  if (!REXCVAR_GET(bf_host_inflate) || g_inflate_bad.load(std::memory_order_relaxed)) {
+    __imp__sub_8268E570(ctx, base);
+    return;
+  }
+  const uint32_t strm_addr = ctx.r3.u32, start = ctx.r4.u32;
+  // What the routine changes (the stream's in/out, the state's mode, hold and bits), to put back for the game's own.
+  uint8_t* strm = REX_RAW_ADDR(strm_addr);
+  const uint32_t state_addr = Be32(strm + 28);
+  if (!state_addr) {
+    __imp__sub_8268E570(ctx, base);
+    return;
+  }
+  uint8_t* state = REX_RAW_ADDR(state_addr);
+  uint8_t strm_before[20], mode_before[4], hold_bits_before[8];
+  std::memcpy(strm_before, strm, 20), std::memcpy(mode_before, state, 4), std::memcpy(hold_bits_before, state + 56, 8);
+  auto put_back = [&] {
+    std::memcpy(strm, strm_before, 20), std::memcpy(state, mode_before, 4), std::memcpy(state + 56, hold_bits_before, 8);
+  };
+  if (!HostInflateFast(base, strm_addr, start)) {
+    put_back();
+    __imp__sub_8268E570(ctx, base);
+    return;
+  }
+  if (g_inflate_checks.load(std::memory_order_relaxed) <= 0) return;
+  const int left = g_inflate_checks.fetch_sub(1);
+  if (left <= 0) return;
+  // The check: the host's output and stream kept, the stream put back, the game's run from the same start, compared.
+  const uint32_t out0 = Be32(strm_before + 12), out1 = Be32(strm + 12);
+  std::vector<uint8_t> host_out(REX_RAW_ADDR(out0), REX_RAW_ADDR(out0) + (out1 - out0));
+  uint8_t host_strm[20], host_mode[4], host_hold_bits[8];
+  std::memcpy(host_strm, strm, 20), std::memcpy(host_mode, state, 4), std::memcpy(host_hold_bits, state + 56, 8);
+  put_back();
+  __imp__sub_8268E570(ctx, base);
+  const uint32_t game_out1 = Be32(strm + 12);
+  const bool same = game_out1 == out1 && !std::memcmp(host_strm, strm, 20) && !std::memcmp(host_mode, state, 4) &&
+                    !std::memcmp(host_hold_bits, state + 56, 8) &&
+                    !std::memcmp(host_out.data(), REX_RAW_ADDR(out0), host_out.size());
+  if (!same) {
+    g_inflate_bad.store(true);
+    REXLOG_WARN("BF game fix: the host's inflate differed from the game's ({} bytes out against {}): the game's from now on",
+                out1 - out0, game_out1 - out0);
+  } else if (left == 1 && !g_inflate_bad.load()) {
+    REXLOG_INFO("BF game fix: the host's inflate gave the game's result in all of its first 64 calls: the host's from now on");
+  }
+}
+
 REX_EXTERN(__imp__sub_821DBC68);
 REX_HOOK_RAW(sub_821DBC68) {
   if (BadBuckets(ctx.r4.u32, ctx.r5.u32)) {

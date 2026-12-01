@@ -1,5 +1,9 @@
 # Battlefield 1943 Reborn servers on a Linux VPS, headless: the server manager and its servers, started at boot and
-# again if anything stops. Edit the three paths if yours differ (the package folder, its data folder, the user), then:
+# again if anything stops. Edit the three paths if yours differ (the package folder, its data folder, the user). Once,
+# as root, the user and its data folder (the package folder may stay root's: updates then go into <data>/program):
+#   useradd --system --home-dir /opt/bf1943 --shell /usr/sbin/nologin bf1943
+#   install -d -o bf1943 -g bf1943 /opt/bf1943/data
+# then:
 #   cp bf1943-reborn-server.service /etc/systemd/system/
 #   systemctl daemon-reload && systemctl enable --now bf1943-reborn-server
 # Status: systemctl status bf1943-reborn-server; the servers: <package>/bf1943-server status (as the same user, with

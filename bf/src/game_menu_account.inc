@@ -217,7 +217,7 @@
     const bool code_off = NameProtected();  // this PC's name is protected already: a code is for a new PC
     bool clicked = false;
     float tx = x;
-    const char* labels[2] = {"NEW SOLDIER", "I HAVE A RECOVERY CODE"};
+    const char* labels[2] = {TR("NEW SOLDIER"), TR("I HAVE A RECOVERY CODE")};
     for (int i = 0; i < 2; ++i) {
       const bool on = (i == 1) == code_mode_;
       const kit::Button b = i == 0 ? kit::Button::kLB : kit::Button::kRB;
@@ -292,13 +292,15 @@
     if (!tag_refusal_.empty()) return tag_refusal_;
     const bool same = NpSameAsSaved();
     if (acct_online_ == 3 && same && !NameProtected())
-      return "This name is kept for the Battlefield 1943 Reborn team: nobody else can play under it or a name like it. Choose a name of your own.";
+      return TR("This name is kept for the Battlefield 1943 Reborn team: nobody else can play under it or a name like "
+                "it. Choose a name of your own.");
     if (acct_online_ == 2 && same && !NameProtected())
-      return "Another player protected this name: online you would play as it with a number added. Choose another one.";
-    if (!name_text_.empty() && !text_filter::NameAllowed(name_text_)) return "That name is not allowed. Choose another one.";
+      return TR("Another player protected this name: online you would play as it with a number added. Choose another "
+                "one.");
+    if (!name_text_.empty() && !text_filter::NameAllowed(name_text_)) return TR("That name is not allowed. Choose another one.");
     ok = true;
-    if (tag_mode_) return "Clan tag: 2 to 4 letters or numbers, or leave it empty. Shown before your name, like [TAG]Name.";
-    return "3 to 15 letters, numbers or _ (underscore). The clan tag is optional.";
+    if (tag_mode_) return TR("Clan tag: 2 to 4 letters or numbers, or leave it empty. Shown before your name, like [TAG]Name.");
+    return TR("3 to 15 letters, numbers or _ (underscore). The clan tag is optional.");
   }
 
   // The briefing in the rail (`compact`: under the on screen keys). Returns its height; draws nothing with draw false.
@@ -312,28 +314,39 @@
     std::vector<Point> pts;
     std::string title;
     if (code_mode_) {
-      title = "WHERE IS MY CODE?";
-      pts = {{7, "On your old PC", "In the game folder, then user, then \"BF1943 Reborn recovery code.txt\". Open it and copy the "
-                                   "line that starts with Recovery code."},
-             {4, "Where you kept it", "On paper, a photo, or a password manager: wherever you saved it when you protected your name."},
-             {2, "Twenty letters and numbers", "Like ABCDE FGHJK MNPQR STVWX. Spaces, dashes and small letters do not matter; O and 0, "
-                                               "I and 1 count the same."},
-             {3, "No code?", "A protected name cannot come back without its code: nobody can reset it. Make a new soldier on the "
-                             "first tab instead."}};
+      title = TR("WHERE IS MY CODE?");
+      // The folder, the file and the line's start are the file's own (English) names: fields, not translated.
+      pts = {{7, TR("On your old PC"),
+              TRF("In the game folder, then {}, then \"{}\". Open it and copy the line that starts with {}.",
+                  std::string("user"), std::string("BF1943 Reborn recovery code.txt"), std::string("Recovery code"))},
+             {4, TR("Where you kept it"),
+              TR("On paper, a photo, or a password manager: wherever you saved it when you protected your name.")},
+             {2, TR("Twenty letters and numbers"),
+              TRF("Like {}. Spaces, dashes and small letters do not matter; O and 0, I and 1 count the same.",
+                  std::string("ABCDE FGHJK MNPQR STVWX"))},
+             {3, TR("No code?"),
+              TR("A protected name cannot come back without its code: nobody can reset it. Make a new soldier on the "
+                 "first tab instead.")}};
     } else {
-      title = "HOW PROTECTION WORKS";
+      title = TR("HOW PROTECTION WORKS");
       const std::string n = name_text_.empty() ? std::string("your name") : name_text_;
-      pts = {{0, "Only you, online", "A protected name is yours on every Reborn server. Not protected, someone else could take it, and "
-                                     "you would join with a number added."},
-             {1, "Your rank goes with it", "Your rank, stats and awards are kept on the Reborn servers too, not only on this PC."},
-             {2, "A recovery code, not a password", "No email, no password. Save shows a 20 character code once and keeps a copy "
-                                                   "in the game folder. On a new PC: the I HAVE A RECOVERY CODE tab."},
-             {3, "On a LAN or offline?", "Protection needs the Reborn servers. Your name still works; protect it later from EDIT "
-                                         "on Home or in Settings."}};
+      pts = {{0, TR("Only you, online"),
+              TR("A protected name is yours on every Reborn server. Not protected, someone else could take it, and you "
+                 "would join with a number added.")},
+             {1, TR("Your rank goes with it"),
+              TR("Your rank, stats and awards are kept on the Reborn servers too, not only on this PC.")},
+             {2, TR("A recovery code, not a password"),
+              TR("No email, no password. Save shows a 20 character code once and keeps a copy in the game folder. On a "
+                 "new PC: the I HAVE A RECOVERY CODE tab.")},
+             {3, TR("On a LAN or offline?"),
+              TR("Protection needs the Reborn servers. Your name still works; protect it later from EDIT on Home or in "
+                 "Settings.")}};
     }
     float yy = y;
     if (!compact) {
-      if (draw) kit::Spaced(d, f.typed, st(10.5f * k), ImVec2(x, yy), kit::kKhakiDim, code_mode_ ? "RECOVERY CODE" : "BRIEFING", st(2));
+      if (draw)
+        kit::Spaced(d, f.typed, st(10.5f * k), ImVec2(x, yy), kit::kKhakiDim,
+                    code_mode_ ? TR("RECOVERY CODE") : TR("BRIEFING"), st(2));
       yy += st(20 * k);
     }
     {
@@ -367,24 +380,25 @@
     float yy = y;
     {  // the chips
       const float ch = st(24 * k);
-      const std::string c1 = name + " IS PROTECTED";
+      const std::string c1 = TRF("{} IS PROTECTED", name);
       float cx = x;
       const float w1 = NpChip(d, st, ImVec2(cx, yy), ch, kit::kGreen, c1, np_card_ == 1 ? w * 0.66f : w, draw);
       cx += w1 + st(8);
-      if (np_card_ == 1) NpChip(d, st, ImVec2(cx, yy), ch, kit::kStamp, "SHOWN ONCE", x + w - cx, draw);
+      if (np_card_ == 1) NpChip(d, st, ImVec2(cx, yy), ch, kit::kStamp, TR("SHOWN ONCE"), x + w - cx, draw);
       yy += ch + st(12 * k);
     }
     {
       const float hs = st(34 * k);
-      if (draw) kit::Heading(d, hs, ImVec2(x, yy), kit::kCream, "YOUR RECOVERY CODE", st(1), w);
+      if (draw) kit::Heading(d, hs, ImVec2(x, yy), kit::kCream, TR("YOUR RECOVERY CODE"), st(1), w);
       yy += hs * 1.1f + st(6 * k);
     }
     {
       const std::string t = np_card_ == 1
-                                ? "This is the only time the game shows it. It is the only key to your name: nobody can reset it or "
-                                  "send it to you, and anyone who has it can take your name. Keep it private."
-                                : "The only key to your name: nobody can reset it or send it to you. Anyone who has it can take your "
-                                  "name, so keep it private.";
+                                ? TR("This is the only time the game shows it. It is the only key to your name: nobody "
+                                     "can reset it or send it to you, and anyone who has it can take your name. Keep "
+                                     "it private.")
+                                : TR("The only key to your name: nobody can reset it or send it to you. Anyone who has "
+                                     "it can take your name, so keep it private.");
       const float bs = st(15 * k);
       if (draw) kit::Wrapped(d, f.ui, bs, ImVec2(x, yy), kit::kKhaki, t, w);
       yy += kit::WrappedHeight(f.ui, bs, t, w) + st(12 * k);
@@ -421,9 +435,9 @@
         int icon;
         std::string text;
       };
-      const Way ways[3] = {{4, "Write it down, or take a photo of it with your phone."},
-                           {5, "Copy it into a password manager or a note you keep."},
-                           {6, "A copy is saved on this PC:"}};
+      const Way ways[3] = {{4, TR("Write it down, or take a photo of it with your phone.")},
+                           {5, TR("Copy it into a password manager or a note you keep.")},
+                           {6, TR("A copy is saved on this PC:")}};
       for (const Way& wy : ways) {
         float th = kit::WrappedHeight(f.ui, bs, wy.text, tw);
         if (draw) {
@@ -440,7 +454,7 @@
             NpPathLines(d, f.typed, ps, ImVec2(tx + st(6), py + st(4)), kit::kCream, path, tw - st(12), true);
           }
           th = py - yy + ph + st(8);
-          const std::string warn = "Deleting the game folder deletes this file too: keep a copy somewhere else.";
+          const std::string warn = TR("Deleting the game folder deletes this file too: keep a copy somewhere else.");
           const float ws = st(14 * k);
           if (draw) kit::Wrapped(d, f.ui, ws, ImVec2(tx, yy + th + st(4)), kit::kKhakiDim, warn, tw);
           th += st(4) + kit::WrappedHeight(f.ui, ws, warn, tw);
@@ -451,8 +465,8 @@
     {  // Copy, Open the folder
       const float bh = st(36 * k);
       const float half = (w - st(10)) * 0.5f;
-      const NpBtn c = NpButton(d, st, ImVec2(x, yy), bh, kit::Button::kY, {"C"}, "COPY CODE", 1, true, false, half, draw);
-      const NpBtn o = NpButton(d, st, ImVec2(c.b.x + st(10), yy), bh, kit::Button::kX, {"O"}, "OPEN THE FOLDER", 1, true, false,
+      const NpBtn c = NpButton(d, st, ImVec2(x, yy), bh, kit::Button::kY, {"C"}, TR("COPY CODE"), 1, true, false, half, draw);
+      const NpBtn o = NpButton(d, st, ImVec2(c.b.x + st(10), yy), bh, kit::Button::kX, {"O"}, TR("OPEN THE FOLDER"), 1, true, false,
                                x + w - c.b.x - st(10), draw);
       if (c.clicked) act = 1;
       if (o.clicked) act = 2;
@@ -469,7 +483,7 @@
         const bool hover = ImGui::IsMouseHoveringRect(a, b);
         const kit::Style style = PromptStyle();
         const float gw = kit::Glyph(nullptr, style, kit::Button::kA, "Space", ImVec2(0, 0), st(18 * k), false);
-        const std::string label = "I have saved my recovery code";
+        const std::string label = TR("I have saved my recovery code");
         const float box = st(24 * k);
         const float ts = NpFit(f.ui_bold, st(17 * k), label, w - box - gw - st(40));
         if (draw) {
@@ -490,13 +504,15 @@
       const float bh = st(42 * k);
       const bool can = np_card_ == 2 || np_ticked_;
       const NpBtn go = NpButton(d, st, ImVec2(x, yy), bh, np_card_ == 2 ? kit::Button::kB : kit::Button::kStart,
-                                {np_card_ == 2 ? "Esc" : "Enter"}, np_card_ == 2 ? "CLOSE" : "CONTINUE", 0, can, false, w, false);
+                                {np_card_ == 2 ? "Esc" : "Enter"}, np_card_ == 2 ? TR("CLOSE") : TR("CONTINUE"), 0, can,
+                                false, w, false);
       const NpBtn g2 = NpButton(d, st, ImVec2(x + w - (go.b.x - go.a.x), yy), bh, np_card_ == 2 ? kit::Button::kB : kit::Button::kStart,
-                                {np_card_ == 2 ? "Esc" : "Enter"}, np_card_ == 2 ? "CLOSE" : "CONTINUE", 0, can, false, w, draw);
+                                {np_card_ == 2 ? "Esc" : "Enter"}, np_card_ == 2 ? TR("CLOSE") : TR("CONTINUE"), 0, can,
+                                false, w, draw);
       if (g2.clicked) act = 4;
       yy += bh + st(4);
       if (np_card_ == 1 && !np_ticked_) {
-        const std::string t = "Continue after the tick.";
+        const std::string t = TR("Continue after the tick.");
         if (draw) kit::Spaced(d, f.typed, st(11.5f * k), ImVec2(x, yy - bh * 0.5f - st(7)), kit::kKhakiDim, t, st(1));
       }
     }
@@ -529,12 +545,12 @@
     if (code.empty()) return;
     // A scripted test never writes the PC's clipboard (BF_DEV_SCRIPTED): it is logged only.
     if (const char* v = std::getenv("BF_DEV_SCRIPTED"); !(v && *v == '1')) ImGui::SetClipboardText(code.c_str());
-    np_note_ = "COPIED", np_note_at_ = ImGui::GetTime();
+    np_note_ = TR("COPIED"), np_note_at_ = ImGui::GetTime();
     REXLOG_INFO("BF name page: the recovery code copied");
   }
   void NpOpenFolder() {
     const fs::path file = RecoveryFile();
-    np_note_ = "FOLDER OPENED", np_note_at_ = ImGui::GetTime();
+    np_note_ = TR("FOLDER OPENED"), np_note_at_ = ImGui::GetTime();
     REXLOG_INFO("BF name page: the recovery code's folder opened ({})", file.parent_path().string());
     if (const char* v = std::getenv("BF_DEV_NO_OPEN"); v && *v == '1') return;  // tests: logged only
 #if defined(_WIN32)
@@ -618,49 +634,49 @@
     // ---- the prompts (a click on one is that button's press for this frame)
     std::vector<Cue> cues;
     if (card) {
-      cues = {{kit::Button::kY, "Copy code", "C"}, {kit::Button::kX, "Open the folder", "O"}};
+      cues = {{kit::Button::kY, TR("Copy code"), "C"}, {kit::Button::kX, TR("Open the folder"), "O"}};
       if (np_card_ == 1) {
-        cues.push_back({kit::Button::kA, np_ticked_ ? "Untick" : "Tick", "Space"});
-        cues.push_back({kit::Button::kStart, "Continue", "Enter", true});
+        cues.push_back({kit::Button::kA, np_ticked_ ? TR("Untick") : TR("Tick"), "Space"});
+        cues.push_back({kit::Button::kStart, TR("Continue"), "Enter", true});
       } else {
-        cues.push_back({kit::Button::kB, "Close", "Esc"});
+        cues.push_back({kit::Button::kB, TR("Close"), "Esc"});
       }
     } else if (name_keys_) {
       // The on screen keys no longer hold the page (TekRantGaming, 26 Nov 2026: X deleted instead of protecting, Y and
       // RB did nothing until Done typing, "many people ... will have tripped up on this"): with the keys open every
       // button the page shows works, so B deletes (on an empty box it closes the keys) and X stays Protect.
-      cues = {{kit::Button::kA, "Type"}, {kit::Button::kB, "Delete", "Backspace"}};
+      cues = {{kit::Button::kA, TR("Type")}, {kit::Button::kB, TR("Delete"), "Backspace"}};
       if (code_mode_) {
-        if (!code_off) cues.push_back({kit::Button::kY, "Paste"});
-        cues.push_back({kit::Button::kLB, "New soldier", "F3"});
-        cues.push_back({kit::Button::kStart, "Bring it back", "Enter", true});
+        if (!code_off) cues.push_back({kit::Button::kY, TR("Paste")});
+        cues.push_back({kit::Button::kLB, TR("New soldier"), "F3"});
+        cues.push_back({kit::Button::kStart, TR("Bring it back"), "Enter", true});
       } else {
-        cues.push_back({kit::Button::kBack, "Tag / name", "Tab"});
+        cues.push_back({kit::Button::kBack, TR("Tag / name"), "Tab"});
         if (AccountOnline() && !(code_off && NpSameAsSaved()))
-          cues.push_back({kit::Button::kX, np_protect_ ? "Protect: on" : "Protect: off", "F2"});
+          cues.push_back({kit::Button::kX, np_protect_ ? TR("Protect: on") : TR("Protect: off"), "F2"});
         else if (code_off && NpSameAsSaved())
-          cues.push_back({kit::Button::kX, "Show code", "F2"});
-        cues.push_back({kit::Button::kY, "Random name", "F5"});
-        cues.push_back({kit::Button::kRB, "Recovery code", "F3"});
-        cues.push_back({kit::Button::kStart, name_setup_ ? "Save and continue" : "Save", "Enter", true});
+          cues.push_back({kit::Button::kX, TR("Show code"), "F2"});
+        cues.push_back({kit::Button::kY, TR("Random name"), "F5"});
+        cues.push_back({kit::Button::kRB, TR("Recovery code"), "F3"});
+        cues.push_back({kit::Button::kStart, name_setup_ ? TR("Save and continue") : TR("Save"), "Enter", true});
       }
     } else if (code_mode_) {
-      if (pad && !code_off) cues.push_back({kit::Button::kA, "Type the code"});
-      if (!code_off && pad) cues.push_back({kit::Button::kY, "Paste"});
-      if (!code_off) cues.push_back({kit::Button::kStart, "Bring it back", "Enter", true});
-      cues.push_back({kit::Button::kLB, "New soldier", "F3"});
-      cues.push_back({kit::Button::kB, "Back", "Esc"});
+      if (pad && !code_off) cues.push_back({kit::Button::kA, TR("Type the code")});
+      if (!code_off && pad) cues.push_back({kit::Button::kY, TR("Paste")});
+      if (!code_off) cues.push_back({kit::Button::kStart, TR("Bring it back"), "Enter", true});
+      cues.push_back({kit::Button::kLB, TR("New soldier"), "F3"});
+      cues.push_back({kit::Button::kB, TR("Back"), "Esc"});
     } else {
-      if (pad) cues.push_back({kit::Button::kA, np_focus_ <= kNpName ? "Edit" : "Select"});
-      cues.push_back({kit::Button::kBack, "Tag / name", "Tab"});
+      if (pad) cues.push_back({kit::Button::kA, np_focus_ <= kNpName ? TR("Edit") : TR("Select")});
+      cues.push_back({kit::Button::kBack, TR("Tag / name"), "Tab"});
       if (AccountOnline() && !(code_off && NpSameAsSaved()))
-        cues.push_back({kit::Button::kX, np_protect_ ? "Protect: on" : "Protect: off", "F2"});
+        cues.push_back({kit::Button::kX, np_protect_ ? TR("Protect: on") : TR("Protect: off"), "F2"});
       else if (code_off && NpSameAsSaved())
-        cues.push_back({kit::Button::kX, "Show code", "F2"});
-      cues.push_back({kit::Button::kY, "Random name", "F5"});
-      cues.push_back({kit::Button::kRB, "Recovery code", "F3"});
-      cues.push_back({kit::Button::kStart, name_setup_ ? "Save and continue" : "Save", "Enter", true});
-      if (!name_setup_ && !name_required_) cues.push_back({kit::Button::kB, "Back", "Esc"});
+        cues.push_back({kit::Button::kX, TR("Show code"), "F2"});
+      cues.push_back({kit::Button::kY, TR("Random name"), "F5"});
+      cues.push_back({kit::Button::kRB, TR("Recovery code"), "F3"});
+      cues.push_back({kit::Button::kStart, name_setup_ ? TR("Save and continue") : TR("Save"), "Enter", true});
+      if (!name_setup_ && !name_required_) cues.push_back({kit::Button::kB, TR("Back"), "Esc"});
     }
     {  // the prompts fitted to the page's width: smaller lettering when they would run past it
       float size = 16;
@@ -685,26 +701,28 @@
     y += st(40 + 18);
     if (name_setup_) {
       kit::Spaced(d, f.typed, st(10.5f), ImVec2(x, y), kit::kInkFaint,
-                  code_mode_ ? "STEP 2 OF 8 \xC2\xB7 RETURNING SOLDIER" : "STEP 2 OF 8 \xC2\xB7 YOUR SOLDIER", st(2));
+                  code_mode_ ? TR("STEP 2 OF 9 \xC2\xB7 RETURNING SOLDIER") : TR("STEP 2 OF 9 \xC2\xB7 YOUR SOLDIER"),
+                  st(2));
       y += st(18);
     }
     bool save_clicked = false, random_clicked = false, paste_clicked = false, switch_clicked = false;
     if (!code_mode_) {
       // -- New soldier
       const bool same = NpSameAsSaved();
-      std::string chip = "NOT PROTECTED";
+      std::string chip = TR("NOT PROTECTED");
       ImU32 chip_fill = kit::kInk;
-      if (code_off && same) chip = "PROTECTED", chip_fill = kit::kGreen;
-      else if (acct_online_ == 3 && same) chip = "TEAM NAME", chip_fill = kit::kRed;
-      else if (acct_online_ == 2 && same) chip = "ANOTHER PLAYER'S", chip_fill = kit::kRed;
-      y += NpHeading(d, st, x, y, w, "YOUR SOLDIER NAME", chip, chip_fill,
-                     signed_in_once_ && !name_setup_ ? "Shown on the scoreboard and in the server list, from your next start."
-                                                     : "Shown on the scoreboard and in the server list.");
+      if (code_off && same) chip = TR("PROTECTED"), chip_fill = kit::kGreen;
+      else if (acct_online_ == 3 && same) chip = TR("TEAM NAME"), chip_fill = kit::kRed;
+      else if (acct_online_ == 2 && same) chip = TR("ANOTHER PLAYER'S"), chip_fill = kit::kRed;
+      y += NpHeading(d, st, x, y, w, TR("YOUR SOLDIER NAME"), chip, chip_fill,
+                     signed_in_once_ && !name_setup_ ? TR("Shown on the scoreboard and in the server list, from your next start.")
+                                                     : TR("Shown on the scoreboard and in the server list."));
       y += st(6);
       // The clan tag box, then the soldier name box ([TAG]Name, as the game shows it).
       const float tw = st(160), gap = st(14), nx = x + tw + gap, nw = w - tw - gap;
-      kit::Spaced(d, f.typed, st(10.5f), ImVec2(x, y), tag_mode_ ? kit::kInk : kit::kInkFaint, "CLAN TAG", st(2));
-      kit::Spaced(d, f.typed, st(10.5f), ImVec2(nx, y), tag_mode_ ? kit::kInkFaint : kit::kInk, "SOLDIER NAME", st(2));
+      kit::Spaced(d, f.typed, st(10.5f), ImVec2(x, y), tag_mode_ ? kit::kInk : kit::kInkFaint, TR("CLAN TAG"), st(2));
+      kit::Spaced(d, f.typed, st(10.5f), ImVec2(nx, y), tag_mode_ ? kit::kInkFaint : kit::kInk, TR("SOLDIER NAME"),
+                  st(2));
       y += st(18);
       const bool menu_click = BoxMenu(st);
       const ImVec2 t0(x, y), t1(x + tw, y + st(54)), n0(nx, y), n1(nx + nw, y + st(54));
@@ -736,20 +754,22 @@
       {  // PROTECT THIS NAME
         const bool online = AccountOnline();
         const bool prot_same = code_off && same;
-        std::string title = "PROTECT THIS NAME", text;
+        std::string title = TR("PROTECT THIS NAME"), text;
         if (!online) {
-          title = "PROTECTION IS OFF HERE";
-          text = "Names are protected by the Reborn servers, which this game does not use. Your name still works here.";
+          title = TR("PROTECTION IS OFF HERE");
+          text = TR("Names are protected by the Reborn servers, which this game does not use. Your name still works "
+                    "here.");
         } else if (prot_same) {
-          title = "THIS NAME IS PROTECTED";
-          text = "Only you can use it online, and your rank and stats are kept on the Reborn servers. Your recovery code brings "
-                 "them to another PC.";
+          title = TR("THIS NAME IS PROTECTED");
+          text = TR("Only you can use it online, and your rank and stats are kept on the Reborn servers. Your recovery "
+                    "code brings them to another PC.");
         } else if (code_off || (!settings_.Get("account_code", "").empty() && !settings_.Get("account_name", "").empty())) {
-          title = "MOVE MY PROTECTION HERE";
-          text = "Your protected name is " + settings_.Get("account_name", "") +
-                 ". With this on, Save moves the protection to this name; your recovery code stays the same.";
+          title = TR("MOVE MY PROTECTION HERE");
+          text = TRF("Your protected name is {}. With this on, Save moves the protection to this name; your recovery "
+                     "code stays the same.",
+                     settings_.Get("account_name", ""));
         } else {
-          text = "Recommended. Save makes your recovery code: free, no email and no password.";
+          text = TR("Recommended. Save makes your recovery code: free, no email and no password.");
         }
         const float sw = st(48), sh = st(26), pad_x = st(16);
         const kit::Style style = PromptStyle();
@@ -783,25 +803,27 @@
       {  // Save and continue, Random name
         const float bh = st(44);
         const bool busy = acct_busy_.load();
-        const std::string save = busy ? "PROTECTING..." : name_setup_ ? "SAVE AND CONTINUE" : "SAVE";
+        const std::string save = busy ? TR("PROTECTING...") : name_setup_ ? TR("SAVE AND CONTINUE") : TR("SAVE");
         const NpBtn s = NpButton(d, st, ImVec2(x, y), bh, kit::Button::kStart, {"Enter"}, save, 0, !busy && !card,
                                  show_focus && np_focus_ == kNpSave, w * 0.58f);
-        const NpBtn r = NpButton(d, st, ImVec2(s.b.x + st(14), y), bh, kit::Button::kY, {"F5"}, "RANDOM NAME", 2, !busy && !card,
+        const NpBtn r = NpButton(d, st, ImVec2(s.b.x + st(14), y), bh, kit::Button::kY, {"F5"}, TR("RANDOM NAME"), 2, !busy && !card,
                                  show_focus && np_focus_ == kNpRandom, x + w - s.b.x - st(14));
         save_clicked = s.clicked, random_clicked = r.clicked;
         y += bh + st(16);
       }
     } else {
       // -- I have a recovery code
-      y += NpHeading(d, st, x, y, w, "BRING YOUR SOLDIER BACK", "", 0,
-                     code_off ? "This PC's name, " + settings_.Get("account_name", "") +
-                                    ", is protected already. A recovery code is for bringing a protected name to a new PC."
-                     : !AccountOnline() ? "A recovery code needs the Reborn servers, which this game does not use."
-                                        : "Type or paste the code you got when you protected your name: your name, rank and awards "
-                                          "come to this PC. Spaces, dashes and small letters are fine.");
+      y += NpHeading(d, st, x, y, w, TR("BRING YOUR SOLDIER BACK"), "", 0,
+                     code_off ? TRF("This PC's name, {}, is protected already. A recovery code is for bringing a "
+                                    "protected name to a new PC.",
+                                    settings_.Get("account_name", ""))
+                     : !AccountOnline() ? TR("A recovery code needs the Reborn servers, which this game does not use.")
+                                        : TR("Type or paste the code you got when you protected your name: your name, "
+                                             "rank and awards come to this PC. Spaces, dashes and small letters are "
+                                             "fine."));
       y += st(6);
       if (!code_off && AccountOnline()) {
-        const std::string count = "RECOVERY CODE \xC2\xB7 " + std::to_string(name_text_.size()) + " / " + std::to_string(account::kCodeLength);
+        const std::string count = TRF("RECOVERY CODE \xC2\xB7 {} / {}", name_text_.size(), account::kCodeLength);
         kit::Spaced(d, f.typed, st(10.5f), ImVec2(x, y), kit::kInk, count, st(2));
         y += st(18);
         const float gap = st(10), bw = (w - gap * 3) / 4;
@@ -819,7 +841,7 @@
           const bool bad = !name_error_.empty() || (acct_message_bad_ && !acct_message_.empty());
           const std::string line = !name_error_.empty() ? name_error_
                                    : bad               ? acct_message_
-                                                       : "Twenty letters and numbers, in four groups of five.";
+                                                       : TR("Twenty letters and numbers, in four groups of five.");
           const float ms = st(20), lx = x + ms + st(10), lw = w - ms - st(10), ls = st(16);
           const float lh = kit::WrappedHeight(f.ui, ls, line, lw);
           NpMark(d, ImVec2(x, y + std::min(lh, ls * 1.3f) * 0.5f), ms, !bad);
@@ -828,9 +850,9 @@
         }
         const float bh = st(44);
         const bool busy = acct_busy_.load(), full = name_text_.size() == size_t(account::kCodeLength);
-        const NpBtn s = NpButton(d, st, ImVec2(x, y), bh, kit::Button::kStart, {"Enter"}, busy ? "LOOKING IT UP..." : "BRING IT BACK", 0,
+        const NpBtn s = NpButton(d, st, ImVec2(x, y), bh, kit::Button::kStart, {"Enter"}, busy ? TR("LOOKING IT UP...") : TR("BRING IT BACK"), 0,
                                  full && !busy, show_focus_code() && np_focus_ == kNpSave, w * 0.58f);
-        const NpBtn p2 = NpButton(d, st, ImVec2(s.b.x + st(14), y), bh, kit::Button::kY, {"Ctrl", "V"}, "PASTE", 2, !busy, false,
+        const NpBtn p2 = NpButton(d, st, ImVec2(s.b.x + st(14), y), bh, kit::Button::kY, {"Ctrl", "V"}, TR("PASTE"), 2, !busy, false,
                                   x + w - s.b.x - st(14));
         save_clicked = s.clicked, paste_clicked = p2.clicked;
         y += bh + st(16);
@@ -858,9 +880,10 @@
     } else if (name_keys_) {
       key_clicked = OnScreenKeys(d, st, ImVec2(rx, ry), in, name_key_, name_keys_, name_caps_, false, nullptr, !code_mode_);
       const float ky = ry + st(26) + 5 * (st(40) + st(4.5f)) + st(8);
-      const std::string hint = code_mode_ ? "A types, B deletes, Y pastes, Start brings your soldier back. With a keyboard, just type."
-                                          : "A types, B deletes, Start saves. X, Y and RB work while the keys are open. With a "
-                                            "keyboard, just type.";
+      const std::string hint = code_mode_ ? TR("A types, B deletes, Y pastes, Start brings your soldier back. With a "
+                                               "keyboard, just type.")
+                                          : TR("A types, B deletes, Start saves. X, Y and RB work while the keys are "
+                                               "open. With a keyboard, just type.");
       const float hh = kit::Wrapped(d, f.ui, st(14.5f), ImVec2(rx, ky), kit::kKhakiText, hint, rw);
       const float by = ky + hh + st(16);
       float k = 1;
