@@ -4431,7 +4431,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                           "game's shaders are prepared again. Applies at once."),
                           "native_x_renderer_msaa", {{TR("Off"), "1"}, {"2x", "2"}, {"4x", "4"}});
 #if defined(__APPLE__)
-    // 27 Nov 2026 (NativeXRenderer D258): no MSAA on a Mac, the renderer draws without it whatever is set.
+    // 27 Nov 2026 (NativeXRenderer D260): no MSAA on a Mac, the renderer draws without it whatever is set.
     msaa.options = {TR("Off")};
     msaa.index = 0;
     msaa.disabled = true;

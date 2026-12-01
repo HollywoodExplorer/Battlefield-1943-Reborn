@@ -7775,7 +7775,7 @@ D135's count exactly.
 
 **Measured** (ROG Ally, one build, the cap on and off by native_x_renderer_compile_threads_apu, cold starts: runs v257_off_1/2, v257_on_1/2, with cs_def/cs_6 before): the log line names D257 on the Ally; loading frames over 50 ms 13, 13 off against 4, 4 on (and 13, 15 against 4, 4 before); the process's cores while starting 14.4 to 15.2 against 7.2 to 9.5; stored pipelines made 2.7 to 2.8 s after the first draw against 1.4 to 1.8; time to play over all eight cold starts 34, 38, 34, 37 s off (35.8 on average) against 37, 36, 36, 39 on (37.0): about a second later, for a third of the loading hitches; the first seconds of play alike.
 
-## D256 — No soft shadows on alpha tested draws (2026-11-27, Claude for Battlefield 1943 Reborn)
+## D258 — No soft shadows on alpha tested draws (2026-11-27, Claude for Battlefield 1943 Reborn)
 
 **Why:** the user, 26 Nov 2026, on an M4 Max: "it should be able to easily handle this game on ultra settings", and
 27 Nov: "Fix the alpha test costs". Timed by pass on Wake Island (a busy view, 16 bots, render 2954x720), the main pass
@@ -7798,7 +7798,7 @@ write stencil where their depth test passes, so their order is visible; with tha
 depth-only first pass for them (MoltenVK and Metal keep the translated shader's colour work, so the leaves were shaded
 twice: 21 ms against 15).
 
-## D257 — Pipelines Metal cannot compile left out on that Mac (2026-11-27, Claude for Battlefield 1943 Reborn)
+## D259 — Pipelines Metal cannot compile left out on that Mac (2026-11-27, Claude for Battlefield 1943 Reborn)
 
 **Why:** hotfix 0.4.8.1 shipped the players' 0.4.8 pipeline uploads (3,371 pipelines in all). On an M4 Max under macOS
 26.7, 16 of them (15 with vertex shader ACDC14B71948C0B0, one with 1B4EBA8B2370E9A7) crash Apple's shader compiler
@@ -7823,13 +7823,13 @@ on this Mac are left out"), had no failure, and created its stored pipelines in 
 Island, 16 bots): with 3 pipelines listed, every start read through an empty slot 2.5 s in until the releases passed
 over them; after that, two runs with no crash, no failure and no frame over 50 ms (85.5 FPS both).
 
-## D258 — No MSAA on Apple GPUs (2026-11-27, Claude for Battlefield 1943 Reborn)
+## D260 — No MSAA on Apple GPUs (2026-11-27, Claude for Battlefield 1943 Reborn)
 
 **Why:** with host MSAA (2x or 4x), Metal's shader compiler on an M4 Max under macOS 26.7 runs out of memory on the
 shadow receivers' pixel shaders (19,000 to 50,000 lines of Metal once translated: hundreds of samples, each made twice
 for a signed and an unsigned view, and the soft shadows' filter at every compare, D197). The same pipeline at one sample
 compiles in 4 s; at 2x or 4x the compiler service dies (`llvm::report_bad_alloc_error` in the AGX back end) and Metal
-gives up after minutes of retries. These were D257's 16 pipelines: all 4x, from other players' MSAA in the shared list,
+gives up after minutes of retries. These were D259's 16 pipelines: all 4x, from other players' MSAA in the shared list,
 compiled for every Mac player whatever their setting.
 
 Tried, with the failing pipelines rebuilt outside the game from MoltenVK's Metal source: optimizing for size, no early
@@ -7845,7 +7845,7 @@ greyed out at Off with a note. Other platforms are unchanged.
 **Tested:** a match asking for 4x (bench, Wake Island, 16 bots): "MSAA 4x is not available on this GPU", the 598 stored
 multisampled pipelines left out, no pipeline failed, no frame over 50 ms; the stored pipelines made 5.1 s after the menu.
 
-## D259 — The GPU benchmark timed right on any MoltenVK (2026-11-28, Claude for Battlefield 1943 Reborn)
+## D261 — The GPU benchmark timed right on any MoltenVK (2026-11-28, Claude for Battlefield 1943 Reborn)
 
 **Why:** Apple GPUs take a timestamp only where a Metal encoder ends, and MoltenVK writes a `vkCmdWriteTimestamp` at
 the end of the encoder that is open when it is asked for. D150's duration query began and ended inside the dispatches'
@@ -7861,19 +7861,19 @@ GPU twenty times an RTX 4070 Ti) is left out of the shortest. Other platforms ar
 **Tested:** six starts (bench, Wake Island), every run of each logged: three on our patched MoltenVK 1.4.1, three on
 Homebrew's stock MoltenVK 1.4.2. Every run read 8.30 to 8.68 ms; the results 8.306 to 8.325 ms on both.
 
-## D260 — Pipelines compile on no more threads than this machine has, and its memory takes (2026-11-28, Claude for Battlefield 1943 Reborn)
+## D262 — Pipelines compile on no more threads than this machine has, and its memory takes (2026-11-28, Claude for Battlefield 1943 Reborn)
 
 **Why:** the launcher's full CPU switch saved this machine's thread count as `native_x_renderer_compile_threads`, and
 any count above 0 was used as it was. A settings file taken to another machine kept the count: one made on a 16 thread
 M4 Max compiled on 16 threads on a 10 core M4 Mac mini and an 8 core M1 MacBook Air. Nothing weighed memory either,
 though a GPU's compiler holds a few hundred MB for one of the game's largest pipelines (Apple's ran out on the MSAA
-variants, D258).
+variants, D260).
 
 **What:** at the device's creation, a limit for this machine: its hardware threads, and one for each 512 MB of memory
 available beyond 1 GB left to the game (Windows: the physical memory available; Linux: MemAvailable; macOS: the free,
 inactive and speculative pages). Every value is held to it: 0 (D135's all but two threads, 4 to 16), a count, and the
 switch's new value -1 (all this machine takes). The switch saves -1, not a count, and a count saved before counts as
-the switch on. The log line says both: `pipelines compile on 14 threads (D135; this machine takes 16 now, D260)`.
+the switch on. The log line says both: `pipelines compile on 14 threads (D135; this machine takes 16 now, D262)`.
 **Tested:** an M4 Max (16 threads, 15.7 GB available): 0 compiled on 14 threads, -1 and 64 on 16. On a cold Metal
 cache (a new app, all 2,898 pipelines compiled), the 14 threads' Metal compiler processes held 3.6 to 3.8 GB in all,
 about 265 MB each on average and 2 GB the largest: 512 MB a thread leaves room for the uneven ones.

@@ -74,7 +74,7 @@ void PipelineCache::Initialize(IRenderDevice* device, const PipelineBuffers& buf
 
 #if defined(__APPLE__)
 namespace {
-// D257: a pipeline's key that holds across runs: its state with its shaders by name (the guest shader and its
+// D259: a pipeline's key that holds across runs: its state with its shaders by name (the guest shader and its
 // translation's modification), not by address.
 uint64_t LastingKey(const PipelineState& s) {
   PipelineState state = s;
@@ -105,7 +105,7 @@ void PipelineCache::SetFailedList(const std::filesystem::path& path) {
       if (!line.empty()) failed_keys_.insert(std::strtoull(line.c_str(), nullptr, 16));
     }
     if (!failed_keys_.empty())
-      REXLOG_INFO("[native_x_renderer] {} pipelines Metal could not compile on this Mac are left out (D257)",
+      REXLOG_INFO("[native_x_renderer] {} pipelines Metal could not compile on this Mac are left out (D259)",
                   failed_keys_.size());
     return;
   }
@@ -121,7 +121,7 @@ Pipeline* PipelineCache::Get(const PipelineState& s, const rg::SpirvShader& vert
   auto it = pipelines_.find(s);
   if (it != pipelines_.end()) return it->second.get();
 #if defined(__APPLE__)
-  // D257: one Metal could not compile here before is not compiled again (none, as when it cannot be created).
+  // D259: one Metal could not compile here before is not compiled again (none, as when it cannot be created).
   const uint64_t lasting_key = LastingKey(s);
   if (failed_keys_.count(lasting_key)) {
     pipelines_[s] = nullptr;
@@ -270,7 +270,7 @@ bool PipelineCache::CompileFailed(Pipeline& p) {
   REXLOG_ERROR("[native_x_renderer] {} failed to compile (VS {:016X}, PS {:016X})", p.pso->GetDesc().Name,
                p.shaders[0]->GetUcodeDataHash(), p.shaders[1] ? p.shaders[1]->GetUcodeDataHash() : 0);
 #if defined(__APPLE__)
-  // D257: kept out of later runs on this Mac.
+  // D259: kept out of later runs on this Mac.
   if (!failed_path_.empty() && failed_keys_.insert(p.lasting_key).second)
     std::ofstream(failed_path_, std::ios::app) << fmt::format("{:016X}\n", p.lasting_key);
 #endif
@@ -443,7 +443,7 @@ PipelineCache::Released PipelineCache::ReleaseTextures(uint64_t frame, uint64_t 
     }
   };
   for (auto& [state, pipeline] : pipelines_) {
-    if (!pipeline) continue;  // none could be created, or left out (D257)
+    if (!pipeline) continue;  // none could be created, or left out (D259)
     // D111: the binding sets not used for as long.
     released.sets += ReleaseSets(*pipeline, frame, unused_frames, let_go_texture);
     if (!pipeline->textures_set || pipeline->last_drawn + unused_frames > frame) continue;

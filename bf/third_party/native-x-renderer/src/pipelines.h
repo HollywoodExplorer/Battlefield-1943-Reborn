@@ -147,7 +147,7 @@ struct Pipeline {
   std::array<std::vector<uint32_t>, 2> sampler_indices;
   std::unordered_multimap<uint64_t, std::unique_ptr<BindingSet>> binding_sets;
   BindingSet* current_set = nullptr;
-  // D257 (macOS): the pipeline's key across runs (PipelineCache::SetFailedList).
+  // D259 (macOS): the pipeline's key across runs (PipelineCache::SetFailedList).
   uint64_t lasting_key = 0;
 };
 
@@ -158,7 +158,7 @@ class PipelineCache {
   // DiligentCore's pipeline cache the pipelines are compiled with (D42); none by default.
   void SetCache(Diligent::IPipelineStateCache* cache) { cache_ = cache; }
 #if defined(__APPLE__)
-  // D257: the file listing the pipelines Metal's compiler could not compile on this Mac (its compiler service crashed
+  // D259: the file listing the pipelines Metal's compiler could not compile on this Mac (its compiler service crashed
   // on them, again at every try). Get gives none for those from then on, as for a pipeline that could not be created,
   // instead of compiling them again at every start. The list holds for one macOS version.
   void SetFailedList(const std::filesystem::path& path);
@@ -172,7 +172,7 @@ class PipelineCache {
   // Whether the pipeline can draw now: false while it compiles, and if it failed. The first call after
   // the compilation finished sets up its resources.
   bool Ready(Pipeline& pipeline);
-  // Whether the pipeline's compilation failed (logged once, and on macOS listed, D257); false while it compiles.
+  // Whether the pipeline's compilation failed (logged once, and on macOS listed, D259); false while it compiles.
   bool CompileFailed(Pipeline& pipeline);
 
   size_t count() const { return pipelines_.size(); }

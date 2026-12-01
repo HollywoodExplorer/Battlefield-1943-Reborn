@@ -1671,12 +1671,12 @@ namespace {
 uint32_t MsaaSetting() {
   const int32_t v = REXCVAR_GET(native_x_renderer_msaa);
 #if defined(__APPLE__)
-  // D258: none on Apple GPUs. Metal's shader compiler runs out of memory on the shadow receivers' pixel shaders compiled
+  // D260: none on Apple GPUs. Metal's shader compiler runs out of memory on the shadow receivers' pixel shaders compiled
   // for MSAA (2x as 4x), and their draws go missing.
   static bool said = false;
   if (v > 1 && !said) {
     said = true;
-    REXLOG_WARN("[native_x_renderer] MSAA {}x is not available on this GPU (D258): drawn without", v);
+    REXLOG_WARN("[native_x_renderer] MSAA {}x is not available on this GPU (D260): drawn without", v);
   }
   return 1;
 #else
@@ -5090,7 +5090,7 @@ void main() {
     context->EndQuery(query_);
     EncoderBreak(context);
   }
-  // D259 (macOS): a run that read less than any GPU takes is a timestamp out of place, not a time, and the shortest run
+  // D261 (macOS): a run that read less than any GPU takes is a timestamp out of place, not a time, and the shortest run
   // is the result (two of four starts on an M4 Max each had one run of 0.002 ms among sixteen of 8.3). 0.25 ms would
   // be a GPU twenty times an RTX 4070 Ti's speed.
   static bool Plausible([[maybe_unused]] double ms) {
@@ -5100,7 +5100,7 @@ void main() {
     return true;
 #endif
   }
-  // D259: Apple GPUs take a timestamp only where a Metal encoder ends, and MoltenVK writes one at the end of the encoder open
+  // D261: Apple GPUs take a timestamp only where a Metal encoder ends, and MoltenVK writes one at the end of the encoder open
   // when it was asked for: the query's start and end fell in the dispatches' one compute encoder and read the same
   // moment (0.002 ms; an RTX 4070 Ti takes 5.58). A copy is an encoder of its own (a blit), so one on each side puts
   // the start before the timed dispatches and the end after them. Elsewhere nothing.

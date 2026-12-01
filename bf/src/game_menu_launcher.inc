@@ -991,7 +991,7 @@
     StampCorner(d, st);
     if (in.accept) clicked = 0;
     if (clicked == 0) {
-      // -1: all the threads of the machine it runs on, as many as its memory takes (D260), not a count from this one.
+      // -1: all the threads of the machine it runs on, as many as its memory takes (D262), not a count from this one.
       SetCvar("native_x_renderer_compile_threads", full ? "0" : "-1");
       REXLOG_INFO("BF launcher: full CPU for the shaders {}", full ? "off" : "on");
     }

@@ -81,7 +81,7 @@ REXCVAR_DEFINE_INT32(native_x_renderer_dynamic_heap_mb, 256, "NativeXRenderer",
                      "uploads, held for the whole run; when it is short, DiligentCore waits for the GPU");
 REXCVAR_DEFINE_INT32(native_x_renderer_compile_threads, 0, "NativeXRenderer",
                      "Threads compiling pipelines (D135): 0 = the hardware's threads less two, from 4 to 16; -1 = all "
-                     "of them; never more than the machine's threads and its free memory take (D260). Below normal "
+                     "of them; never more than the machine's threads and its free memory take (D262). Below normal "
                      "priority so the game's own threads come first");
 REXCVAR_DEFINE_INT32(native_x_renderer_compile_threads_apu, 6, "NativeXRenderer",
                      "Threads compiling pipelines at most on a power-limited APU (D257: the GPU is integrated and the "
@@ -180,9 +180,9 @@ uint64_t AvailableMemory() {
 #endif
 }
 
-// D260: the most compilation threads this machine takes now: its hardware threads, and one for each 512 MB of memory
+// D262: the most compilation threads this machine takes now: its hardware threads, and one for each 512 MB of memory
 // available beyond 1 GB left to the game. A Metal, NVIDIA or Mesa compiler holds a few hundred MB for one of the game's
-// largest pipelines (MoltenVK's MSAA variants ran Apple's compiler out of memory, D258). Measured on a cold Metal cache
+// largest pipelines (MoltenVK's MSAA variants ran Apple's compiler out of memory, D260). Measured on a cold Metal cache
 // (an M4 Max, 14 threads): 14 compiler processes held 3.6 to 3.8 GB, about 265 MB each, the largest 2 GB.
 uint32_t CompileThreadLimit() {
   const uint32_t hardware = std::max(1u, std::thread::hardware_concurrency());
@@ -504,7 +504,7 @@ bool Device::Create(void* native_window, bool half_precision) {
   // every stored pipeline behind the game's setup screen (Battlefield 1943: 1,688, 49 s on six threads with the
   // driver's cache cold); in play the game's threads come first, and a burst of new pipelines still has the idle cores.
   // win-0486: counted from the processors this process may run on (AvailableProcessors), not the whole PC's.
-  // D260: whatever was asked (a count saved on another machine too), never more than this machine takes now.
+  // D262: whatever was asked (a count saved on another machine too), never more than this machine takes now.
   const int32_t wanted_threads = REXCVAR_GET(native_x_renderer_compile_threads);
   const uint32_t processors = AvailableProcessors();
   const uint32_t limit = CompileThreadLimit();
@@ -532,7 +532,7 @@ bool Device::Create(void* native_window, bool half_precision) {
   }
   create_info.pAsyncShaderCompilationThreadPool = compile_pool;
   create_info.NumAsyncShaderCompilationThreads = compile_threads;
-  REXLOG_INFO("[native_x_renderer] pipelines compile on {} threads (D135{}; this machine takes {} now, D260)",
+  REXLOG_INFO("[native_x_renderer] pipelines compile on {} threads (D135{}; this machine takes {} now, D262)",
               compile_threads, apu_note, limit);
   // Every draw maps its constant buffers from the dynamic heap (system, bool/loop and fetch constants:
   // 1.4 KB, plus the float constants its shaders use), with several frames in flight.
