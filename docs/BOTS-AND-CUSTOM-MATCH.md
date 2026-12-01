@@ -65,7 +65,17 @@ offline or LAN play and for real servers.
 - **Late joiners:** since 20 Nov a bot leaves to make room for a joining player (see "Upstream's changes" above).
 - **Where they spawn:** at their own side's soldier spawn points. Spawn points that put the soldier straight into a
   vehicle are skipped once seen.
-- **Kit:** one of the side's three kits, picked by how often human players pick each one (see "What bots learn").
+- **Class (0.4.8.6, bots2-0486):** one of the side's three kits, chosen at every spawn by quotas
+  (`bot_brain.h` `ChooseClass`, TekRantGaming's pick of 1 Dec 2026):
+  - at least one Scout for every five bots of a side;
+  - no class above 45% of a side's bots;
+  - a squad leans away from a class it already has (x0.6 a squad mate in it, as RCBot2 does);
+  - the rest by how often human players pick each one (see "What bots learn").
+
+  Before, the players' picks alone chose (about 40% Infantry, 45% Rifleman, 15% Scout from the shipped set), with
+  nothing to balance a side: in one 30-bot Guadalcanal match 14 of the US side's 26 spawns were Infantry, the bazooka
+  class. The server log gives the classes on each side every 30 s ("classes (Infantry/Rifleman/Scout)"). A bot only
+  ever holds its own kit's weapons (the game's kit gives them).
 - **Names:** a first and a last name for their side, from our own lists of common 1940s names: American given name
   first for the Marines, Japanese family name first for Japan (for example "Eugene Ross", "Fujita Makoto"). At most 15
   characters, the limit of a player's name, and never the same as another name on the server. Since 20 Nov every bot
@@ -107,7 +117,8 @@ and the measurements.
 - **Callouts:** a bot that spots an enemy tells its side; bots within 90 m of the place hear it a second or two later,
   4 m off, and look that way (suspicion only).
 - **Memory:** a spotted enemy's last seen place is kept 9 s (6 to 15 by level). The bot watches that place, may go
-  carefully to it (rarely into several enemies, never after the memory is gone) or throws a grenade there if it has
+  carefully to it (rarely into several enemies, never after the memory is gone) or throws a grenade there (see
+  "Grenades" below) if it has
   one and the enemy went behind cover 8 to 26 m off. It never fires at an enemy it does not see.
 - **Reaction:** from spotted to the first shot 0.32 to 0.62 s (by level), slower for a surprise, quicker for an enemy it
   was already looking for.
@@ -270,7 +281,83 @@ Known: with all bots on both sides (no humans) the new bots kill fewer of each o
 against 33 to 45 in 7 minutes with 62 bots): they wait to spot and react, take cover and fall back, and never fire
 at what they cannot see. Their aim model was corrected on 30 Nov (a settled aim was off by its full sway every shot).
 
+### Grenades (0.4.8.6, bots2-0486)
+
+TekRantGaming, 1 Dec 2026: "I don't want the bots to constantly throw grenades, as that would be annoying, I think it
+would be nice to have that behaviour in there where they can throw grenades"; his pick: occasional.
+- **When:** once a second a bot with a grenade left scores the enemies it knows of (`bot_brain.h` `GrenadeScore`,
+  YaPB's and Game AI Pro's pattern). Worth a grenade:
+  - two or more enemies within 4 m of each other;
+  - one just gone behind cover (or showing only its head over it);
+  - one dug in (not moving for 3 s) out of sight;
+  - one in a flag's area.
+- **Never:**
+  - under 9 m (its own blast) or over 30 m;
+  - with one of its side within 6 m of the spot;
+  - with the arc blocked (two rays, up over the middle and down to the spot).
+- **How often:** a bot waits 30 to 45 s after a throw, and a side throws at most two in any 10 s.
+- **The throw:** the grenade taken (button 18), aimed up for the arc with a looser aim than a rifle's, thrown with the
+  trigger; the gun comes back by itself.
+- **Before:** one rule (an enemy lost behind cover 8 to 26 m off under 3 s ago), and half the bots that took a
+  grenade never threw it (their aim did not settle in time).
+
 ### Getting around
+
+**0.4.8.6 (bots2-0486): a navigation mesh, a better grid, and no more standing still.** TekRantGaming, 1 Dec 2026:
+"Still quite often found bots stuck in certain locations or just standing still as if they'd given up. But still
+can't figure out how to break fences." The study behind it (bot-research-0486, the shared notes) found:
+- a pinned bot stopped pushing for 20 s on purpose (the "given up" bots);
+- the 2 m grid treated a wall's or a fence's top as a 1.4 m step and missed doorways off a cell's centre line;
+- stuck bots closed the steps round them one by one until no way was left;
+- the shipped Guadalcanal and Iwo Jima grids were refused on every server;
+- the melee at a fence reset itself, so one bot swung 44 times at one wall.
+
+- **The navigation mesh** (`bot_nav.h`, `bot_nav.cpp`; Recast & Detour 1.6.0, zlib, `bf/third_party/recastnavigation`):
+  - Where a map has `data/bots/navmesh/<map>.nav` (or the server's own `bots/navmesh/<map>.nav`), bots on foot route
+    over it. Routes go round walls and through doorways, up stairs and ramps to upper floors, with 0.4 m kept from
+    walls.
+  - Its routes cost what the grid's did: often walked steps cheaper, where the side died dearer, the ways into its
+    flag, 35 m round a tank it cannot hurt four times dearer.
+  - Off the mesh (a deck, a vehicle's side) or in the water, a bot uses the grid; vehicles keep their own steering.
+- **How a mesh is made** (developer builds, once per map; there is no level source, so the level is sampled as the
+  game's own ray test sees it):
+  - Run a server with `BF_BOT_NAVBUILD=1` and one bot. Every 0.2 m column of the play area (the spawns' and flags'
+    120 m round) gets rays from above for its floors (up to six, 6 m apart at most: roofs, upper floors, decks).
+  - Rays across at the knee and waist find what is thin: a fence, a rail, a thin wall.
+  - Recast turns each 25.6 m tile into polygons, and the mesh is saved to `bots/navmesh/<map>.nav`.
+  - Guadalcanal: 980 tiles, 47 million rays, 4.5 minutes on the development PC. Parked vehicles are looked through.
+  - The files go in `bf/data/bots/navmesh/` and ship beside the signed shared set, unsigned (TekRantGaming's choice,
+    1 Dec 2026). A missing or damaged file leaves the map on the grid.
+- **Fences:**
+  - The game lets a soldier break a wooden fence with melee (B on foot: the Infantry's wrench, the Rifleman's bayonet,
+    the Scout's knife). The fence objects have health in the game data.
+  - In the mesh, something thin and lower than 1.7 m is a fence's area: routes may cross it (four times the cost of
+    ground), and the point where a route enters it is marked. A bot coming to that point with something at its waist
+    swings first, before pushing at it.
+  - On the grid, a square where a swing cleared the way is remembered, and the next bot there swings first.
+  - A swing that clears the way is logged ("broke what was in its way"); the steps there are opened again.
+  - Two swings that do not clear it mark the place as unbreakable for the level (a sandbag wall, a kerb, barbed
+    wire): never swung at again, and the routes go round it (YaPB's model).
+  - A bot's tries count per place (3 m round), so a side step no longer resets them.
+- **Getting unstuck** (`bot_brain.h` `UnstickStage`): stuck is under 0.6 m in 2 s while asking to move, forward or
+  sideways. Each time in a row goes one step further:
+  1. a side step (with a jump every second time);
+  2. backing off the way it came;
+  3. a new way, with the step in front closed (on a mesh route, the spot kept off 20 s);
+  4. 12 s without coming 3 m: back along its own trail (a point every 2 m it walked) to 10 m or more back;
+  5. 20 s pinned: its flag given up for 2 minutes, and the trail walk again.
+
+  It never stands still: until 0.4.8.6 a bot still pinned 25 s on stopped pushing for 20 s. A bot whose every step
+  out of its square is closed by stuck closures has them cleared (the rays try again), and a search that finds no way
+  is not repeated for 2 s.
+- **The grid's steps** (`bot_brain.h` `StepWalkable`):
+  - A climb over 0.55 m between two 2 m cells is a step only where the ground half way lies between them (a slope).
+    Where it is level with one end, it is a ledge (a wall's top, a fence's rail), closed.
+  - Down is always a step within the limit.
+  - A second ray at the knee finds a fence's lower rail or a sandbag row the chest-high ray passed over.
+  - Grids are "BGR3" from 0.4.8.6. Older ones (BGR2, and BGR1 apart from their wrong water) keep their cells, and
+    their steps are tested again by the level's scan. The shipped Guadalcanal and Iwo Jima grids were refused on
+    every server before.
 
 - No navigation data ships with the game, so the bots build their own: a grid of 2 m cells learned with the game's
   own ray test (its collision), and an A* search over it.
@@ -532,6 +619,7 @@ names. The backend keeps which official server handed each file in (its folder n
 | `bf_bots_engage_range` | cvar | 1.0 | A scale on the preferred fighting range. |
 | `bf_bots_equipment` | cvar | on | Rocket launchers, rifle grenades, grenades and explosive packs. |
 | `bf_bots_audit` | cvar | off | A sight audit every 30 s (below); also `BF_BOT_AUDIT=1`. |
+| `bf_bots_navmesh` | cvar | on | Bots on foot route over the map's navigation mesh where it has one (off: the 2 m grid only; for A/B tests). |
 | `bf_bots_log_perception` | cvar | off | Each bot's sights, sounds, plans and weapon picks in the log; also `BF_BOT_PERCEPTION=1`. |
 
 There is no Co-op mode (bots on one team only) and no bot settings in the
@@ -785,6 +873,7 @@ Reported by the player on 19 Nov 2026 and not yet fixed or not yet confirmed fix
 | `bf_bots` | `bots.cpp` | 0 (clamped to 0 to 24) |
 | `bf_bots_squad_humans` | `bots.cpp` | true |
 | `bf_bots_shared_data` | `bots.cpp` | true |
+| `bf_bots_navmesh` | `bots.cpp` | true |
 | `bf_bots_share` | `bots.cpp` | false (the server manager sets it on an official package) |
 | `bf_bots_share_minutes` | `bots.cpp` | 15 |
 | `bf_bots_share_min_players` | `bots.cpp` | 3 |
@@ -812,6 +901,10 @@ Reported by the player on 19 Nov 2026 and not yet fixed or not yet confirmed fix
 | `BF_BOT_PERCEPTION=1` | any | The perception log (`bf_bots_log_perception`). |
 | `BF_BOT_SCENARIO=all`, or a list of `clear,wall,behind_walk,behind_run,break` | developer | The perception scenarios (with `BF_BOTS=2` and `BF_BOT_SCENARIO_TEAM=1`): see "Perception and combat (0.4.8.6)". |
 | `BF_BOT_SCENARIO_TEAM=<1 or 2>` | developer | Every bot joins that side. |
+| `BF_BOT_NAVBUILD=1` | developer | Makes the level's navigation mesh (one bot, standing still; see "Getting around"), saved to `bots/navmesh/<map>.nav`. |
+| `BF_BOT_NAVBUILD_MS=<ms>` | developer | Its rays' time a tick (40 by default; 200 on a build server alone). |
+| `BF_BOT_NAVBUILD_EXIT=1` | developer | The program ends once the mesh is saved. |
+| `BF_BENCH_FREECAM=<s>,spot` with `BF_BENCH_SPOT=<x>,<y>,<z>,<look x>,<look y>,<look z>` | developer | A client's free camera still at a place, filming the bots there (bench_freecam.cpp). |
 
 - `BF_HOST_LAN_AT_START=1` makes the game host a LAN Custom Match from its saved choices as it starts (the game also
   uses it to restart into a LAN host).

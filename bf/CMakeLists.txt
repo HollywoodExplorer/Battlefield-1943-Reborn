@@ -184,6 +184,21 @@ else()
     add_executable(bf1943 ${BF1943_SOURCES})
 endif()
 
+# Recast & Detour (recastnavigation 1.6.0, zlib licence, third_party/recastnavigation, unchanged): the bots' navigation
+# mesh (src/bot_nav.cpp, bots2-0486). Built with DT_POLYREF64 (a large level's tile count) and DT_VIRTUAL_QUERYFILTER
+# (the bots' own route costs), the library and bot_nav.cpp alike; bots.cpp sees only bot_nav.h.
+file(GLOB BF_RECAST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Recast/Source/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Detour/Source/*.cpp")
+add_library(bf_recast STATIC ${BF_RECAST_SOURCES} src/bot_nav.cpp)
+target_include_directories(bf_recast
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Recast/Include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/recastnavigation/Detour/Include")
+target_compile_definitions(bf_recast PRIVATE DT_POLYREF64 DT_VIRTUAL_QUERYFILTER)
+target_compile_features(bf_recast PRIVATE cxx_std_20)
+target_link_libraries(bf1943 PRIVATE bf_recast)
+
 # Players get our Vulkan renderer only (DECISIONS.md, 5 Nov 2026 evening). The SDK's Xenos plugin (D3D12) is in the
 # developer build only, to capture reference frames.
 option(BF_DEV_TOOLS "Build the developer aids" OFF)
@@ -201,7 +216,7 @@ target_include_directories(bf1943 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sr
 # own code goes back to it (the flag given last wins). King Kong found this on the ROG Ally (its commit 39064772):
 # its recompiled movie decoder went from 13 to 30 FPS. (The renderer's targets: after their add_subdirectory below.)
 if(UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-    foreach(_bf_target bf1943 bf1943_recomp bf1943_recompiled)
+    foreach(_bf_target bf1943 bf1943_recomp bf1943_recompiled bf_recast)
         if(TARGET ${_bf_target})
             target_compile_options(${_bf_target} PRIVATE -mcmodel=small)
         endif()

@@ -13,6 +13,8 @@
 //   pan[,<s a turn>] (default 40 s; the black band over the sun at the horizon, 0.4.8.6): from 18 m over where the
 //                    soldier stood (BF_BENCH_PAN_HEIGHT=<m> another height), turning on the spot all the way round, looking 2 degrees over the horizon, so the
 //                    sun low over the sea crosses the view once a turn.
+//   spot             (bots2-0486, the bots' tests): still, at BF_BENCH_SPOT="<x>,<y>,<z>,<look x>,<look y>,<look z>",
+//                    filming a place (a fence the bots break, a corner they got stuck at, a grenade's landing).
 // The HUD is hidden while it flies (native_x_renderer_hide_hud).
 //
 // BF_BENCH_EXPLODE_VIEW=<metres>[,<half angle>] (with the server's BF_BENCH_EXPLODE=view, bench_explode.cpp): the
@@ -33,6 +35,7 @@
 #if defined(BF_DEV_TOOLS)
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -155,6 +158,17 @@ double LapSeconds() {
 
 // The camera's place and the point it looks at, `t` seconds into its flight.
 void Pose(double t, V3* place, V3* look) {
+  if (g_cfg.path == "spot") {
+    static const std::array<float, 6> spot = [] {
+      std::array<float, 6> v{0, 100, 0, 0, 0, 10};
+      const char* e = std::getenv("BF_BENCH_SPOT");
+      if (e) std::sscanf(e, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+      return v;
+    }();
+    *place = V3{spot[0], spot[1], spot[2]};
+    *look = V3{spot[3], spot[4], spot[5]};
+    return;
+  }
   if (g_cfg.path == "wind") {
     const V3 way = Norm(V3{6, 0, 3}), across = Norm(V3{-3, 0, 6});
     const double leg = std::fmod(t, 16.0);

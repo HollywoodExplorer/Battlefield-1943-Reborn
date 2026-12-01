@@ -1,0 +1,430 @@
+// The bots' navigation mesh: see bot_nav.h. Recast & Detour (recastnavigation 1.6.0, zlib licence) do the work; this
+// file feeds Recast columns of solid spans (rcAddSpan, no triangles: we have no level geometry, only what the game's
+// ray test finds) and keeps the level's mesh for the bots' routes.
+// Built with DT_POLYREF64 (more than 4,096 tiles on a large level) and DT_VIRTUAL_QUERYFILTER (the bots' own costs).
+#include "bot_nav.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+
+#include "DetourCommon.h"
+#include "DetourNavMesh.h"
+#include "DetourNavMeshBuilder.h"
+#include "DetourNavMeshQuery.h"
+#include "Recast.h"
+
+#if !defined(DT_POLYREF64) || !defined(DT_VIRTUAL_QUERYFILTER)
+#error "bot_nav.cpp and recastnavigation must be built with DT_POLYREF64 and DT_VIRTUAL_QUERYFILTER"
+#endif
+
+namespace bf1943::botnav {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr uint32_t kMagic = 0x4D4E4642;  // "BFNM"
+constexpr uint32_t kVersion = 1;
+constexpr int kMaxPolysPerTile = 1 << 15;
+constexpr uint16_t kFlagWalk = 1;
+
+float AreaCost(uint8_t area) {
+  switch (area) {
+    case kAreaFence: return 4.0f;   // through a fence (a swing first) only when the way round is much longer
+    case kAreaWater: return 10.0f;  // swimming: slow, no shooting (as the grid's kSwimCost)
+    default: return 1.0f;
+  }
+}
+
+struct BlockSpot {
+  float x, y, z, r;
+  Clock::time_point until;
+};
+
+// The players' server's mesh, its query and the blocked spots (the server's tick only; the mutex for the level change).
+std::mutex g_mutex;
+dtNavMesh* g_nav = nullptr;
+dtNavMeshQuery* g_query = nullptr;
+std::string g_desc;
+std::vector<BlockSpot> g_blocks;
+
+class Filter : public dtQueryFilter {
+ public:
+  const CostFn* cost = nullptr;
+  float getCost(const float* pa, const float* pb, const dtPolyRef, const dtMeshTile*, const dtPoly*, const dtPolyRef,
+                const dtMeshTile*, const dtPoly* cur_poly, const dtPolyRef, const dtMeshTile*,
+                const dtPoly*) const override {
+    float c = dtVdist(pa, pb) * AreaCost(cur_poly->getArea());
+    if (!g_blocks.empty()) {
+      const float mx = 0.5f * (pa[0] + pb[0]), my = 0.5f * (pa[1] + pb[1]), mz = 0.5f * (pa[2] + pb[2]);
+      const auto now = Clock::now();
+      for (const BlockSpot& b : g_blocks) {
+        if (now >= b.until) continue;
+        const float dx = mx - b.x, dz = mz - b.z;
+        if (dx * dx + dz * dz < b.r * b.r && std::fabs(my - b.y) < 3.0f) c *= 1000.0f;
+      }
+    }
+    if (cost && *cost) c *= std::max(0.05f, (*cost)(pa, pb));
+    return c;
+  }
+};
+
+uint8_t AreaOf(const dtNavMesh* nav, dtPolyRef ref) {
+  const dtMeshTile* tile = nullptr;
+  const dtPoly* poly = nullptr;
+  if (!ref || dtStatusFailed(nav->getTileAndPolyByRef(ref, &tile, &poly)) || !poly) return 0;
+  return poly->getArea();
+}
+
+}  // namespace
+
+// ---- Builder ---------------------------------------------------------------------------------------------------
+
+struct Builder::Impl {
+  Config cfg;
+  float orig[2] = {0, 0};
+  int tiles_x = 0, tiles_z = 0, added = 0, polys = 0;
+  dtNavMesh* nav = nullptr;
+  ~Impl() {
+    if (nav) dtFreeNavMesh(nav);
+  }
+};
+
+Builder::Builder() : impl_(new Impl) {}
+Builder::~Builder() { delete impl_; }
+
+bool Builder::Begin(const float min_xz[2], const float max_xz[2], const Config& cfg) {
+  Impl& m = *impl_;
+  m.cfg = cfg;
+  if (m.nav) dtFreeNavMesh(m.nav), m.nav = nullptr;
+  m.added = m.polys = 0;
+  const float tw = cfg.tile * cfg.cs;
+  if (!(max_xz[0] > min_xz[0]) || !(max_xz[1] > min_xz[1]) || tw <= 0) return false;
+  m.orig[0] = min_xz[0], m.orig[1] = min_xz[1];
+  m.tiles_x = int(std::ceil((max_xz[0] - min_xz[0]) / tw));
+  m.tiles_z = int(std::ceil((max_xz[1] - min_xz[1]) / tw));
+  if (m.tiles_x * m.tiles_z > (1 << 16)) return false;
+  m.nav = dtAllocNavMesh();
+  if (!m.nav) return false;
+  dtNavMeshParams p{};
+  p.orig[0] = m.orig[0], p.orig[1] = 0, p.orig[2] = m.orig[1];
+  p.tileWidth = tw, p.tileHeight = tw;
+  p.maxTiles = m.tiles_x * m.tiles_z;
+  p.maxPolys = kMaxPolysPerTile;
+  return dtStatusSucceed(m.nav->init(&p));
+}
+
+int Builder::Tiles() const { return impl_->tiles_x * impl_->tiles_z; }
+int Builder::TilesAdded() const { return impl_->added; }
+int Builder::Polys() const { return impl_->polys; }
+
+void Builder::TileColumns(int i, float* x0, float* z0, int* w, int* h) const {
+  const Impl& m = *impl_;
+  const int tx = i % std::max(1, m.tiles_x), tz = i / std::max(1, m.tiles_x);
+  *x0 = m.orig[0] + (float(tx * m.cfg.tile - m.cfg.border) + 0.5f) * m.cfg.cs;
+  *z0 = m.orig[1] + (float(tz * m.cfg.tile - m.cfg.border) + 0.5f) * m.cfg.cs;
+  *w = *h = m.cfg.tile + 2 * m.cfg.border;
+}
+
+bool Builder::AddTile(int i, const std::vector<Column>& columns, std::string* log) {
+  Impl& m = *impl_;
+  const Config& c = m.cfg;
+  const int tx = i % std::max(1, m.tiles_x), tz = i / std::max(1, m.tiles_x);
+  const int w = c.tile + 2 * c.border, h = w;
+  if (!m.nav || int(columns.size()) != w * h) {
+    if (log) *log = "no mesh begun, or the wrong number of columns";
+    return false;
+  }
+  float ymin = 1e9f, ymax = -1e9f;
+  bool ground = false;
+  for (const Column& col : columns)
+    for (const Span& s : col) {
+      ymin = std::min(ymin, s.lo), ymax = std::max(ymax, s.hi);
+      ground = ground || s.area != 0;
+    }
+  if (!ground) return true;  // (sea, or nothing: no tile)
+  float bmin[3] = {m.orig[0] + float(tx * c.tile - c.border) * c.cs, ymin - 1.0f, m.orig[1] + float(tz * c.tile - c.border) * c.cs};
+  float bmax[3] = {bmin[0] + float(w) * c.cs, ymax + c.agent_height + 1.0f, bmin[2] + float(h) * c.cs};
+  rcContext ctx(false);
+  rcHeightfield* hf = rcAllocHeightfield();
+  rcCompactHeightfield* chf = nullptr;
+  rcContourSet* cset = nullptr;
+  rcPolyMesh* pmesh = nullptr;
+  rcPolyMeshDetail* dmesh = nullptr;
+  unsigned char* data = nullptr;
+  int data_size = 0;
+  auto fail = [&](const char* why) {
+    if (log) *log = why;
+    rcFreeHeightField(hf), rcFreeCompactHeightfield(chf), rcFreeContourSet(cset), rcFreePolyMesh(pmesh);
+    rcFreePolyMeshDetail(dmesh);
+    if (data) dtFree(data);
+    return false;
+  };
+  if (!hf || !rcCreateHeightfield(&ctx, *hf, w, h, bmin, bmax, c.cs, c.ch)) return fail("heightfield");
+  for (int z = 0; z < h; ++z)
+    for (int x = 0; x < w; ++x)
+      for (const Span& s : columns[size_t(z) * size_t(w) + size_t(x)]) {
+        int lo = int(std::floor((s.lo - bmin[1]) / c.ch)), hi = int(std::ceil((s.hi - bmin[1]) / c.ch));
+        lo = std::clamp(lo, 0, RC_SPAN_MAX_HEIGHT - 1), hi = std::clamp(hi, lo + 1, RC_SPAN_MAX_HEIGHT);
+        if (!rcAddSpan(&ctx, *hf, x, z, uint16_t(lo), uint16_t(hi), s.area, 1)) return fail("span");
+      }
+  const int height_vx = int(std::ceil(c.agent_height / c.ch)), climb_vx = int(std::floor(c.agent_climb / c.ch));
+  const int radius_vx = int(std::ceil(c.agent_radius / c.cs));
+  rcFilterLowHangingWalkableObstacles(&ctx, climb_vx, *hf);
+  rcFilterLedgeSpans(&ctx, height_vx, climb_vx, *hf);
+  rcFilterWalkableLowHeightSpans(&ctx, height_vx, *hf);
+  chf = rcAllocCompactHeightfield();
+  if (!chf || !rcBuildCompactHeightfield(&ctx, height_vx, climb_vx, *hf, *chf)) return fail("compact heightfield");
+  if (!rcErodeWalkableArea(&ctx, radius_vx, *chf)) return fail("erode");
+  if (!rcBuildDistanceField(&ctx, *chf)) return fail("distance field");
+  if (!rcBuildRegions(&ctx, *chf, c.border, 16, 400)) return fail("regions");
+  cset = rcAllocContourSet();
+  if (!cset || !rcBuildContours(&ctx, *chf, 1.3f, int(12.0f / c.cs), *cset)) return fail("contours");
+  if (cset->nconts == 0) {
+    rcFreeHeightField(hf), rcFreeCompactHeightfield(chf), rcFreeContourSet(cset);
+    return true;  // (nothing a soldier stands on here)
+  }
+  pmesh = rcAllocPolyMesh();
+  if (!pmesh || !rcBuildPolyMesh(&ctx, *cset, 6, *pmesh)) return fail("polygon mesh");
+  dmesh = rcAllocPolyMeshDetail();
+  if (!dmesh || !rcBuildPolyMeshDetail(&ctx, *pmesh, *chf, c.cs * 6.0f, c.ch, *dmesh)) return fail("detail mesh");
+  if (pmesh->npolys == 0) {
+    rcFreeHeightField(hf), rcFreeCompactHeightfield(chf), rcFreeContourSet(cset), rcFreePolyMesh(pmesh);
+    rcFreePolyMeshDetail(dmesh);
+    return true;
+  }
+  if (pmesh->nverts >= 0xffff) return fail("too many vertices in a tile");
+  for (int p = 0; p < pmesh->npolys; ++p) pmesh->flags[p] = pmesh->areas[p] != RC_NULL_AREA ? kFlagWalk : 0;
+  dtNavMeshCreateParams params{};
+  params.verts = pmesh->verts, params.vertCount = pmesh->nverts;
+  params.polys = pmesh->polys, params.polyAreas = pmesh->areas, params.polyFlags = pmesh->flags;
+  params.polyCount = pmesh->npolys, params.nvp = pmesh->nvp;
+  params.detailMeshes = dmesh->meshes, params.detailVerts = dmesh->verts, params.detailVertsCount = dmesh->nverts;
+  params.detailTris = dmesh->tris, params.detailTriCount = dmesh->ntris;
+  params.walkableHeight = c.agent_height, params.walkableRadius = c.agent_radius, params.walkableClimb = c.agent_climb;
+  params.tileX = tx, params.tileY = tz, params.tileLayer = 0;
+  rcVcopy(params.bmin, pmesh->bmin), rcVcopy(params.bmax, pmesh->bmax);
+  params.cs = c.cs, params.ch = c.ch;
+  params.buildBvTree = true;
+  if (!dtCreateNavMeshData(&params, &data, &data_size)) return fail("tile data");
+  if (dtStatusFailed(m.nav->addTile(data, data_size, DT_TILE_FREE_DATA, 0, nullptr))) return fail("add tile");
+  data = nullptr;  // (the mesh owns it now)
+  ++m.added, m.polys += pmesh->npolys;
+  rcFreeHeightField(hf), rcFreeCompactHeightfield(chf), rcFreeContourSet(cset), rcFreePolyMesh(pmesh);
+  rcFreePolyMeshDetail(dmesh);
+  return true;
+}
+
+namespace {
+void Put(std::ofstream& f, const void* p, size_t n) { f.write(static_cast<const char*>(p), std::streamsize(n)); }
+template <typename T>
+void PutV(std::ofstream& f, const T& v) { Put(f, &v, sizeof(v)); }
+template <typename T>
+bool GetV(std::ifstream& f, T* v) { return bool(f.read(reinterpret_cast<char*>(v), sizeof(T))); }
+}  // namespace
+
+bool Builder::Save(const std::string& path, const std::string& map) const {
+  const Impl& m = *impl_;
+  if (!m.nav) return false;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  const std::string tmp = path + ".new";
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    PutV(f, kMagic), PutV(f, kVersion);
+    PutV(f, m.cfg);
+    const uint32_t name_len = uint32_t(std::min<size_t>(map.size(), 255));
+    PutV(f, name_len), Put(f, map.data(), name_len);
+    PutV(f, *m.nav->getParams());
+    uint32_t count = 0;
+    for (int t = 0; t < m.nav->getMaxTiles(); ++t) {
+      const dtMeshTile* tile = const_cast<const dtNavMesh*>(m.nav)->getTile(t);
+      if (tile && tile->header && tile->dataSize) ++count;
+    }
+    PutV(f, count);
+    for (int t = 0; t < m.nav->getMaxTiles(); ++t) {
+      const dtMeshTile* tile = const_cast<const dtNavMesh*>(m.nav)->getTile(t);
+      if (!tile || !tile->header || !tile->dataSize) continue;
+      PutV(f, uint32_t(tile->dataSize));
+      Put(f, tile->data, size_t(tile->dataSize));
+    }
+    if (!f) return false;
+  }
+  std::filesystem::rename(tmp, path, ec);
+  return !ec;
+}
+
+// ---- The players' server --------------------------------------------------------------------------------------
+
+void Unload() {
+  std::lock_guard lock(g_mutex);
+  if (g_query) dtFreeNavMeshQuery(g_query), g_query = nullptr;
+  if (g_nav) dtFreeNavMesh(g_nav), g_nav = nullptr;
+  g_desc.clear();
+  g_blocks.clear();
+}
+
+bool Load(const std::string& path, std::string* why) {
+  Unload();
+  std::ifstream f(path, std::ios::binary);
+  auto no = [&](const char* w) {
+    if (why) *why = w;
+    return false;
+  };
+  if (!f) return no("no file");
+  uint32_t magic = 0, version = 0, name_len = 0, count = 0;
+  Config cfg;
+  dtNavMeshParams params{};
+  if (!GetV(f, &magic) || magic != kMagic || !GetV(f, &version) || version != kVersion) return no("not a navigation mesh of this version");
+  if (!GetV(f, &cfg) || !GetV(f, &name_len) || name_len > 255) return no("a damaged header");
+  std::string map(name_len, '\0');
+  if (!f.read(map.data(), name_len) || !GetV(f, &params) || !GetV(f, &count)) return no("a damaged header");
+  if (params.maxTiles <= 0 || params.maxTiles > (1 << 16) || int(count) > params.maxTiles) return no("a damaged header");
+  dtNavMesh* nav = dtAllocNavMesh();
+  if (!nav || dtStatusFailed(nav->init(&params))) {
+    if (nav) dtFreeNavMesh(nav);
+    return no("the mesh could not be made");
+  }
+  int polys = 0;
+  for (uint32_t t = 0; t < count; ++t) {
+    uint32_t size = 0;
+    if (!GetV(f, &size) || size == 0 || size > (64u << 20)) {
+      dtFreeNavMesh(nav);
+      return no("a damaged tile");
+    }
+    unsigned char* data = static_cast<unsigned char*>(dtAlloc(size, DT_ALLOC_PERM));
+    if (!data || !f.read(reinterpret_cast<char*>(data), size)) {
+      if (data) dtFree(data);
+      dtFreeNavMesh(nav);
+      return no("a damaged tile");
+    }
+    const dtMeshHeader* header = reinterpret_cast<const dtMeshHeader*>(data);
+    if (size < sizeof(dtMeshHeader) || header->magic != DT_NAVMESH_MAGIC || header->version != DT_NAVMESH_VERSION ||
+        dtStatusFailed(nav->addTile(data, int(size), DT_TILE_FREE_DATA, 0, nullptr))) {
+      dtFree(data);
+      dtFreeNavMesh(nav);
+      return no("a damaged tile");
+    }
+    polys += header->polyCount;
+  }
+  dtNavMeshQuery* query = dtAllocNavMeshQuery();
+  if (!query || dtStatusFailed(query->init(nav, 16384))) {
+    if (query) dtFreeNavMeshQuery(query);
+    dtFreeNavMesh(nav);
+    return no("the query could not be made");
+  }
+  std::lock_guard lock(g_mutex);
+  g_nav = nav, g_query = query;
+  char text[200];
+  std::snprintf(text, sizeof(text), "%s: %u tiles, %d polygons, %.1f m columns", map.c_str(), count, polys, double(cfg.cs));
+  g_desc = text;
+  return true;
+}
+
+bool Loaded() {
+  std::lock_guard lock(g_mutex);
+  return g_nav != nullptr;
+}
+
+std::string Describe() {
+  std::lock_guard lock(g_mutex);
+  return g_desc;
+}
+
+bool FindPath(const float start[3], const float end[3], const CostFn& cost, std::vector<PathPoint>* out, bool* complete) {
+  std::lock_guard lock(g_mutex);
+  out->clear();
+  *complete = false;
+  if (!g_nav || !g_query) return false;
+  Filter filter;
+  filter.cost = &cost;
+  filter.setIncludeFlags(kFlagWalk);
+  const float near_ext[3] = {1.5f, 3.0f, 1.5f};
+  dtPolyRef sref = 0, eref = 0;
+  float sp[3], ep[3];
+  if (dtStatusFailed(g_query->findNearestPoly(start, near_ext, &filter, &sref, sp)) || !sref) return false;
+  // The goal may lie off the mesh (a flag's pole, a spot on a roof): the polygon nearest it, looked for further out.
+  const float goal_ext[3] = {6.0f, 8.0f, 6.0f};
+  if (dtStatusFailed(g_query->findNearestPoly(end, goal_ext, &filter, &eref, ep)) || !eref) {
+    const float far_ext[3] = {20.0f, 20.0f, 20.0f};
+    if (dtStatusFailed(g_query->findNearestPoly(end, far_ext, &filter, &eref, ep)) || !eref) return true;  // (no way)
+  }
+  constexpr int kMaxPolys = 1024, kMaxStraight = 256;
+  static dtPolyRef polys[kMaxPolys];
+  int npolys = 0;
+  g_query->findPath(sref, eref, sp, ep, &filter, polys, &npolys, kMaxPolys);
+  if (npolys <= 0) return true;
+  float target[3];
+  dtVcopy(target, ep);
+  *complete = polys[npolys - 1] == eref;
+  if (!*complete) g_query->closestPointOnPoly(polys[npolys - 1], ep, target, nullptr);
+  static float verts[kMaxStraight * 3];
+  static unsigned char flags[kMaxStraight];
+  static dtPolyRef refs[kMaxStraight];
+  int nstraight = 0;
+  g_query->findStraightPath(sp, target, polys, npolys, verts, flags, refs, &nstraight, kMaxStraight,
+                            DT_STRAIGHTPATH_AREA_CROSSINGS);
+  for (int i = 1; i < nstraight; ++i) {
+    PathPoint pt;
+    dtVcopy(pt.p, &verts[i * 3]);
+    pt.fence = i + 1 < nstraight && AreaOf(g_nav, refs[i]) == kAreaFence;
+    out->push_back(pt);
+  }
+  return true;
+}
+
+bool OnMesh(const float p[3], float r) {
+  std::lock_guard lock(g_mutex);
+  if (!g_nav || !g_query) return false;
+  dtQueryFilter filter;
+  filter.setIncludeFlags(kFlagWalk);
+  const float ext[3] = {r, 2.0f, r};
+  dtPolyRef ref = 0;
+  float np[3];
+  if (dtStatusFailed(g_query->findNearestPoly(p, ext, &filter, &ref, np)) || !ref) return false;
+  const float dx = np[0] - p[0], dz = np[2] - p[2];
+  return dx * dx + dz * dz <= r * r;
+}
+
+void Block(float x, float y, float z, float r, float seconds) {
+  std::lock_guard lock(g_mutex);
+  const auto now = Clock::now();
+  g_blocks.erase(std::remove_if(g_blocks.begin(), g_blocks.end(), [&](const BlockSpot& b) { return now >= b.until; }),
+                 g_blocks.end());
+  if (g_blocks.size() >= 256) g_blocks.erase(g_blocks.begin());
+  g_blocks.push_back({x, y, z, r, now + std::chrono::milliseconds(int64_t(seconds * 1000))});
+}
+
+void ForEachPoly(const std::function<void(uint8_t, int, const float*)>& fn) {
+  std::lock_guard lock(g_mutex);
+  if (!g_nav) return;
+  const dtNavMesh* nav = g_nav;
+  float v[DT_VERTS_PER_POLYGON * 3];
+  for (int t = 0; t < nav->getMaxTiles(); ++t) {
+    const dtMeshTile* tile = nav->getTile(t);
+    if (!tile || !tile->header) continue;
+    for (int p = 0; p < tile->header->polyCount; ++p) {
+      const dtPoly& poly = tile->polys[p];
+      if (poly.getType() != DT_POLYTYPE_GROUND) continue;
+      for (int k = 0; k < poly.vertCount; ++k) dtVcopy(&v[k * 3], &tile->verts[poly.verts[k] * 3]);
+      fn(poly.getArea(), poly.vertCount, v);
+    }
+  }
+}
+
+void Unblock(float x, float z, float r) {
+  std::lock_guard lock(g_mutex);
+  g_blocks.erase(std::remove_if(g_blocks.begin(), g_blocks.end(),
+                                [&](const BlockSpot& b) {
+                                  const float dx = b.x - x, dz = b.z - z;
+                                  return dx * dx + dz * dz < r * r;
+                                }),
+                 g_blocks.end());
+}
+
+}  // namespace bf1943::botnav

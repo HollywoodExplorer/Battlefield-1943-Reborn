@@ -310,4 +310,150 @@ inline bool Pursue(const Tuning& t, float lost_for, float dist, int enemies_know
   return u < 0.25f + 0.6f * t.aggression - dist / 120.0f;
 }
 
+// ---- Classes (bots2-0486, 1 Dec 2026) ----------------------------------------------------------------------------
+// TekRantGaming, 1 Dec 2026: "make sure that they're actually varied in what class they're selecting when they spawn
+// in", and his pick of the quotas: at least one Scout for every five bots of a side, no class above 45% of a side's
+// bots, squads preferring the classes they lack, the rest by the human players' picks. Before, each bot drew its class
+// from the players' picks alone, with nothing to balance a side (run obs_guad30: 14 of the US side's 26 spawns were
+// Infantry, the bazooka class). The pattern is RCBot2's (a weight per class, times 0.6 for each squad mate already in
+// it) with TFBot's rosters (a minimum and a maximum per class).
+// Classes in the level's kit order: 0 Infantry (Support: SMG, bazooka), 1 Rifleman (Assault: rifle, rifle grenade),
+// 2 Scout (Specialist: sniper rifle, pistol, explosive pack).
+constexpr int kInfantry = 0, kRifleman = 1, kScout = 2;
+struct ClassCounts {
+  int n[3] = {0, 0, 0};
+  int total() const { return n[0] + n[1] + n[2]; }
+};
+// The class for a bot's next life. side: the other bots of its side by class (not the bot itself), squad: its squad
+// mates (bots and humans) by class, human_w: the players' picks as weights (each at least a little above 0), u: a
+// random number in [0, 1).
+inline int ChooseClass(const ClassCounts& side, const ClassCounts& squad, const double human_w[3], float u) {
+  const int bots = side.total() + 1;  // with this one
+  // At least one Scout for every five bots: short of that, a Scout.
+  if (side.n[kScout] < bots / 5) return kScout;
+  // No class above 45% of the side's bots (always room for one of each on a small side).
+  const int cap = std::max(1, int(std::floor(0.45 * bots)));
+  double w[3], total = 0;
+  for (int k = 0; k < 3; ++k) {
+    w[k] = std::max(human_w[k], 0.05);
+    if (side.n[k] + 1 > cap) w[k] = 0;
+    for (int m = 0; m < squad.n[k]; ++m) w[k] *= 0.6;
+    total += w[k];
+  }
+  if (total <= 0) {  // (every class at its cap: the one the side has fewest of)
+    int best = 0;
+    for (int k = 1; k < 3; ++k)
+      if (side.n[k] < side.n[best]) best = k;
+    return best;
+  }
+  double r = double(u) * total;
+  for (int k = 0; k < 3; ++k)
+    if ((r -= w[k]) < 0) return k;
+  return w[2] > 0 ? 2 : w[1] > 0 ? 1 : 0;
+}
+
+// ---- Grenades (bots2-0486) --------------------------------------------------------------------------------------
+// TekRantGaming, 1 Dec 2026: "I don't want the bots to constantly throw grenades, as that would be annoying, I think it
+// would be nice to have that behaviour in there where they can throw grenades", and his pick: occasional, one per bot
+// every 30 to 45 s at most, at most two a side in any 10 s, at good targets only. Before, one rule threw them (an enemy
+// lost behind cover 8 to 26 m off, under 3 s ago), and half the bots that took a grenade never threw it (their aim did
+// not settle in the 3 s, run obs_guad30: 28 taken, 12 thrown). The scoring follows YaPB's CheckGrenadesThrow (a
+// distance window, never with a team mate near the target, never at an enemy just seen up close) and the utility
+// pattern of Game AI Pro 3 ch. 13 (considerations multiplied, a cool-down that holds it near zero).
+struct GrenadeTarget {
+  float dist = 0;           // metres from the bot to where it would land
+  int enemies_near = 0;     // spotted enemies within 4 m of that place (the target counted)
+  int friends_near = 0;     // the bot's side within 6 m of that place
+  bool lost_behind_cover = false;  // the target went out of sight there under 5 s ago
+  bool still = false;       // the target has hardly moved for 3 s (dug in, a sniper)
+  bool in_flag_area = false;  // the target is in a flag's capture area the bot's side wants to hold or take
+  bool visible = false;     // the target is in sight now
+  bool arc_clear = true;    // the throw's arc is clear (two rays)
+};
+constexpr float kGrenadeMin = 9.0f, kGrenadeMax = 30.0f;  // metres: under 9 the bot would be in its own blast
+inline float GrenadeScore(const GrenadeTarget& g) {
+  if (g.dist < kGrenadeMin || g.dist > kGrenadeMax || g.friends_near > 0 || !g.arc_clear) return 0;
+  // Something worth a grenade: a group, a dug-in enemy, one in a flag's area, or one just gone behind cover.
+  float worth = 0;
+  if (g.enemies_near >= 2) worth = std::max(worth, 0.55f + 0.15f * float(std::min(g.enemies_near, 4) - 2));
+  if (g.lost_behind_cover) worth = std::max(worth, 0.6f);
+  if (g.still && !g.visible) worth = std::max(worth, 0.55f);  // a still enemy in sight is a target for the gun
+  if (g.in_flag_area) worth = std::max(worth, g.visible ? 0.5f : 0.6f);
+  if (g.still && g.in_flag_area) worth += 0.15f;
+  // The range: best at 14 to 24 m, fading toward the window's ends.
+  const float range = g.dist < 14.0f ? 0.6f + 0.4f * (g.dist - kGrenadeMin) / (14.0f - kGrenadeMin)
+                      : g.dist > 24.0f ? 1.0f - 0.4f * (g.dist - 24.0f) / (kGrenadeMax - 24.0f)
+                                       : 1.0f;
+  return std::clamp(worth * range, 0.0f, 1.0f);
+}
+constexpr float kGrenadeThrowScore = 0.45f;   // at or over this: thrown (when the cool-downs allow)
+constexpr float kGrenadeCooldownMin = 30.0f, kGrenadeCooldownMax = 45.0f;  // seconds a bot waits between throws
+constexpr int kGrenadesPerSide = 2;           // at most this many a side ...
+constexpr float kGrenadeSideWindow = 10.0f;   // ... in this many seconds
+// The bot's own wait after a throw (u: a random number in [0, 1)).
+inline float GrenadeCooldown(float u) { return kGrenadeCooldownMin + (kGrenadeCooldownMax - kGrenadeCooldownMin) * u; }
+// Whether the side may throw now: its throws' times (seconds, any clock).
+inline bool SideMayThrow(const float* times, int count, float now) {
+  int recent = 0;
+  for (int i = 0; i < count; ++i)
+    if (now - times[i] < kGrenadeSideWindow) ++recent;
+  return recent < kGrenadesPerSide;
+}
+// The aim a throw needs (radians): a grenade lands in a few metres' circle, so a rifle's tolerance is far too tight
+// (half the bots that took a grenade before never threw it): 2.5 m at the target's distance, at least 0.05 rad.
+inline float GrenadeAimTolerance(float dist) { return std::max(0.05f, std::atan2(2.5f, std::max(dist, 1.0f))); }
+
+// ---- Ground steps (bots2-0486) ----------------------------------------------------------------------------------
+// The grid's step between two 2 m cells (bots.cpp Step). Before, any rise up to 1.4 m was a step (1.4 m over 2 m is a
+// 35 degree hillside, which is why it was that high), so a ray that landed on a sandbag wall's or a fence's top made
+// that obstacle a "step" the soldier could not climb (study bot-research-0486, cause D: 31 of 139 pinned bots blocked
+// low, clear at 1.5 m). Now the ground half way between the two cells tells a slope from a ledge: on a slope it lies
+// near the middle of the two heights; at a ledge it is level with one end. A ledge is a step only up to what a soldier
+// climbs (kClimb).
+constexpr float kClimb = 0.55f;      // metres a soldier steps up without a jump
+constexpr float kMaxRise = 1.4f;     // the most a 2 m step may rise on a slope (35 degrees; diagonals x1.3)
+// ya, yb: the two cells' ground (from a to b); ymid: the ground half way (NAN: none found there); diagonal: a diagonal
+// step. Only a climb is tested: a soldier drops down any ledge within the limit (run p1_guad30, 1 Dec 2026: with the
+// test both ways, bots that had hopped onto a 0.9 m ledge at Guadalcanal's Japanese pier found every way down closed
+// and stayed there all match).
+inline bool StepWalkable(float ya, float yb, float ymid, bool diagonal) {
+  const float up = yb - ya;
+  if (std::fabs(up) > (diagonal ? kMaxRise * 1.3f : kMaxRise)) return false;
+  if (up <= kClimb) return true;  // level, a small step up, or a drop
+  if (!std::isfinite(ymid)) return false;  // (no ground half way: a gap, or something over it)
+  const float dev = std::fabs(ymid - 0.5f * (ya + yb));
+  return dev <= 0.25f * up + 0.05f;
+}
+
+// ---- Getting unstuck (bots2-0486) -------------------------------------------------------------------------------
+// TekRantGaming, 1 Dec 2026: "still quite often found bots stuck in certain locations or just standing still as if
+// they'd given up". They had: a pinned bot (under 3 m in 20 s) gave its flag up and, still pinned 25 s on, stopped
+// pushing for 20 s (30 such lines in a 62-bot match). Now every stage moves (the escalation of YaPB, Valve's NextBot,
+// Unvanquished and Red Eclipse: probe, back off, re-plan, give the goal up, never stand still).
+enum class Unstick : uint8_t {
+  kSideStep,   // a side step (and a jump every second time), as a player wriggles past a corner
+  kBackOff,    // 2 to 3 m straight back from what holds it, then a new way
+  kReplan,     // the steps in front closed and a new way planned
+  kBacktrack,  // back along its own trail 10 to 15 m (where it last walked freely), then a new way
+  kNewGoal,    // its flag given up for 2 minutes, and the trail walk again
+};
+inline const char* UnstickName(Unstick u) {
+  switch (u) {
+    case Unstick::kBackOff: return "backs off";
+    case Unstick::kReplan: return "plans a new way";
+    case Unstick::kBacktrack: return "walks back along its trail";
+    case Unstick::kNewGoal: return "gives its flag up and walks back";
+    default: return "side steps";
+  }
+}
+// The stage for a bot stuck `stucks` times in a row (each a 2 s check without progress) and `pinned_s` seconds without
+// coming 3 m (its pin timer).
+inline Unstick UnstickStage(int stucks, float pinned_s) {
+  if (pinned_s >= 20.0f) return Unstick::kNewGoal;
+  if (pinned_s >= 12.0f) return Unstick::kBacktrack;
+  if (stucks >= 4) return Unstick::kReplan;
+  if (stucks >= 2) return Unstick::kBackOff;
+  return Unstick::kSideStep;
+}
+
 }  // namespace bf1943::botbrain

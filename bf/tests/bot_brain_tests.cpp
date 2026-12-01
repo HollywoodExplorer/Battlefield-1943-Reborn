@@ -109,6 +109,81 @@ int main() {
   Check(ChoosePlan(t, outnumbered, 0.2f) == Plan::kRetreat, "three on one: back");
   Check(!Pursue(t, 2.0f, 30.0f, 3, false, 0.0f), "no chase into several enemies");
   Check(!Pursue(t, t.memory + 1, 10.0f, 1, false, 0.0f), "no chase after the memory is gone");
+
+  // Classes (bots2-0486): quotas per side, squads mixed, players' picks for the rest.
+  {
+    const double players[3] = {112, 128, 41};  // the shipped style.txt's picks
+    ClassCounts none, side;
+    side.n[kInfantry] = 2, side.n[kRifleman] = 2;  // four bots, no Scout: the fifth must be one
+    Check(ChooseClass(side, none, players, 0.0f) == kScout, "five bots, no Scout: a Scout");
+    ClassCounts heavy;
+    heavy.n[kInfantry] = 4, heavy.n[kRifleman] = 3, heavy.n[kScout] = 2;  // the tenth: Infantry is at its cap (4 of 10)
+    for (float u = 0; u < 1; u += 0.05f) Check(ChooseClass(heavy, none, players, u) != kInfantry, "no class above 45%");
+    // Over many draws on a large side, none above 45% and Scouts at least one in five.
+    ClassCounts big;
+    unsigned seed = 12345;
+    auto rnd = [&] { seed = seed * 1103515245u + 12345u; return float((seed >> 8) & 0xFFFF) / 65536.0f; };
+    for (int b = 0; b < 30; ++b) ++big.n[ChooseClass(big, none, players, rnd())];
+    Check(big.n[kScout] >= 30 / 5, "30 bots: at least 6 Scouts");
+    for (int k = 0; k < 3; ++k) Check(big.n[k] <= int(0.45 * 30) + 1, "30 bots: no class above 45%");
+    // A squad that has two Infantry already leans away from a third.
+    ClassCounts sq;
+    sq.n[kInfantry] = 2;
+    ClassCounts mid;
+    mid.n[kInfantry] = 3, mid.n[kRifleman] = 3, mid.n[kScout] = 2;
+    int inf = 0, inf_free = 0;
+    for (int i = 0; i < 400; ++i) inf += ChooseClass(mid, sq, players, rnd()) == kInfantry;
+    for (int i = 0; i < 400; ++i) inf_free += ChooseClass(mid, none, players, rnd()) == kInfantry;
+    Check(inf < inf_free, "squad with two Infantry: fewer Infantry picks");
+  }
+  // Grenades (bots2-0486): good targets only, a range window, never near a team mate, cool-downs.
+  {
+    GrenadeTarget g;
+    g.dist = 18, g.enemies_near = 1, g.visible = true;
+    Check(GrenadeScore(g) < kGrenadeThrowScore, "one enemy in the open, in sight: the gun, not a grenade");
+    g.enemies_near = 2;
+    Check(GrenadeScore(g) >= kGrenadeThrowScore, "two enemies together at 18 m: a grenade");
+    g.friends_near = 1;
+    Check(GrenadeScore(g) == 0, "a team mate by the target: never");
+    g.friends_near = 0, g.dist = 6;
+    Check(GrenadeScore(g) == 0, "6 m: too close to throw");
+    g.dist = 40;
+    Check(GrenadeScore(g) == 0, "40 m: too far");
+    GrenadeTarget lost;
+    lost.dist = 15, lost.enemies_near = 1, lost.lost_behind_cover = true;
+    Check(GrenadeScore(lost) >= kGrenadeThrowScore, "just gone behind cover at 15 m: a grenade");
+    GrenadeTarget dug;
+    dug.dist = 20, dug.enemies_near = 1, dug.still = true, dug.in_flag_area = true;
+    Check(GrenadeScore(dug) >= kGrenadeThrowScore, "dug in at a flag: a grenade");
+    dug.arc_clear = false;
+    Check(GrenadeScore(dug) == 0, "the arc blocked: no throw");
+    Check(GrenadeCooldown(0) >= 30 && GrenadeCooldown(0.999f) <= 45, "a bot waits 30 to 45 s between throws");
+    const float times[3] = {100.0f, 104.0f, 95.0f};
+    Check(!SideMayThrow(times, 3, 106.0f), "two side throws in the last 10 s: no third");
+    Check(SideMayThrow(times, 3, 114.5f), "the window passed: the side may throw again");
+    Check(GrenadeAimTolerance(20) > 0.1f, "a throw's aim is looser than a rifle shot's");
+  }
+  // Ground steps (bots2-0486): a slope from a ledge.
+  {
+    Check(StepWalkable(10.0f, 10.4f, 10.2f, false), "0.4 m rise: a step");
+    Check(StepWalkable(10.0f, 11.2f, 10.6f, false), "1.2 m over 2 m, ground half way at the middle: a slope");
+    Check(!StepWalkable(10.0f, 11.0f, 10.0f, false), "1 m rise, half way level with the low end: a wall top");
+    Check(!StepWalkable(10.0f, 11.0f, 11.0f, false), "1 m rise, half way level with the top: a ledge");
+    Check(!StepWalkable(10.0f, 11.0f, NAN, false), "1 m rise, nothing half way: no step");
+    Check(!StepWalkable(10.0f, 11.6f, 10.8f, false), "1.6 m over 2 m: too steep");
+    Check(StepWalkable(10.0f, 11.6f, 10.8f, true), "1.6 m over a diagonal (2.8 m): a slope");
+    Check(StepWalkable(11.0f, 10.0f, 11.0f, false), "1 m drop off a ledge: down is always a step");
+    Check(StepWalkable(10.9f, 10.0f, NAN, false), "0.9 m drop, nothing half way: still down");
+    Check(!StepWalkable(12.0f, 10.0f, 11.0f, false), "2 m drop: over the limit");
+  }
+  // Getting unstuck: every stage moves; it escalates.
+  {
+    Check(UnstickStage(1, 2) == Unstick::kSideStep, "first time: a side step");
+    Check(UnstickStage(2, 4) == Unstick::kBackOff, "second: back off");
+    Check(UnstickStage(4, 8) == Unstick::kReplan, "fourth: a new way");
+    Check(UnstickStage(5, 13) == Unstick::kBacktrack, "12 s pinned: back along its trail");
+    Check(UnstickStage(9, 21) == Unstick::kNewGoal, "20 s pinned: a new flag");
+  }
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

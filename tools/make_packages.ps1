@@ -107,6 +107,8 @@ function Copy-Licences([string]$dest) {
     Copy-Item (Join-Path $root "bf\fonts\NotoSansJP-OFL.txt") (Join-Path $l "Noto Sans JP font.txt")
     # The menu music's EA block layout follows vgmstream (bf\src\game_music.cpp; ISC licence).
     Copy-Item (Join-Path $root "bf\licences\vgmstream.txt") (Join-Path $l "vgmstream.txt")
+    # Recast & Detour (recastnavigation 1.6.0, zlib licence): the bots' navigation mesh (bf\src\bot_nav.cpp, bots2-0486).
+    Copy-Item (Join-Path $root "bf\third_party\recastnavigation\License.txt") (Join-Path $l "Recast and Detour.txt")
     Copy-Item (Join-Path $root "bf\glyphs\LICENSE.txt") (Join-Path $l "Button prompts.txt")
     Copy-Item (Join-Path $root "bf\third_party\webview2\LICENSE.txt") (Join-Path $l "Microsoft WebView2.txt")
     # Intel's CMAA2 (Apache License 2.0, Copyright (c) 2018 Intel Corporation), ported into the renderer's shaders (pull
@@ -142,6 +144,12 @@ function New-Bin([string]$dest, [switch]$Shaders, [switch]$Flat) {
         New-Item -ItemType Directory -Force $to | Out-Null
         Get-ChildItem $botData -File | Where-Object { $_.Extension -in ".txt", ".grid", ".json", ".sig" } |
             Copy-Item -Destination $to
+        # The levels' navigation meshes (data\bots\navmesh\<map>.nav, bots2-0486: made on a developer's machine with
+        # BF_BOT_NAVBUILD, unsigned, beside the signed set; a server without one routes over the grid).
+        if (Test-Path (Join-Path $botData "navmesh")) {
+            New-Item -ItemType Directory -Force (Join-Path $to "navmesh") | Out-Null
+            Get-ChildItem (Join-Path $botData "navmesh") -File -Filter *.nav | Copy-Item -Destination (Join-Path $to "navmesh")
+        }
     } else {
         Write-Warning "no shared bot data in the build ($botData): the package carries none (server\botdata.py install)"
     }

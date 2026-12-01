@@ -51,7 +51,10 @@ KEEP_VERSIONS = 3        # published sets kept in out/
 SMALLEST = 0.01          # a faded count below this is dropped (the set stays bounded)
 MAX_FILE = 32 << 20      # a hand-off's size, as it comes in
 MAX_LINES = 8000000
-GRID_MAGIC = 0x42475232  # "BGR2", bots.cpp SaveGrid from 0.4.8.1
+GRID_MAGIC = 0x42475233  # "BGR3", bots.cpp SaveGrid from 0.4.8.6 (bots2-0486: steps tested for ledges and at the knee)
+# "BGR2" (0.4.8.1 to 0.4.8.5): good cells, but its steps came from one chest-high ray (a fence's or sandbag's top made
+# a 1.4 m "step"); a BGR3 grid takes over a BGR2, and a 0.4.8.6 server keeps a BGR2's cells and tests its steps again.
+GRID_MAGIC_V2 = 0x42475232
 # "BGR1": 0.4.8's grids. Its servers kept the last level's water height over a level change (Wake's sea, 215 m, on
 # Guadalcanal and Iwo Jima): those levels were "mapped" in no time as mostly sea (139 cells in 0 s), and the bots took
 # the land for water. Only Wake's own (the first level, its water found on it) are kept; a BGR2 grid takes over a BGR1.
@@ -234,7 +237,7 @@ def check_grid(data, m=None):
     if magic == GRID_MAGIC_OLD:
         if m not in OLD_GRID_MAPS:
             return "a 0.4.8 grid of a level after the first (the last level's water height)"
-    elif magic != GRID_MAGIC:
+    elif magic not in (GRID_MAGIC, GRID_MAGIC_V2):
         return 'not a grid'
     if done != 1:
         return 'a scan in part'
@@ -254,7 +257,7 @@ def grid_cells(path):
 
 def grid_better(data, path, m):
     """Whether the grid data should take the place of the one at path (map m): a good one over a bad or missing one,
-    a 0.4.8.1 grid over a 0.4.8 one, else the one with more cells."""
+    a 0.4.8.6 grid over a 0.4.8.1 one over a 0.4.8 one, else the one with more cells."""
     try:
         have = _read(path)
     except OSError:
@@ -263,7 +266,8 @@ def grid_better(data, path, m):
         return True
     new_v, have_v = struct.unpack_from('<I', data, 0)[0], struct.unpack_from('<I', have, 0)[0]
     if new_v != have_v:
-        return new_v == GRID_MAGIC
+        rank = {GRID_MAGIC: 3, GRID_MAGIC_V2: 2, GRID_MAGIC_OLD: 1}
+        return rank.get(new_v, 0) > rank.get(have_v, 0)
     return struct.unpack_from('<Q', data, 8)[0] > struct.unpack_from('<Q', have, 8)[0]
 
 
@@ -626,7 +630,9 @@ def install(src, dest, keys, note=print):
         raise SystemExit('the set in %s is not installed: %s' % (src, why))
     os.makedirs(dest, exist_ok=True)
     for n in os.listdir(dest):
-        if n not in m['files'] and n not in ('manifest.json', 'manifest.sig', 'README.md'):
+        # (navmesh/: the levels' navigation meshes, made on a developer's machine and shipped beside the set, not in it)
+        if n not in m['files'] and n not in ('manifest.json', 'manifest.sig', 'README.md', 'navmesh') and \
+                os.path.isfile(os.path.join(dest, n)):
             os.remove(os.path.join(dest, n))
     for n in sorted(m['files'], key=lambda n: n == 'version.txt'):
         write_whole(os.path.join(dest, n), _read(os.path.join(src, n)))
