@@ -409,6 +409,13 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   void SetSoftShadowFetchConstant(u32 fetch_constant) { soft_shadow_fetch_constant_ = fetch_constant; }
   // Modification::vertex::nan_clip: the largest coordinate a good position may have (kNanClipLargest by default).
   void SetNanClipLargest(float largest) { nan_clip_largest_ = largest; }
+  // Battlefield 1943 Reborn patch (a host renderer's option, on by default): whether float operations are decorated
+  // NoContraction (no fusing into FMA, the console's rounding). Off for SPIRV-Cross's MSL (MoltenVK), which writes each
+  // such operation as a call to an [[clang::optnone]] (so not inlined) function: hundreds a shader, and Apple GPUs spill
+  // their registers around them (the M1 Air at 720p: 19.5 FPS with them, 90 without). Off, the position output is also
+  // decorated Invariant on its member, the one SPIRV-Cross reads: MSL's [[position, invariant]], so a depth prepass and
+  // the main pass still place a vertex alike.
+  void SetNoContraction(bool on) { no_contraction_ = on; }
 
   u64 GetDefaultVertexShaderModification(u32 dynamic_addressable_register_count,
                                          Shader::HostVertexShaderType host_vertex_shader_type =
@@ -1029,6 +1036,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   // offset (u, v, layer) are in var_main_soft_shadow_coordinates_.
   u32 soft_shadow_fetch_constant_ = UINT32_MAX;
   float nan_clip_largest_ = kNanClipLargest;
+  bool no_contraction_ = true;  // SetNoContraction
   u32 soft_shadow_register_ = UINT32_MAX;
   // The components of that register the taps wrote: the compare is replaced only when all four were.
   u32 soft_shadow_tap_mask_ = 0;
