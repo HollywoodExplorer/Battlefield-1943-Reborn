@@ -262,12 +262,48 @@ REX_HOOK_RAW(sub_821F0628) {
 // parts follow its transform (sub_821D3EA0 places them from it). Its physics keeps the game's place. Never the vehicle
 // the local soldier sits in (tick_blend carries that one ahead with the camera): one within 12 m of the local soldier
 // while the soldier is in a seat.
+//
+// Never a vehicle the client itself predicts either (bomber-0486, TekRantGaming 1 Dec 2026: "the bombers are stuttering
+// now", outside and inside views). The air raid's bombers are flown from the bunker (the soldier's seat is the bunker's,
+// so not near them) and the client runs their flight ahead of the server: at each server update it goes back to the
+// server's state and runs the ticks since again, so their transform is set several times within one client tick (run
+// raid_on1: on 1,350 of 4,092 ticks, every other vehicle once a tick), the first time at the place several ticks back.
+// Eased, that rewound place was taken for a 1.4 to 2.5 m correction each time and the bomber drawn back and forth (its
+// wobble against its camera 1.7 m at the median, 4.3 m at 99%; inside, the camera rides the bomber and both jerked 4.3 m
+// against the world); not eased, 0.4 mm and 31 mm (raid_off1). A vehicle set twice in a tick at two places is left
+// as the game has it (its last setting in the tick wins, as before) for 2 s from its last replay: run raid_fix1, 0.4 mm
+// at the median and 52 mm at 99% outside (back and forth on 0.1% of frames, 66% before), the bomb sight's camera 4.9 mm
+// at 99%. Other players' vehicles are never set twice in a tick (Guadalcanal with 24 bots, gc_fix_on1: none left alone).
 namespace {
 constexpr uint32_t kVehicleSetterReturn = 0x821E8704;
 uint32_t g_vehicle_scratch = 0;
 std::atomic<uint32_t> g_vehicle_slot{0};
 constexpr uint32_t kVehicleSlots = 64;
 std::unordered_map<uint32_t, Ease> g_vehicles;
+struct Replay {
+  uint64_t tick = ~0ull;
+  std::array<double, 3> last{};
+  std::chrono::steady_clock::time_point until{};
+};
+std::unordered_map<uint32_t, Replay> g_replays;  // by entity, under g_mutex
+std::atomic<uint64_t> g_replayed{0};             // settings left alone as replays (BF_DEV_EASE)
+// Under g_mutex: true while vehicle e is being replayed by the client's own prediction (set at two places in a tick).
+bool Replayed(uint32_t e, const std::array<double, 3>& raw, uint64_t tick, std::chrono::steady_clock::time_point now) {
+  Replay& r = g_replays[e];
+  if (r.tick == tick && Len({raw[0] - r.last[0], raw[1] - r.last[1], raw[2] - r.last[2]}) > 0.001)
+    r.until = now + std::chrono::seconds(2);
+  r.tick = tick, r.last = raw;
+#if defined(BF_DEV_TOOLS)
+  // BF_DEV_EASE_REPLAYS=1: replays eased like any other vehicle, as before bomber-0486 (to compare).
+  static const bool ease_replays = std::getenv("BF_DEV_EASE_REPLAYS") != nullptr;
+  if (ease_replays) r.until = {};
+#endif
+  if (g_replays.size() > 256) {  // vehicles gone: keep only those replayed lately
+    for (auto it = g_replays.begin(); it != g_replays.end();)
+      it = it->second.until < now ? g_replays.erase(it) : std::next(it);
+  }
+  return now < r.until;
+}
 uint32_t LoadBe32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 // An entity's transform as sub_822A7BB0 finds it (its part tree's root, or the tree itself).
 uint32_t EntityTransform(const uint8_t* base, uint32_t e) {
@@ -302,10 +338,13 @@ REX_HOOK_RAW(sub_821E8730) {
   {
     std::lock_guard lock(g_mutex);
     Ease& s = g_vehicles[e];
-    if (in_seat && std::hypot(seated[0] - raw[0], seated[1] - raw[1], seated[2] - raw[2]) < 12.0) {
+    const uint64_t tick = bf1943::ClientTicks();
+    const bool replayed = Replayed(e, raw, tick, std::chrono::steady_clock::now());
+    if (replayed || (in_seat && std::hypot(seated[0] - raw[0], seated[1] - raw[1], seated[2] - raw[2]) < 12.0)) {
       s = Ease{};  // ours: the game's place, and no offset carried out of it
+      if (replayed) g_replayed.fetch_add(1, std::memory_order_relaxed);
     } else {
-      drawn = Place(s, raw, bf1943::ClientTicks(), kVehicle);
+      drawn = Place(s, raw, tick, kVehicle);
 #if defined(BF_DEV_TOOLS)
       static const bool vticks = [] {
         const char* v = std::getenv("BF_DEV_EASE");
@@ -338,6 +377,7 @@ REX_HOOK_RAW(sub_821E8730) {
             if (v.calls > 60)
               REXLOG_INFO("BF smooth vehicle {:08X}: {} ticks, {} eased, offset mean {:.3f} max {:.3f} m, step {:.3f} m",
                           k, v.calls, v.eased, v.off / v.calls, v.off_max, v.step / v.calls);
+          REXLOG_INFO("BF smooth vehicle: {} settings left alone as the client's own replays", g_replayed.load());
           stats.clear();
         }
       }

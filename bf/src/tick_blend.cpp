@@ -2881,6 +2881,60 @@ float VehicleViewReach() {
 }
 }  // namespace bf1943
 
+namespace {
+// BF_DEV_BOMBER=<lines> (bomber-0486, 1 Dec 2026: the air raid's bombers stutter in both views): each vehicle
+// camera frame, the camera handed to the view (and the game's tick cameras) beside the nearest fast moving
+// tree of 8 parts or more within 80 m (the bomber): its last two tick bases, the base blended for this frame
+// as PublishTreesLocked writes it, and its base as in guest memory now. bomber.py works out the plane against
+// the camera frame by frame.
+#if defined(BF_DEV_TOOLS)
+void DevBomberLine(uint8_t* base, const Xf& cam, bool blend, uint64_t frame, uint64_t tick, const char* path) {
+  static const int want = [] {
+    const char* v = std::getenv("BF_DEV_BOMBER");
+    return v && *v ? std::atoi(v) : 0;
+  }();
+  static int lines = 0;
+  if (want > 0 && lines < want) {
+    const TreeTrack* best = nullptr;
+    uint32_t best_tree = 0;
+    double best_d2 = 80.0 * 80.0;
+    for (const auto& [tree, t] : g_trees) {
+      if (!t.have || t.count < 9 || t.cur.empty() || t.prev.empty() || tick - t.seen_tick > 2) continue;
+      double d2 = 0, s2 = 0;
+      for (int c = 0; c < 3; ++c) {
+        const double d = double(t.cur[0].m[3][c]) - cam.m[3][c], s = double(t.cur[0].m[3][c]) - t.prev[0].m[3][c];
+        d2 += d * d, s2 += s * s;
+      }
+      if (s2 > 0.05 * 0.05 && d2 < best_d2) best_d2 = d2, best = &t, best_tree = tree;
+    }
+    ++lines;
+    if (best) {
+      Xf shown_base;
+      const double tt = bf1943::FramePhase();
+      if (Same(best->prev[0], best->cur[0]) || !Blend(best->prev[0], best->cur[0], tt, shown_base))
+        shown_base = best->cur[0];
+      const Xf mem = LoadXf(base + best->worlds);
+      REXLOG_INFO("BF bomber: {} frame {} tick {} f {:.4f} {} cam {:.4f} {:.4f} {:.4f} fwd {:.5f} {:.5f} {:.5f} up {:.5f} "
+                  "{:.5f} {:.5f} camprev {:.4f} {:.4f} {:.4f} camcur {:.4f} {:.4f} {:.4f} tree {:08X} {} seen {} "
+                  "prev {:.4f} {:.4f} {:.4f} cur {:.4f} {:.4f} {:.4f} shown {:.4f} {:.4f} {:.4f} mem {:.4f} {:.4f} "
+                  "{:.4f}",
+                  path, frame, tick, tt, blend ? "blended" : "game", cam.m[3][0], cam.m[3][1], cam.m[3][2], cam.m[2][0],
+                  cam.m[2][1], cam.m[2][2], cam.m[1][0], cam.m[1][1], cam.m[1][2], g.camera.prev.m[3][0],
+                  g.camera.prev.m[3][1], g.camera.prev.m[3][2], g.camera.cur.m[3][0], g.camera.cur.m[3][1],
+                  g.camera.cur.m[3][2], best_tree, best->count - 1, best->seen_tick, best->prev[0].m[3][0],
+                  best->prev[0].m[3][1], best->prev[0].m[3][2], best->cur[0].m[3][0], best->cur[0].m[3][1],
+                  best->cur[0].m[3][2], shown_base.m[3][0], shown_base.m[3][1], shown_base.m[3][2],
+                  mem.m[3][0], mem.m[3][1], mem.m[3][2]);
+    } else {
+      REXLOG_INFO("BF bomber: {} frame {} tick {} {} cam {:.4f} {:.4f} {:.4f} no tree", path, frame, tick,
+                  blend ? "blended" : "game", cam.m[3][0], cam.m[3][1], cam.m[3][2]);
+    }
+  }
+}
+#endif
+
+}  // namespace
+
 // The view's camera transform (sub_82583348(view, transform): copied in when it changed, the view marked for a new
 // view matrix). (See also TickBlendViewWithoutManager below.) From the camera manager's frame (sub_82294A58, the call returning to 0x82294C28, the main view) while
 // it runs for a vehicle: the camera blended between its last two ticks like the vehicle, so the two stay together.
@@ -2942,6 +2996,7 @@ REX_HOOK_RAW(sub_82583348) {
         if (const uint32_t c = Copy(base, turned)) copy = c;
       }
 #if defined(BF_DEV_TOOLS)
+      DevBomberLine(base, blend ? out : now_xf, blend, frame, tick, "manager");
       {  // BF_DEV_RIDERLOG: the camera handed to the view this frame, to pair with the riders' lines
         static const bool on = std::getenv("BF_DEV_RIDERLOG") != nullptr;
         static int lines = 0;
@@ -3045,6 +3100,9 @@ bool TickBlendViewWithoutManager(PPCContext& ctx, uint8_t* base) {
     g.camera_frame = g_frame.load(std::memory_order_relaxed);
     g.camera_shown = out;
     view = g.view;
+#if defined(BF_DEV_TOOLS)
+    DevBomberLine(base, out, true, g.camera_frame, ClientTicks(), "nomanager");
+#endif
   }
   PPCContext c = ctx;
   c.r3.u64 = view;
