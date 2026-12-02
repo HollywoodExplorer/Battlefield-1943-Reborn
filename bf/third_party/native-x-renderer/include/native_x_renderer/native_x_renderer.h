@@ -346,7 +346,8 @@ void SetGameAspectBox(bool on);
 void NoteHudMarker(float x, float y);
 // Whether a HUD marker was noted within `radius` pixels of (x, y) in the last 0.2 s.
 // marker_x, when given, gets the nearest marker's x (canvas pixels).
-bool NearHudMarker(double x, double y, double radius, double* marker_x = nullptr);
+bool NearHudMarker(double x, double y, double radius, double* marker_x = nullptr, double* marker_y = nullptr,
+                   bool newest = false);  // newest: the latest point within radius, not the nearest
 // D168: the picture in picture sniper scope (Battlefield 1943 Reborn: Settings > Enhancements, experimental). Each
 // frame from the game's camera: whether it is on, the camera's right, up and back in the world, the tangent of half its
 // own (unzoomed) vertical field of view as rendered, and how far it is zoomed now (the tangent of half the field of
