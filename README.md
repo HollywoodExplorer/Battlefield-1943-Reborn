@@ -561,6 +561,10 @@ builds on a Mac with Apple silicon, with the Vulkan SDK. All the steps: [BUILDIN
 - **[@Erubadhron](https://github.com/Erubadhron)**: deploy map clicks that land where you click
   ([pull request 31](../../pull/31)).
 - **[@Xarishark](https://github.com/Xarishark)**: installing the game from RecompLauncher ([pull request 70](../../pull/70)).
+- **[@HollywoodExplorer](https://github.com/HollywoodExplorer)**: the game on macOS with Apple silicon
+  ([pull request 101](../../pull/101)), seamless ground on the infantry maps ([pull request 117](../../pull/117)),
+  teammate name tags on ultrawide screens ([pull request 128](../../pull/128)), a deploy screen crash fix
+  ([pull request 129](../../pull/129)) and the shader check's cache folder ([pull request 116](../../pull/116)).
 - **[@DicksonWu654](https://github.com/DicksonWu654)** (Dickson Wu, from SEAL & CertiK): reported an issue to us
   privately, fixed in 0.4.7.5.
 - [**ReXGlue SDK**](https://github.com/rexglue/rexglue-sdk) (BSD 3 Clause), derived from

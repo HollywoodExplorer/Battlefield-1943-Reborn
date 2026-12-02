@@ -1,5 +1,32 @@
 # Changelog
 
+## Not released yet: the 0.4.8.6-macos branch
+
+These changes are on the [0.4.8.6-macos](../../tree/0.4.8.6-macos) branch for testing. They are not in a release yet.
+
+**New**
+- **macOS on Apple silicon:** the game and its server on Metal through MoltenVK, with MetalFX upscaling, an app you
+  can drag to Applications, updates and the guides. By [@HollywoodExplorer](https://github.com/HollywoodExplorer)
+  ([pull request 101](../../pull/101)).
+
+**Fixed and improved**
+- **No crash on the deploy screen** when the game read memory that had already been freed. By
+  [@HollywoodExplorer](https://github.com/HollywoodExplorer) ([pull request 129](../../pull/129)).
+- **Teammate name tags sit in the right place on ultrawide monitors.** By
+  [@HollywoodExplorer](https://github.com/HollywoodExplorer) ([pull request 128](../../pull/128)).
+- **No more seams in the ground on the infantry maps.** By [@HollywoodExplorer](https://github.com/HollywoodExplorer)
+  ([pull request 117](../../pull/117)).
+- **The shader check at Play looks in the folder the game really uses** when the cache folder is moved. By
+  [@HollywoodExplorer](https://github.com/HollywoodExplorer) ([pull request 116](../../pull/116)).
+- **On every platform,** from [pull request 101](../../pull/101): the first person gun moves smoothly between server
+  ticks on every frame; Custom Match's Host online hosts on your LAN when the main server does not answer; the update
+  pop-up offers Host offline for your own match; Mute in the news window silences the whole window; and shader
+  building uses no more threads than your memory can take.
+
+**Thanks**
+- Thanks to HollywoodExplorer for macOS and these fixes ([pull requests 101](../../pull/101), [116](../../pull/116),
+  [117](../../pull/117), [128](../../pull/128) and [129](../../pull/129)).
+
 ## 0.4.8.6 (1 December 2026): an update
 
 Earlier versions update to it by themselves, and the servers only let the newest version in. Every update builds your
