@@ -23,8 +23,7 @@ These changes are on the [0.4.8.6-macos](../../tree/0.4.8.6-macos) branch for te
   [@HollywoodExplorer](https://github.com/HollywoodExplorer) ([pull request 116](../../pull/116)).
 - **On every platform,** from [pull request 101](../../pull/101): the first person gun moves smoothly between server
   ticks on every frame; Custom Match's Host online hosts on your LAN when the main server does not answer; the update
-  pop-up offers Host offline for your own match; Mute in the news window silences the whole window; and shader
-  building uses no more threads than your memory can take.
+  pop-up offers Host offline for your own match; and shader building uses no more threads than your memory can take.
 
 **Thanks**
 - Thanks to HollywoodExplorer for macOS and these fixes ([pull requests 101](../../pull/101), [116](../../pull/116),
