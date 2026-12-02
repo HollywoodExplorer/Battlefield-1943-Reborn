@@ -1546,21 +1546,28 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
     }
   }
 #if defined(BF_DEV_TOOLS)
-  // Benchmarks (tools/bench). BF_BENCH_TURN=<seconds>[,<strength>]: from that many seconds after joining, the right
-  // stick held to the right (default half way): the soldier turns on the spot at a steady rate, so a benchmark sweeps
-  // the whole view around the spawn point the same way every run.
+  // Benchmarks (tools/bench). BF_BENCH_TURN=<seconds>[,<strength>[,<swing>]]: from that many seconds after joining, the
+  // right stick held to the right (default half way): the soldier turns on the spot at a steady rate, so a benchmark
+  // sweeps the whole view around the spawn point the same way every run. With a swing (seconds), the stick goes from
+  // right to left and back over that time instead, as a thumb does (the gun's lag follows the stick's changes).
   {
-    static const std::pair<double, double> turn = [] {
+    struct Turn {
+      double at = -1, strength = 0.5, swing = 0;
+    };
+    static const Turn turn = [] {
       const char* v = std::getenv("BF_BENCH_TURN");
-      double at = -1, strength = 0.5;
-      if (v && *v) std::sscanf(v, "%lf,%lf", &at, &strength);
-      return std::make_pair(at, std::clamp(strength, -1.0, 1.0));
+      Turn t;
+      if (v && *v) std::sscanf(v, "%lf,%lf,%lf", &t.at, &t.strength, &t.swing);
+      t.strength = std::clamp(t.strength, -1.0, 1.0);
+      return t;
     }();
     static std::chrono::steady_clock::time_point turn_joined{};
-    if (turn.first >= 0 && bf1943::InMatch() && !menu && !hidden) {
+    if (turn.at >= 0 && bf1943::InMatch() && !menu && !hidden) {
       if (!turn_joined.time_since_epoch().count()) turn_joined = std::chrono::steady_clock::now();
-      if (std::chrono::duration<double>(std::chrono::steady_clock::now() - turn_joined).count() > turn.first) {
-        const int16_t x = int16_t(turn.second * 32767);
+      const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - turn_joined).count();
+      if (since > turn.at) {
+        const double held = turn.swing > 0 ? std::sin(6.283185307 * (since - turn.at) / turn.swing) : 1.0;
+        const int16_t x = int16_t(turn.strength * held * 32767);
         p[12] = uint8_t(uint16_t(x) >> 8), p[13] = uint8_t(x);
       }
     }

@@ -8,9 +8,11 @@
 
 #include "generated/default/bf1943_init.h"
 #include "compat/cvar_bridge.h"
+#include "update.h"
 
 #include <imgui.h>
 
+#include <csignal>
 #include <fstream>
 #include <ranges>
 #include <vector>
@@ -26,6 +28,11 @@
 // they were; --log.categories.title=info shows it again.
 REXLOG_CATEGORY(title, "The game's own debug text (DbgPrint, OutputDebugString)")
 REXLOG_TABLE(kBfTitleLog, title)
+
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <SDL3/SDL_hints.h>
+#endif
 
 namespace {
 
@@ -329,6 +336,9 @@ void Bf1943App::NoteExit() {
 rex::Result<void> Bf1943App::OnInit() {
   const bool server = REXCVAR_GET(server);
   bf1943::InstallCrashReports(UserRoot());  // first: a crash from here on leaves a report
+#if defined(__APPLE__)
+  bf1943::update::WaitForRestartingProgram();  // Metal's shader cache is the old program's until it ends
+#endif
   bf1943::RaiseTimerResolution();           // 1 ms sleeps for the game's waits and our frame limit (frame_rate.cpp)
 #if defined(BF_DEV_TOOLS)
   // BF_DEV_DEFAULTS=<name>,<name>... (tests): each cvar's default and value as the Settings pages' Reset and Restore
@@ -540,6 +550,22 @@ void Bf1943App::OnShutdown() {
 // The program's start: the game's own options out of the command line (its cvars, compat/cvar.cpp) and the rest to the
 // SDK; then the pages before the game, the game, and the end.
 int Bf1943Main(Bf1943App& app, const rex::CLIArgList& args) {
+#if defined(__APPLE__)
+  // A send to a socket whose peer has gone raises SIGPIPE, and by default that ends the process with no report: on
+  // macOS a first start died so in its sign in behind the shader page (exit 141). The SDK's guest sockets set
+  // SO_NOSIGPIPE; ignored here, our own sockets' sends fail with EPIPE too.
+  std::signal(SIGPIPE, SIG_IGN);
+  // No window restoration: the game has no windows to reopen. With it, a start after a crash asked "reopen its windows?"
+  // while the window was going fullscreen; either answer made the window key mid-transition, AppKit trapped
+  // (-[NSWindow _adjustNeedsDisplayRegionForNewFrame:]), and every start after that crashed the same way. SDL registers
+  // the same setting, but only once the app has finished launching, after the question. Here, before SDL starts.
+  CFPreferencesSetAppValue(CFSTR("ApplePersistenceIgnoreState"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
+  CFPreferencesSetAppValue(CFSTR("NSQuitAlwaysKeepsWindows"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
+  // Fullscreen without a Space of its own: the window covers the screen at once, with no slide into a new Space. With
+  // one, every start slid from the desktop into the game's Space, and a start again (a Custom Match's end, which starts
+  // the game again on the main servers) went back to the desktop and slid into a new Space.
+  SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0");
+#endif
   std::vector<std::string> tokens{"bf1943"};
   for (const std::string& a : args.GetAll()) tokens.push_back(a);
   std::vector<char*> argv;

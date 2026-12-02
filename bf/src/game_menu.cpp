@@ -218,6 +218,13 @@ struct GraphicsPreset {
   const char* name;
   std::vector<std::pair<const char*, const char*>> settings;
 };
+// The presets' upscaler, and a new install's: AMD FSR 1; on macOS Apple MetalFX, Apple's own for its GPUs (FSR 1 is
+// still offered there, and runs as before).
+#if defined(__APPLE__)
+constexpr const char* kPresetUpscaler = "metalfx";
+#else
+constexpr const char* kPresetUpscaler = "fsr";
+#endif
 const std::vector<GraphicsPreset>& GraphicsPresets() {
   // 0.4.8 (TekRantGaming, 26 Nov 2026: "graphic settings on by default on all presets"): every preset has the spatial
   // upscaler on, AMD FSR 1 at Quality (NVIDIA NIS stands in where this GPU is an NVIDIA card that runs it:
@@ -228,29 +235,29 @@ const std::vector<GraphicsPreset>& GraphicsPresets() {
   // for everyone (0.4.8 had Original, install_defaults 8).
   static const std::vector<GraphicsPreset> kPresets = {
       {N_("Potato"),
-       {{"bf_post_aa", "off"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "off"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "0"}, {"native_ao_mode", "0"},
         {"native_gi_mode", "0"}, {"native_grass_radius", "45.000000"}, {"native_x_renderer_hd_textures", "false"},
         {"native_x_renderer_soft_shadows", "off"}, {"native_x_renderer_reflections", "false"}}},
       {N_("Low"),
-       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "2"}, {"native_ao_mode", "0"},
         {"native_gi_mode", "0"}, {"native_grass_radius", "45.000000"}, {"native_x_renderer_hd_textures", "false"},
         {"native_x_renderer_soft_shadows", "off"}, {"native_x_renderer_reflections", "false"}}},
       {N_("Medium"),
-       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "0.000000"}, {"anisotropic_override", "4"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "1"}, {"native_gi_mode", "1"}, {"native_gi_quality", "1"}, {"native_gi_distance", "1"},
         {"native_grass_radius", "180.000000"}, {"native_x_renderer_soft_shadows", "off"},
         {"native_x_renderer_reflections", "false"}}},
       {N_("High"),
-       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"bf_post_aa", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "2.000000"}, {"anisotropic_override", "5"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "2"}, {"native_gi_mode", "1"}, {"native_gi_quality", "2"}, {"native_gi_distance", "2"},
         {"native_grass_radius", "1440.000000"}, {"native_x_renderer_soft_shadows", "soft"},
         {"native_x_renderer_reflections", "true"}}},
       {N_("Ultra"),
-       {{"native_x_renderer_antialiasing", "fxaa"}, {"native_x_renderer_scaling", "fsr"}, {"bf_upscaler_mode", "quality"},
+       {{"native_x_renderer_antialiasing", "fxaa"}, {"native_x_renderer_scaling", kPresetUpscaler}, {"bf_upscaler_mode", "quality"},
         {"native_x_renderer_shadow_scale", "4.000000"}, {"anisotropic_override", "5"}, {"native_ao_mode", "1"},
         {"native_ao_samples", "3"}, {"native_gi_mode", "1"}, {"native_gi_quality", "3"}, {"native_gi_distance", "3"},
         {"native_grass_radius", "1440.000000"}, {"native_x_renderer_soft_shadows", "soft"},
@@ -332,14 +339,20 @@ void ApplyUpscaler(bool log, const std::string& nis_support) {
     if (log) REXLOG_INFO("BF upscaler: NVIDIA NIS does not run on this GPU (its last start found): AMD FSR 1 instead");
     scaling = "fsr";
   }
-  if (scaling == "fsr" || scaling == "nis") {
+#if !defined(__APPLE__)
+  if (scaling == "metalfx") {  // Apple MetalFX is macOS's (settings brought from a Mac)
+    rex::cvar::SetFlagByName("native_x_renderer_scaling", "fsr");
+    scaling = "fsr";
+  }
+#endif
+  if (scaling == "fsr" || scaling == "nis" || scaling == "metalfx") {
     const std::string mode = rex::cvar::GetFlagByName("bf_upscaler_mode");
     const double ratio = UpscalerRatio(mode);
     rex::cvar::SetFlagByName("native_x_renderer_upscale_ratio", fmt::format("{:.6f}", ratio));
     rex::cvar::SetFlagByName("native_x_renderer_sharpness", "-1");
     if (log)
       REXLOG_INFO("BF upscaler: {} at {} (the display's size over {:.1f}, never below 720p), its own sharpening",
-                  scaling == "fsr" ? "AMD FSR 1" : "NVIDIA NIS", mode, ratio);
+                  scaling == "fsr" ? "AMD FSR 1" : scaling == "nis" ? "NVIDIA NIS" : "Apple MetalFX", mode, ratio);
     return;
   }
   if (scaling != "bilinear") rex::cvar::SetFlagByName("native_x_renderer_scaling", "bilinear");
@@ -739,7 +752,12 @@ ShaderProgressFn FindShaderProgress() {
     if (HMODULE m = GetModuleHandleA((std::string("rexgpu-") + name + ".dll").c_str()))
       if (auto f = reinterpret_cast<ShaderProgressFn>(GetProcAddress(m, "rex_gpu_shader_storage_progress"))) return f;
 #else
-    if (void* m = dlopen((std::string("librexgpu-") + name + ".so").c_str(), RTLD_NOW | RTLD_NOLOAD)) {
+#if defined(__APPLE__)
+    constexpr const char* kLibrarySuffix = ".dylib";
+#else
+    constexpr const char* kLibrarySuffix = ".so";
+#endif
+    if (void* m = dlopen((std::string("librexgpu-") + name + kLibrarySuffix).c_str(), RTLD_NOW | RTLD_NOLOAD)) {
       auto f = reinterpret_cast<ShaderProgressFn>(dlsym(m, "rex_gpu_shader_storage_progress"));
       dlclose(m);
       if (f) return f;
@@ -2924,13 +2942,13 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     // the update pop-up. Asked of the list's last answer first (no round trip), then of the reservation itself.
     std::string needs = list_.required_version();
     if (!precheck) needs.clear();
-    if (!needs.empty() && update::IsNewerVersion(needs, BfVersion())) return AskToUpdate(needs, sv.name);
+    if (!needs.empty() && update::IsNewerVersion(needs, BfVersion())) return AskToUpdate(needs, sv.name, sv.gid);
     ServerNotice refusal;
     QueuePlace place;
     switch (list_.Reserve(sv.gid, &needs, &refusal, &place)) {
       case ServerList::Reserved::kYes: break;
       case ServerList::Reserved::kQueued: return EnterQueue(sv, place);  // full: a place in its queue (QueuePopup)
-      case ServerList::Reserved::kOutdated: return AskToUpdate(needs, sv.name);
+      case ServerList::Reserved::kOutdated: return AskToUpdate(needs, sv.name, sv.gid);
       case ServerList::Reserved::kRefused: return ShowNotice(refusal, sv.name);
       case ServerList::Reserved::kServerOutdated: return ShowServerOutdated(sv.name, refusal.kind, "the reservation");
       case ServerList::Reserved::kNo:
@@ -3020,14 +3038,14 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       if (answer == ServerList::Reserved::kYes) reserved_at_ = MenuTime();
       return true;
     }
-    const std::string server = joining_;
+    const std::string server = joining_, gid = joined_gid_;
     joined_gid_.clear();
     comms::NoteJoined("");
     world::NoteJoined("");
     look_join_at_ = -1;
     ach_join_ = AchJoin::kNone;
     page_ = Page::kMain, row_ = 1;  // the game runs now: our main menu, the pop-up over it
-    if (answer == ServerList::Reserved::kOutdated) AskToUpdate(needs, server);
+    if (answer == ServerList::Reserved::kOutdated) AskToUpdate(needs, server, gid);
     else if (answer == ServerList::Reserved::kServerOutdated) ShowServerOutdated(server, refusal.kind, "the signed in reservation");
     else ShowNotice(refusal, server);
     return false;
@@ -4405,13 +4423,21 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                           "sky looks the same standing still and a little softer while turning fast, for a noticeably "
                           "higher frame rate on handhelds and integrated graphics. Applies at once."),
                           "native_x_renderer_cloud_checkerboard"));
-    rows.push_back(Choice(N_("Image"), "MSAA",
+    SettingRow msaa = Choice(N_("Image"), "MSAA",
                           TR("Draws the edges of everything in the world with 2 or 4 samples in each pixel, so thin "
                           "distant things (masts, power lines, railings) stay whole instead of breaking into dots, "
                           "and edges are smoother. Works together with Antialiasing above. Costs frame rate and "
                           "video memory, 4x more than 2x; the first minutes after a change can stutter while the "
                           "game's shaders are prepared again. Applies at once."),
-                          "native_x_renderer_msaa", {{TR("Off"), "1"}, {"2x", "2"}, {"4x", "4"}}));
+                          "native_x_renderer_msaa", {{TR("Off"), "1"}, {"2x", "2"}, {"4x", "4"}});
+#if defined(__APPLE__)
+    // 27 Nov 2026 (NativeXRenderer D260): no MSAA on a Mac, the renderer draws without it whatever is set.
+    msaa.options = {TR("Off")};
+    msaa.index = 0;
+    msaa.disabled = true;
+    msaa.note = TR("Not on a Mac: Apple's shader compiler cannot build the game's shaders with MSAA.");
+#endif
+    rows.push_back(msaa);
     // The Upscaling section (13 Nov 2026): the temporal upscalers, their mode and their own sharpness. They work on
     // the 3D view before the game's post-processing, with the picture's motion, so they also steady shimmer that the
     // antialiasing above cannot. Not offered since 0.4.4 (kTemporalUpscalers): FSR 1 and NIS below stay.
@@ -4461,15 +4487,22 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     std::string scaling = Cvar("native_x_renderer_scaling");
     const bool nis_offered = settings_.Get("nis_support", "") == "1";
     if (scaling == "nis" && !nis_offered) scaling = "fsr";
-    const bool upscaler = scaling == "fsr" || scaling == "nis";
+    const bool upscaler = scaling == "fsr" || scaling == "nis" || scaling == "metalfx";
     {
       std::vector<std::pair<std::string, std::string>> choices = {{TR("Off"), "bilinear"}, {"AMD FSR 1", "fsr"}};
       if (nis_offered) choices.push_back({"NVIDIA NIS", "nis"});
+#if defined(__APPLE__)
+      // Apple MetalFX (NativeXRenderer's metalfx.h): Apple's own scaler, on every Mac this game runs on.
+      choices.push_back({"Apple MetalFX", "metalfx"});
+      const std::string which = TR("AMD FSR 1 and Apple MetalFX work on this Mac; MetalFX is Apple's own, made for its GPUs.");
+#else
+      const std::string which = nis_offered ? TR("AMD FSR 1 and NVIDIA Image Scaling (NIS) work on any graphics card.")
+                                            : TR("AMD FSR 1 works on any graphics card.");
+#endif
       SettingRow r = Choice(N_("Upscaling"), N_("Spatial upscaler"),
                             std::string(TR("Scales the picture up to your screen and sharpens it, for a clearer image "
                                         "when the game draws fewer pixels than your screen has.")) + " " +
-                                (nis_offered ? TR("AMD FSR 1 and NVIDIA Image Scaling (NIS) work on any graphics card.")
-                                             : TR("AMD FSR 1 works on any graphics card.")) + " " +
+                                which + " " +
                                 TR("Off draws the game at your display's resolution. Applies at the next start."),
                             "native_x_renderer_scaling", choices);
       if (Cvar("native_x_renderer_scaling") == "nis" && !nis_offered) r.index = 1;  // runs as FSR 1 here
@@ -4758,6 +4791,15 @@ class GameMenu final : public rex::ui::ImGuiDialog {
                               });
       if (!mnk) veh.disabled = true, veh.note = mnk_note;
       rows.push_back(veh);
+#if defined(__APPLE__)
+      SettingRow raw = Toggle(N_("Keyboard & mouse"), N_("Raw mouse input"),
+                              TR("On: the camera follows the mouse's own movement, without macOS's pointer acceleration, "
+                              "so a hand movement always turns it the same distance. Off: macOS's pointer speed and "
+                              "acceleration apply."),
+                              "bf_mouse_raw");
+      if (!mnk) raw.disabled = true, raw.note = mnk_note;
+      rows.push_back(raw);
+#endif
       SettingRow aim = Toggle(N_("Keyboard & mouse"), N_("Aim"),
                               TR("Hold: keep the right mouse button held to aim. Toggle: click once to aim and again "
                               "to stop. The controller has its own choice."),
@@ -6775,6 +6817,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   // The version gate's pop-up (AskToUpdate): the version the server needs, the server that refused, and where Update
   // now goes back to when nothing could be installed.
   bool update_popup_ = false;
+  bool update_own_match_ = false;  // the match refused is the one our own Host online runs: Host offline offered
   std::string update_needs_, update_server_;
   // What's new after an update (changelog.h): waiting for the main menu and this version's shaders; open; listing
   // every version; the version run before (empty: not known); how far the notes are scrolled.
@@ -6914,6 +6957,16 @@ void LoadMenuFonts(ImFontAtlas* atlas) {
   g_fonts.item = add("segoeui.ttf", 32);
   g_fonts.body = add("segoeui.ttf", 22);
   g_fonts.bold = add("seguisb.ttf", 32);
+#elif defined(__APPLE__)
+  // Every Mac has Arial among the system's supplemental fonts: the plain lettering, as Liberation Sans is on Linux.
+  const fs::path dir = "/System/Library/Fonts/Supplemental";
+  std::error_code ec;
+  if (fs::exists(dir / "Arial.ttf", ec) && fs::exists(dir / "Arial Bold.ttf", ec)) {
+    g_fonts.item = atlas->AddFontFromFileTTF((dir / "Arial.ttf").c_str(), 32);
+    g_fonts.body = atlas->AddFontFromFileTTF((dir / "Arial.ttf").c_str(), 22);
+    g_fonts.bold = atlas->AddFontFromFileTTF((dir / "Arial Bold.ttf").c_str(), 32);
+  }
+  if (!g_fonts.item) REXLOG_INFO("BF menu fonts: no Arial in {}: Oswald instead", dir.string());
 #else
   // Linux has none of Windows' fonts, and every distribution keeps its own in its own folders: the plain lettering
   // (the server message and chat boxes, the performance overlay) is the first of these families found under
@@ -7092,7 +7145,8 @@ void NewInstallDefaults(Settings& settings) {
                              settings.Get("cvar.bf_upscaler_mode", "quality");
     settings.values.erase("cvar.native_x_renderer_soft_shadows");
     settings.values.erase("cvar.native_x_renderer_reflections");
-    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis") settings.values["cvar.native_x_renderer_scaling"] = "fsr";
+    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis")
+      settings.values["cvar.native_x_renderer_scaling"] = kPresetUpscaler;
     settings.values["cvar.bf_upscaler_mode"] = "quality";
     settings.values["upscaler_auto"] = "1";
     settings.values["install_defaults"] = "6";
@@ -7111,7 +7165,8 @@ void NewInstallDefaults(Settings& settings) {
     const bool high = preset == "High" || preset == "Ultra" ||
                       (preset.empty() && std::atof(settings.Get("cvar.native_x_renderer_shadow_scale", "0").c_str()) >= 2.0);
     for (const auto& [key, value] : GraphicsDefaults048(high)) settings.values[key] = value;
-    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis") settings.values["cvar.native_x_renderer_scaling"] = "fsr";
+    if (settings.Get("cvar.native_x_renderer_scaling", "") != "nis")
+      settings.values["cvar.native_x_renderer_scaling"] = kPresetUpscaler;
     settings.values["upscaler_auto"] = "1";
     settings.values["install_defaults"] = "7";
     settings.Save();
@@ -7168,7 +7223,7 @@ void NewInstallDefaults(Settings& settings) {
       {"cvar.native_grass", "true"}, {"cvar.native_grass_radius", "1440.000000"},
       // Upscaler AMD FSR 1 at Quality, King Kong's default (TekRantGaming, 11 Nov 2026, v0.2.1); NVIDIA NIS from the first
       // answer of an NVIDIA GPU that runs it (upscaler_auto, NoteNisSupport; 20 Nov 2026).
-      {"cvar.native_x_renderer_scaling", "fsr"}, {"cvar.bf_upscaler_mode", "quality"},
+      {"cvar.native_x_renderer_scaling", kPresetUpscaler}, {"cvar.bf_upscaler_mode", "quality"},  // macOS: MetalFX
       // Controls: camera response Modern. Gameplay: performance metrics off (the setting's own default).
       {"cvar.bf_camera_modern", "true"}, {"cvar.bf_performance_metrics", "off"}};
   for (const auto& [key, value] : kDefaults) settings.values[key] = value;

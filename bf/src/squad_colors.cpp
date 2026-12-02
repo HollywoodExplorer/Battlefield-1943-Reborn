@@ -234,6 +234,11 @@ void Scan(uint8_t* base, int target, uint32_t used) {
   // mapped page, took 10 s and 1.9 GB of the ROG Ally's memory (run a_new_1). The physical memory's 0xC0000000 and
   // 0xE0000000 views are the same pages as 0xA0000000's, so only that one is read.
   const long page = std::max(4096L, sysconf(_SC_PAGESIZE));
+  #if defined(__APPLE__)
+  using MincoreVec = char*;  // macOS's mincore takes char*, Linux's unsigned char*
+  #else
+  using MincoreVec = unsigned char*;
+  #endif
   std::vector<unsigned char> resident;
   auto scan_resident = [&](uint64_t start, uint64_t end) {
     start = (start + uint64_t(page) - 1) & ~uint64_t(page - 1);
@@ -241,7 +246,7 @@ void Scan(uint8_t* base, int target, uint32_t used) {
       const uint64_t chunk_end = std::min<uint64_t>(end, chunk + (64ull << 20));
       const size_t pages = size_t((chunk_end - chunk + uint64_t(page) - 1) / uint64_t(page));
       resident.assign(pages, 0);
-      if (mincore(base + chunk, size_t(chunk_end - chunk), resident.data()) == 0) {
+      if (mincore(base + chunk, size_t(chunk_end - chunk), reinterpret_cast<MincoreVec>(resident.data())) == 0) {
         for (size_t i = 0; i < pages;) {
           if (!(resident[i] & 1)) {
             ++i;

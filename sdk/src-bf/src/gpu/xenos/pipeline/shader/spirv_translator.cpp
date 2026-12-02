@@ -177,6 +177,7 @@ u32 SPIRVShaderTranslator::GetModificationRegisterCount() const {
 void SPIRVShaderTranslator::StartTranslation() {
   builder_ = std::make_unique<SPIRVBuilder>(features_.spirv_version, (kSPIRVMagicToolID << 16) | 1,
                                             nullptr);
+  builder_->no_contraction = no_contraction_;
   soft_shadow_register_ = UINT32_MAX;
   soft_shadow_tap_mask_ = 0;
   soft_shadow_sampler_index_ = SIZE_MAX;
@@ -1630,6 +1631,10 @@ void SPIRVShaderTranslator::StartVertexOrTessEvalShaderBeforeMain() {
   builder_->addMemberName(type_struct_per_vertex, kOutputPerVertexMemberPosition, "gl_Position");
   builder_->addMemberDecoration(type_struct_per_vertex, kOutputPerVertexMemberPosition,
                                 spv::DecorationBuiltIn, spv::BuiltInPosition);
+  if (!no_contraction_) {
+    builder_->addMemberDecoration(type_struct_per_vertex, kOutputPerVertexMemberPosition,
+                                  spv::DecorationInvariant);
+  }
   if (output_per_vertex_member_clip_distance_ != UINT32_MAX) {
     builder_->addMemberName(type_struct_per_vertex,
                             static_cast<int>(output_per_vertex_member_clip_distance_),

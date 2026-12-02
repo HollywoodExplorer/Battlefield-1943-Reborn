@@ -94,6 +94,8 @@ uint32_t LocalSoldierEntity();  // look.cpp
 bool LocalOnFoot();             // look.cpp
 double TickBlendPhase();        // below
 double FramePhase();            // below
+void GunBlendPublish(uint8_t* base);  // tick_rate.cpp: the gun's lag and springs at this frame's phase
+void GunBlendRestore(uint8_t* base);  // tick_rate.cpp: and the tick's own back for the tick
 bool DevClientUpdate(PPCContext& ctx, uint8_t* base);  // dev_call_rate.cpp: true when it ran the update itself
 extern std::atomic<bool> g_in_client_tick;  // vehicle_camera.cpp
 }  // namespace bf1943
@@ -1328,6 +1330,7 @@ void TickBlendBeforeTick(uint8_t* base) {
     RestoreCameraForTick(base);
   RestoreTreesLocked(base);
   g_trees_updated.clear();
+  GunBlendRestore(base);
 }
 
 // The ground fog's movers (NativeXRenderer's D231: "ground fog that can be pushed around by any dynamic object ...
@@ -1471,6 +1474,7 @@ void TickBlendAfterTick(uint8_t* base) {
   // camera manager's camera ours again.
   g_frame_phase.store(TickBlendPhase(), std::memory_order_relaxed);
   PublishTreesLocked(base, false);
+  GunBlendPublish(base);
 #if defined(BF_DEV_TOOLS)
   static const bool no_reapply = std::getenv("BF_DEV_NO_REAPPLY") != nullptr;  // to compare
   if (no_reapply) g.reapply = 0;
@@ -2031,6 +2035,7 @@ REX_HOOK_RAW(sub_823961E8) {
     g_frame_phase.store(bf1943::TickBlendPhase(), std::memory_order_relaxed);
     PublishTreesLocked(base, false);
     PublishCameraEstimateLocked(base);
+    bf1943::GunBlendPublish(base);
   }
 #if defined(BF_DEV_TOOLS)
   if (!bf1943::DevClientUpdate(ctx, base))

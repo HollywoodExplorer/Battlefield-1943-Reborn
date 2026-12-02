@@ -212,7 +212,13 @@
         bound = bound || (k.rfind("cvar.keybind_", 0) == 0 && v.find("F12") != std::string::npos);
       if (!bound) rp_shot_ok_ = report::TakeScreenshot(UserDir()), rp_shot_at_ = ImGui::GetTime();
     }
-    if (ImGui::GetTime() - rp_shot_at_ < 2.0 && d) {
+#if defined(__APPLE__)
+    // Not on the frame F12 was pressed: macOS takes the shot from that frame as it is presented (report.cpp).
+    const bool shot_note = ImGui::GetTime() > rp_shot_at_ && ImGui::GetTime() - rp_shot_at_ < 2.0;
+#else
+    const bool shot_note = ImGui::GetTime() - rp_shot_at_ < 2.0;
+#endif
+    if (shot_note && d) {
       const kit::Fonts& f = kit::GetFonts();
       const std::string t = rp_shot_ok_ ? TR("SCREENSHOT SAVED FOR A REPORT (F12)") : TR("COULD NOT TAKE A SCREENSHOT");
       const float s = io.DisplaySize.y / 720.0f;

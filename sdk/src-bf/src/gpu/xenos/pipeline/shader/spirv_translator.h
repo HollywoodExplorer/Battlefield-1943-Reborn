@@ -417,6 +417,13 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   // undefined, a random tiny mip, a dotted line where the branch changes (Battlefield 1943's ground on steep and
   // flat ground: D264).
   void SetQuadPredication(bool on) { quad_predication_ = on; }
+  // Battlefield 1943 Reborn patch (a host renderer's option, on by default): whether float operations are decorated
+  // NoContraction (no fusing into FMA, the console's rounding). Off for SPIRV-Cross's MSL (MoltenVK), which writes each
+  // such operation as a call to an [[clang::optnone]] (so not inlined) function: hundreds a shader, and Apple GPUs spill
+  // their registers around them (the M1 Air at 720p: 19.5 FPS with them, 90 without). Off, the position output is also
+  // decorated Invariant on its member, the one SPIRV-Cross reads: MSL's [[position, invariant]], so a depth prepass and
+  // the main pass still place a vertex alike.
+  void SetNoContraction(bool on) { no_contraction_ = on; }
 
   u64 GetDefaultVertexShaderModification(u32 dynamic_addressable_register_count,
                                          Shader::HostVertexShaderType host_vertex_shader_type =
@@ -1053,6 +1060,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
   spv::Id LaneMask();                    // the open blocks' conditions for this pixel, or 0
   spv::Id QuadAny(spv::Id condition);    // the condition for any pixel of the quad (uniform control flow only)
   void MaskedStore(spv::Id value, spv::Id pointer);  // a store kept only where LaneMask holds
+  bool no_contraction_ = true;  // SetNoContraction
   u32 soft_shadow_register_ = UINT32_MAX;
   // The components of that register the taps wrote: the compare is replaced only when all four were.
   u32 soft_shadow_tap_mask_ = 0;

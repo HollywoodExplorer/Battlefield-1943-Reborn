@@ -48,6 +48,9 @@
 #include <rex/ui/ui_event.h>
 #include <rex/ui/window.h>
 #include <rex/ui/window_listener.h>
+#if defined(__APPLE__)
+#include <SDL3/SDL_hints.h>
+#endif
 
 #include "comms.h"
 #include "free_cam.h"
@@ -69,6 +72,11 @@ REXCVAR_DEFINE_BOOL(bf_look_tick_clock, true, "BF1943/Controls",
 REXCVAR_DEFINE_BOOL(bf_look_motion, true, "BF1943/Controls",
                     "Walking on every frame: the first person view and gun move on between the game's 30 Hz ticks "
                     "along the soldier's own movement (false: they step 30 times a second, as on the Xbox 360)");
+#if defined(__APPLE__)
+REXCVAR_DEFINE_BOOL(bf_mouse_raw, true, "BF1943/Controls",
+                    "macOS: the mouse's own movement turns the camera, without the system's pointer acceleration "
+                    "(false: macOS's pointer speed and acceleration apply)");
+#endif
 REXCVAR_DECLARE(double, bf_camera_sensitivity);  // input_settings.cpp
 namespace bf1943 {
 double VehicleCameraGain();  // input_settings.cpp: the controller's camera gain in a vehicle's seat, 0 on foot
@@ -386,6 +394,15 @@ void InstallLook(rex::ui::Window* window) {
 // Once a frame (VdSwap, frame_stats.cpp): this frame's time, the mouse since the last frame, and the offsets the
 // getters give until the next frame.
 void LookFrame() {
+#if defined(__APPLE__)
+  // Raw mouse: our SDL's Cocoa backend takes relative motion from GCMouse, without acceleration, while this hint is
+  // off (SDL's default). SDL reads the hint as it changes, so the setting applies at once.
+  static int raw = -1;
+  if (int(REXCVAR_GET(bf_mouse_raw)) != raw) {
+    raw = REXCVAR_GET(bf_mouse_raw);
+    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, raw ? "0" : "1");
+  }
+#endif
   const auto now = Clock::now();
   std::lock_guard lock(g.mutex);
   const double since = g.frame_valid ? std::chrono::duration<double>(now - g.frame_at).count() : 0.0;
