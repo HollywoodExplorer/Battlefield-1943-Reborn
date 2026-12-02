@@ -7774,3 +7774,43 @@ threads (D135; D257: an integrated GPU on battery-powered hardware)". Desktops (
 D135's count exactly.
 
 **Measured** (ROG Ally, one build, the cap on and off by native_x_renderer_compile_threads_apu, cold starts: runs v257_off_1/2, v257_on_1/2, with cs_def/cs_6 before): the log line names D257 on the Ally; loading frames over 50 ms 13, 13 off against 4, 4 on (and 13, 15 against 4, 4 before); the process's cores while starting 14.4 to 15.2 against 7.2 to 9.5; stored pipelines made 2.7 to 2.8 s after the first draw against 1.4 to 1.8; time to play over all eight cold starts 34, 38, 34, 37 s off (35.8 on average) against 37, 36, 36, 39 on (37.0): about a second later, for a third of the loading hitches; the first seconds of play alike.
+
+## D263 — The ground's depth partitions overlap a little (2026-11-30, Claude for Battlefield 1943 Reborn)
+
+**Why:** the game draws the world in three depth partitions, each with its own projection and viewport depth range
+(near 0.1 to 7.478 m, middle 7.480 to 21.34 m, far 21.34 to 6000 m, as measured). Between the near and middle
+partitions 2 mm were drawn by neither, and the sky showed through as a wavy dotted line on the ground about 7.5 m
+away.
+
+**What:** an opaque, depth-writing ground draw (the terrain's vertex shader, or a ground pixel shader, D241) has its
+viewport depth range widened past its inner bounds by `native_partition_overlap` (0.005 of the bound's distance:
+4 cm at 7.5 m), and its NDC z scaled to match, so the depth it stores is unchanged. Blended passes over the ground
+(tyre tracks) are left alone; drawn twice in the overlap they would darken it. 0 turns it off.
+**Tested:** Guadalcanal: the partitions logged widened to 0.1 to 7.529 m, 7.452 to 21.526 m, and from 21.309 m.
+
+## D264 — The ground shaders' predication is a mask, as on the console (2026-12-01, Claude for Battlefield 1943 Reborn)
+
+**Why:** the seams players saw all over the infantry maps' ground ("dotted lines on rock", long pale cracks across
+dirt) were not gaps. The terrain's and the ground patches' pixel shaders choose their textures per pixel (steep
+ground's rock, flat ground's dirt) from the heightmap's slope, in predicated code skipped by a predicated jump. The
+translator made that a branch per pixel, so where a 2x2 quad's pixels took both ways the textures fetched inside had
+undefined derivatives: a random, often tiny, mip along the edge, which follows the heightmap's 1 m grid. Forcing the
+top mip removed every one; textures fetched outside the branches were fine. The console masks predicated code across
+its threads instead.
+
+**What:** for the ground's pixel shaders (`SetQuadPredication`, NXR's `QuadPredication`): a predicated exec or
+instruction in an exec with a texture fetch runs for a whole quad if any of its pixels takes it ("any" from fine
+derivatives of 0 or 1: no subgroup operations), each pixel's writes (registers, the predicate, the previous scalar,
+the address register, kills, exports) kept only where its own condition holds; a predicated jump over code that is
+all predicated the other way, with no predicate written, is taken only if the whole quad takes it. ALU-only
+predicated execs still branch per pixel (their results are per pixel; derivatives are taken later, in uniform
+flow). `NXR_QUAD_PREDICATION=0` (tests): as before.
+**Tested:** Guadalcanal, the 27 seams a player marked, each captured at the player's camera: every one shows with it
+off and none with it on. M4 Max, 2560x1440
+Ultra, a pose on the ground: 117.0 FPS off, 113.6 on (about 3%). Wake Island and Iwo Jima, 20 poses on the ground around each map's
+flags, off and on: the same pictures (no seams there either way, those being flat). Wake's far terrain has one pixel
+shader not among the ground's (0CA42FB2B62FA692), added by hash. A player's own check on all three maps found no seams
+left.
+**Not taken:** each pixel's own gradients from its interpolators evaluated one pixel over (shadow registers, frac
+taken as its argument): it removed the seams too but cost 13% (8.5% trimmed to the instructions feeding the fetches),
+the shadow registers live through the translator's main loop.

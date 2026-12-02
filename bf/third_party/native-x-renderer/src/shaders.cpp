@@ -27,6 +27,7 @@ namespace native_x_renderer {
 
 using namespace Diligent;
 namespace rg = rex::graphics;
+bool QuadPredication(uint64_t pixel_shader_hash);  // draw.cpp (D264)
 
 namespace {
 
@@ -228,6 +229,7 @@ void ShaderCache::Translate(rg::SpirvShaderTranslator& translator, const Job& jo
   bool vertex = shader.GetType() == rg::xenos::ShaderType::kVertex;
   auto finish = [&](uint32_t state) { job.host->state.store(state, std::memory_order_release); };
   bool translated = false;
+  translator.SetQuadPredication(!vertex && QuadPredication(shader.GetUcodeDataHash()));  // D264
   try {
     translated = translator.TranslateAnalyzedShader(*translation);
   } catch (const std::exception& e) {
