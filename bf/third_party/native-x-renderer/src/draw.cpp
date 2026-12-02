@@ -2585,6 +2585,13 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     r.right = std::max(r.right, r.left), r.bottom = std::max(r.bottom, r.top);
   };
   on_target(scissor_rect);
+  // A world marker moved into the wider picture (HudMode::kPoint: its icon, its name): the game's scissor is its 16:9
+  // canvas, which mapped with the marker cut a name off at the canvas's edge, short of the screen's (1 Dec 2026,
+  // 5120x1440: a name by the right edge cut mid word). Only a scissor of the whole canvas; the screen instead.
+  if (hud_placed && place.mode == HudMode::kPoint && sized && scissor.offset[0] == 0 && scissor.offset[1] == 0 &&
+      scissor.extent[0] >= sized->guest_width && scissor.extent[1] >= sized->guest_height)
+    scissor_rect = Rect{0, 0, int32_t(std::lround(float(sized->guest_width) * target_scale.x)),
+                        int32_t(std::lround(float(sized->guest_height) * target_scale.y))};
   // HudMode::kOversize: its first pass stretched with the 3D view (no box).
   const bool oversize = place.mode == HudMode::kOversize;
   Viewport stretched_viewport = viewport;
@@ -6095,6 +6102,33 @@ DrawPath::HudPlace DrawPath::ClassifyHudDraw(std::span<const Copy> copies, uint6
     // Not placed by a transform we know (a text batch): as the draw before it in this frame, the rest of its widget.
     ++t.unknown, result = "unknown";
     if (prev.valid && prev.place.mode == HudMode::kBox) place = prev.place, result = "unknown, as the last";
+  } else if (double label_x = -1;
+             // A name tag (a world marker's label): a line of text from a font sheet (format 2, 8 bit: the game's
+             // glyph atlases in every language), drawn whole, placed by its marker's projected point as the marker's
+             // icon is (below), before the edge rules (1 Dec 2026, a 5120x1440 screen, NXR_HUD_MARKER_LOG: names near
+             // the sides were taken as drawn from a screen edge and stretched to it; the others, too wide for the
+             // icon test, stayed in the 16:9 box and drifted off their soldiers outside the middle). Every logged name
+             // sat one of two ways to its point, within 12 canvas px: its left edge 12 px right of the point (the
+             // icon's centre, the name after it on its line), or its centre on the point. Only those two, within
+             // 16 px, so no other marker's point is taken. Sizes in canvas px (the HUD's 1280x720 at any resolution).
+             // Still short: a name past the canvas's own edge (x < 0 or > 1280) loses its glyphs, or all of it, near
+             // the screen's sides while its icon stays (the game drops them before they reach the renderer). The
+             // better fix, still to be researched (the function not yet found), is in the game: widen the bounds its
+             // HUD text clips and culls labels by to the widened canvas, so names are drawn as far out as the icons;
+             // this matching then places them unchanged.
+             aspect_box_ && !hud_menu_ && !hud_scope_ && hud_sheet_format_ == 2 && [&] {
+               const double w = (hi - lo) * 640.0, h = (y_hi - y_lo) * 360.0;
+               if (h < 6.0 || h > 96.0 || w <= h || w > 640.0) return false;
+               const double left = (lo + 1.0) * 640.0, cx = ((lo + hi) * 0.5 + 1.0) * 640.0,
+                            cy = (1.0 - (y_lo + y_hi) * 0.5) * 360.0;
+               // The latest point (the projections of the last 200 ms are kept: the nearest could be a frame old,
+               // and the name then lagged behind its icon).
+               return NearHudMarker(left - 12.0, cy, 16.0, &label_x, nullptr, true) ||
+                      NearHudMarker(cx, cy, 16.0, &label_x, nullptr, true);
+             }()) {
+    ++t.middle, ++t.markers, result = "world marker's label";
+    place.mode = HudMode::kPoint;
+    place.point_x = label_x;
   } else if (lo < -1.02 && hi > 1.02) {
     // Past both edges (a scope's mask: a round hole in black larger than the screen): drawn twice, stretched to reach
     // the screen's edges, then in the middle so its hole stays round (DrawInternal).
