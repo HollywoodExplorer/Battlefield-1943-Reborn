@@ -97,6 +97,9 @@ void GameMenuPadRaw(const uint8_t* gamepad);  // game_menu.cpp: the controller's
 void ShowGameMenu();
 void ShowPauseMenu();
 void PressBf(const std::vector<uint16_t>& presses);
+bool OnlineBackendSwitchedLately();  // online_services.cpp: a backend switch in the last 20 s
+bool OnlineBackendReady();           // online_services.cpp: signed in again since the last switch
+bool GameDialogsOpen();              // below: one of the game's dialogs is up (its numDialogs)
 bool GameMenuPassing();
 void NoteMatchDevice(bool keyboard);  // game_menu.cpp: the device used in the match, for the HUD's prompts
 void NoteGameMenuSignal();  // game_menu.cpp: BF's own menu screen is up
@@ -264,6 +267,15 @@ uint16_t Step() {
     g.script.clear();
     Enter(Stage::kReturning);
     g_walking = true;
+  }
+  // A backend switch (online_services.cpp SwitchOnlineBackend, 1 Dec 2026): the game says its connection to EA was
+  // lost, signs in to the new backend at once, and leaves the notice up. The player never chose that: A takes it away
+  // behind our menu (the user: "should automatically be accepted in the background"), but only once the sign in is
+  // done: an A while it ran stopped it (run of 1 Dec 17:51, A 0.3 s after the cut: no Theater again, the join waited).
+  if (bf1943::OnlineBackendSwitchedLately() && bf1943::OnlineBackendReady() && g.stage != Stage::kInGame &&
+      g.stage != Stage::kBoot && g.dialogs > 0 && now >= g.next_press) {
+    Press(kA), g.next_press = now + std::chrono::seconds(1);
+    REXLOG_INFO("BF menu driver: the backend switch's lost connection notice taken away ({} dialog(s) open)", g.dialogs);
   }
   switch (g.stage) {
     case Stage::kReturning:
@@ -565,6 +577,10 @@ bool LevelReady() {
 int MenuDriverStage() {
   std::lock_guard<std::mutex> lock(g.mutex);
   return static_cast<int>(g.stage);
+}
+bool GameDialogsOpen() {
+  std::lock_guard<std::mutex> lock(g.mutex);
+  return g.dialogs > 0;
 }
 
 }  // namespace bf1943

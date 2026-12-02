@@ -153,6 +153,9 @@ REXCVAR_DECLARE(bool, native_x_renderer_fill_screen);  // NativeXRenderer: ultra
 void SetFrameRate(double fps);  // frame_rate.cpp
 
 namespace bf1943 {
+void SwitchOnlineBackend(const std::string& host);  // online_services.cpp: another backend, the game signs in again
+bool OnlineBackendReady();                          // signed in again since the last switch
+bool GameDialogsOpen();                             // auto_join.cpp: one of the game's dialogs is up
 
 namespace {
 // The menu's clock, in seconds: Dear ImGui's time inside a frame, as before. SDK v0.11+ makes the UI system's ImGui
@@ -1212,6 +1215,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     TickRejoinTick();    // the join asked for before a restart at the server's tick rate
     CountedAchievementsTick();  // an achievement whose counted progress is complete (issue 37)
     OwnBackendLeaveTick();  // a LAN match is over: back on the main servers
+    OwnSwitchJoinTick();    // a join on another backend, once the game signed in there
     HostLanAtStartTick();   // a LAN match asked for before a restart
     // The server list is wanted (server_list.h Want) by a match being played and the friends page here; the browser
     // and Quick Play ask for it themselves.
@@ -3315,21 +3319,22 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     else unsetenv(name);
 #endif
   }
-  // The game started again without anything of a server's own backend: the launcher's Home, on the main servers
-  // (no startup cards again: BF_RESTARTED).
+  // Back on the main servers without a restart (1 Dec 2026; 0.4.2 started the game again): the main backend's address
+  // again, and the game signs in there again (online_services.cpp SwitchOnlineBackend).
+  std::string main_host_, main_registry_;  // the main backend's, kept by the first UseOwnBackend
   void OwnBackendLeaveTick() {
     if (!own_leave_) return;
     own_leave_ = false;
-    REXLOG_INFO("BF browser: the match on the backend at {} is over: starting again on the main servers", own_backend_);
+    REXLOG_INFO("BF browser: the match on the backend at {} is over: back on the main servers", own_backend_);
     bf1943::StopPrivateMatch();
     for (const char* name : {"BF_OWN_BACKEND", "BF_OWN_BACKEND_JOIN", "BF_ONLINE_HOST", "BF_JOIN_TICK", "BF_JOIN_ADDRESS"})
       SetEnv(name, "");
-    SetEnv("BF_RESTARTED", "1");
-#if defined(BF_DEV_TOOLS)
-    for (const char* name : {"BF_MENU_STEPS", "BF_PAUSE_TEST", "BF_SPAWN_PRESSES", "BF_WALK_TEST"}) SetEnv(name, "");  // a test's script is not run twice
-#endif
-    settings_.Save();
-    if (update::RestartSelf() && quit_) quit_();
+    if (main_host_.empty()) return;  // never on another backend in this run
+    rex::cvar::SetFlagByName("bf_online_host", main_host_);
+    rex::cvar::SetFlagByName("bf_backend_registry", main_registry_);
+    own_backend_.clear(), own_match_joined_ = false;
+    list_.BackendChanged();
+    bf1943::SwitchOnlineBackend(main_host_);
   }
   // A LAN match asked for while the game already ran (the first start after an update makes its shaders with the
   // game running): the game started again (HostPrivateMatch), and the match is hosted from Home, before the game.
@@ -3346,6 +3351,10 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     else pm_error_ = TR("The LAN match could not be started. Close the game, start it again and host it first.");
   }
   void UseOwnBackend(const std::string& host) {
+    if (main_host_.empty()) {
+      main_host_ = rex::cvar::GetFlagByName("bf_online_host");
+      main_registry_ = rex::cvar::GetFlagByName("bf_backend_registry");
+    }
     own_backend_ = host;
     rex::cvar::SetFlagByName("bf_online_host", host);
     rex::cvar::SetFlagByName("bf_backend_registry", host + ":18250");
@@ -3364,8 +3373,29 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       Join(sv);
       return;
     }
-    own_popup_ = true, own_popup_server_ = sv, popup_row_ = 1;
-    REXLOG_INFO("BF browser: {} is on its own backend at {}: the game must start again to join it (asked)", sv.name, host);
+    // The game runs, signed in to another backend: it signs in to this one (no restart since 1 Dec 2026), and the
+    // join follows once it has (OwnSwitchJoinTick).
+    UseOwnBackend(host);
+    bf1943::SwitchOnlineBackend(host);
+    switch_join_ = sv, switch_join_until_ = MenuTime() + 30;
+    REXLOG_INFO("BF browser: {} is on its own backend at {}: signing in there, then joining", sv.name, host);
+  }
+  ServerInfo switch_join_;  // a join waiting for the game to sign in to another backend
+  double switch_join_until_ = 0;
+  void OwnSwitchJoinTick() {
+    if (switch_join_.address.empty()) return;
+    // Signed in there, and the lost connection notice taken away (auto_join.cpp) before the join.
+    if (!bf1943::OnlineBackendReady() || bf1943::GameDialogsOpen()) {
+      if (MenuTime() < switch_join_until_) return;
+      switch_join_ = {};
+      menu_error_ = TR("The game could not sign in to that server's backend. Try again in a moment.");
+      menu_error_at_ = MenuTime();
+      return;
+    }
+    const ServerInfo sv = switch_join_;
+    switch_join_ = {};
+    REXLOG_INFO("BF browser: signed in on the backend at {}: joining {}", own_backend_, sv.name);
+    Join(sv);
   }
   void TickPopup(ImDrawList* d, ImGuiIO& io, Input in) {
     const Stage st = StageOf(io);

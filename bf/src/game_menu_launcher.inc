@@ -2721,17 +2721,9 @@
     if (pm_lan_ && test_backend) REXLOG_INFO("BF private match: a LAN match under the test launcher: through its backend");
     o.lan = pm_lan_ && !test_backend;
     if (o.lan) {
-      // The game signs in to the match's own backend, which it can only choose before it starts (once it runs it is
-      // signed in to the main one).
-      if (!pre_game_ && own_backend_ != "127.0.0.1") {
-        // 0.4.2: no refusal; the game starts again and hosts the match from Home (game_menu.cpp HostLanAtStartTick).
-        REXLOG_INFO("BF private match: a LAN match with the game already running: starting again to host it");
-        SavePrivateMatchChoices();
-        SetEnv("BF_HOST_LAN_AT_START", "1"), SetEnv("BF_RESTARTED", "1");
-        if (update::RestartSelf() && quit_) quit_();
-        else pm_error_ = TR("The game could not start again. Close it, start it again and host the LAN match first.");
-        return;
-      }
+      // The game signs in to the match's own backend. Already running, signed in to the main one, it signs in again
+      // there once the match's server (and its backend) is up (PrivateMatchTick; 0.4.2 started the game again).
+      lan_switch_ = !pre_game_ && own_backend_ != "127.0.0.1";
       UseOwnBackend("127.0.0.1");
     }
     const std::string me = settings_.Get("player_name", "");
@@ -2788,7 +2780,9 @@
                 pm_time_limit_, o.dynamic_storm ? "on" : "off", kPmStormTypeNames[pm_storm_type_]);
   }
 
+  bool lan_switch_ = false;  // the game is to sign in to the LAN match's backend once its server is up
   void EndPrivateMatch() {
+    lan_switch_ = false;
     if (!pm_hosting_) return;
     bf1943::StopPrivateMatch();
     pm_hosting_ = pm_joining_ = false;
@@ -2818,6 +2812,13 @@
       return;
     }
     if (pm_joining_ || pm_status_.state != "registered" || pm_status_.gid.empty()) return;
+    if (lan_switch_) {
+      lan_switch_ = false;
+      bf1943::SwitchOnlineBackend("127.0.0.1");
+      return;
+    }
+    // Signing in to the match's backend, then its lost connection notice taken away (auto_join.cpp).
+    if (!bf1943::OnlineBackendReady() || bf1943::GameDialogsOpen()) return;
     // This PC's own public address, as the backend gives it to joiners, reached through 127.0.0.1 (private_match.h).
     const size_t colon = pm_status_.address.rfind(':');
     in_addr ip{};
