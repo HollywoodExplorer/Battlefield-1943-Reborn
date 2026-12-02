@@ -16,6 +16,9 @@ These changes are on the [0.4.8.6-macos](../../tree/0.4.8.6-macos) branch for te
   [@HollywoodExplorer](https://github.com/HollywoodExplorer) ([pull request 128](../../pull/128)).
 - **No more seams in the ground on the infantry maps.** By [@HollywoodExplorer](https://github.com/HollywoodExplorer)
   ([pull request 117](../../pull/117)).
+- **No restart to switch servers' backends:** leaving a LAN match, joining a server on its own backend and hosting a
+  LAN match no longer close and reopen the game. By [@HollywoodExplorer](https://github.com/HollywoodExplorer)
+  ([pull request 130](../../pull/130)).
 - **The shader check at Play looks in the folder the game really uses** when the cache folder is moved. By
   [@HollywoodExplorer](https://github.com/HollywoodExplorer) ([pull request 116](../../pull/116)).
 - **On every platform,** from [pull request 101](../../pull/101): the first person gun moves smoothly between server
@@ -25,7 +28,7 @@ These changes are on the [0.4.8.6-macos](../../tree/0.4.8.6-macos) branch for te
 
 **Thanks**
 - Thanks to HollywoodExplorer for macOS and these fixes ([pull requests 101](../../pull/101), [116](../../pull/116),
-  [117](../../pull/117), [128](../../pull/128) and [129](../../pull/129)).
+  [117](../../pull/117), [128](../../pull/128), [129](../../pull/129) and [130](../../pull/130)).
 
 ## 0.4.8.6 (1 December 2026): an update
 
