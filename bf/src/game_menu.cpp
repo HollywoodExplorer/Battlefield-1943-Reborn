@@ -1234,6 +1234,7 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     CountedAchievementsTick();  // an achievement whose counted progress is complete (issue 37)
     OwnBackendLeaveTick();  // a LAN match is over: back on the main servers
     OwnSwitchJoinTick();    // a join on another backend, once the game signed in there
+    OwnBackendIdleTick();   // on another backend with no match to play there: back on the main servers
     HostLanAtStartTick();   // a LAN match asked for before a restart
     // The server list is wanted (server_list.h Want) by a match being played and the friends page here; the browser
     // and Quick Play ask for it themselves.
@@ -3414,6 +3415,26 @@ class GameMenu final : public rex::ui::ImGuiDialog {
     switch_join_ = {};
     REXLOG_INFO("BF browser: signed in on the backend at {}: joining {}", own_backend_, sv.name);
     Join(sv);
+  }
+  // On another backend with nothing to do there: the switch's sign in timed out, the join failed or was refused, or a
+  // question before it was cancelled. Show() only goes back after a match played there, so this run would stay on
+  // that backend (Quick Play and the browser on its servers) until a restart. After 5 s idle at our menu: back on
+  // the main servers, as after a match.
+  double own_idle_since_ = -1;
+  void OwnBackendIdleTick() {
+    const bool busy = !switch_join_.address.empty() || !own_join_port_.empty() || !tick_join_address_.empty() ||
+                      pm_hosting_ || pm_joining_ || InMatch() ||
+                      (page_ == Page::kJoining && !failed_) || own_popup_ || tick_popup_ || pw_popup_ || exp_popup_ ||
+                      ping_popup_ || notice_popup_ || queue_popup_;
+    if (own_backend_.empty() || main_host_.empty() || own_leave_ || busy) {
+      own_idle_since_ = -1;
+      return;
+    }
+    if (own_idle_since_ < 0) own_idle_since_ = MenuTime();
+    if (MenuTime() - own_idle_since_ < 5) return;
+    own_idle_since_ = -1;
+    REXLOG_INFO("BF browser: no match on the backend at {}: back on the main servers", own_backend_);
+    own_leave_ = true;  // OwnBackendLeaveTick, next draw
   }
   void TickPopup(ImDrawList* d, ImGuiIO& io, Input in) {
     const Stage st = StageOf(io);
