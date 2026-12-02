@@ -6885,7 +6885,8 @@ class GameMenu final : public rex::ui::ImGuiDialog {
   bool ShadersPreparedForPlay() const {
     std::error_code ec;
     return settings_.Get("shaders_prepared_for", "") == BfVersion() &&
-           fs::is_regular_file(UserDir() / "cache" / "native_x_renderer" / "5841097E.pipelines", ec);
+           fs::is_regular_file((REXCVAR_GET(cache_root).empty() ? UserDir() / "cache" : fs::path(REXCVAR_GET(cache_root))) /
+                                   "native_x_renderer" / "5841097E.pipelines", ec);
   }
   std::mutex pad_mutex_;
   Input pad_;
