@@ -412,6 +412,7 @@ rex::Result<void> Bf1943App::OnInit() {
   if (!server) bf1943::CreateWorldAdminPanel(drawer);         // F9, a match's admin (world_sync.cpp)
   if (!server) bf1943::CreateSpawnMouseOverlay(drawer);       // the deploy screen's pointer
   if (!server) bf1943::CreateGraphicsPanel(drawer, window);   // F8 (f8_panel.cpp)
+  if (!server) bf1943::spectate::CreateOverlay(drawer);       // the bot spectator's thoughts (dev_spectate.cpp)
   if (!server) bf1943::CreateUiHider(drawer);                 // last of our overlays: it hides them (free_cam.cpp)
   if (!server) bf1943::InstallHudGlyphs();                    // the game's prompts in the chosen style
   if (!server) bf1943::InstallVehicleBinds();                 // each vehicle kind's keys (vehicle_binds.cpp)

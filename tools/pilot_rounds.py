@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Test rounds with nobody at the controls (developer builds: BF_DEV_TOOLS).
+
+The game hosts its own match with bots (an unlisted online Custom Match, or --lan), the bot pilot plays the player's
+soldier (bots.cpp PilotTick, dev_pad.cpp), the rotation plays every map to its end, and the run stops after the last
+round. Then a summary per round: the map, the client's ticks a second, and the run's rubber banding and crashes.
+
+  python3 tools/pilot_rounds.py --build bf/out/build/mac-arm64-dev --game <game folder> --settings <settings file>
+      [--rate 30] [--start-rate 60] [--maps all] [--minutes 3] [--tickets 0] [--bots 23] [--lan] [--out runs/pilot]
+
+--start-rate other than --rate starts the game at that rate and switches it live before hosting (tick_rate.cpp
+ChangeTickRate). --settings: a muted player settings file (the run's copy says this version ran last, so no What's
+new pop-up). Hosted matches only: the pilot never plays on a public server.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--build", required=True, help="the developer build's folder (bf1943 or bf1943.exe in it)")
+    ap.add_argument("--game", required=True, help="the game files folder (--game_data_root)")
+    ap.add_argument("--settings", required=True, help="a (muted) bf1943-settings.txt to start from")
+    ap.add_argument("--rate", type=int, default=30, help="the match's tick rate")
+    ap.add_argument("--start-rate", type=int, default=0, help="the game's rate at start (default: --rate)")
+    ap.add_argument("--maps", default="all", help="all, or wake,guadalcanal,iwo,coral in the order to play")
+    ap.add_argument("--minutes", type=int, default=3, help="each round's time limit")
+    ap.add_argument("--tickets", type=int, default=0, help="each team's tickets (0: automatic)")
+    ap.add_argument("--bots", type=int, default=23)
+    ap.add_argument("--lan", action="store_true", help="host on LAN (the match's own backend)")
+    ap.add_argument("--online-host", default="88.198.73.155", help="the main backend")
+    ap.add_argument("--version", default="0.4.8.6", help="written as the version that ran last")
+    ap.add_argument("--port", type=int, default=18399, help="the pilot's UDP port")
+    ap.add_argument("--spectate", type=int, default=0, metavar="PORT",
+                    help="the bot spectator instead of the pilot: the player stays on the spawn screen and the camera "
+                    "follows a bot with its thoughts upper left (LB/RB: bot, Back: fly free); the bots' thoughts on PORT")
+    ap.add_argument("--out", default="runs/pilot", help="where the run's user folder and logs go")
+    ap.add_argument("--fps", default="", help="the client's frame rate: 30 to 240 in steps of 30, or unlimited (the "
+                    "menu's choices; default: the settings file's)")
+    ap.add_argument("--walk", type=float, default=-1, metavar="S", help="no pilot: the soldier strafes from S s after "
+                    "joining (BF_WALK_TEST: speed, steps back and the largest step every 5 s)")
+    ap.add_argument("--walk-stick", default="", help="with --walk: lx (strafe, default), ly (forward), rx (turn right: "
+                    "the summary's turn rate), ry (BF_WALK_STICK)")
+    ap.add_argument("--trace", type=float, default=15.0, help="the bots' trace: a snapshot every that many seconds "
+                    "and every action (0: off); tools/bot_trace.py reads it")
+    a = ap.parse_args()
+
+    build = Path(a.build).resolve()
+    exe = build / ("bf1943.exe" if os.name == "nt" else "bf1943")
+    out = Path(a.out).resolve()
+    shutil.rmtree(out, ignore_errors=True)
+    (out / "user").mkdir(parents=True)
+    settings = Path(a.settings).read_text()
+    settings = re.sub(r"(?m)^last_version = .*$", f"last_version = {a.version}", settings)
+    if "last_version" not in settings:
+        settings += f"\nlast_version = {a.version}\n"
+    # Test runs are muted (the menu's music and the startup cards ignore the volumes: their own switches too).
+    keys = [("frame_rate", a.fps), ("vsync", "off")] if a.fps else []
+    for key, value in keys + [("cvar.audio_mute", "true"), ("cvar.bf_master_volume", "0"), ("cvar.bf_menu_music", "false"),
+                       ("bf_startup_cards", "false"), ("news_muted", "1")]:
+        line = f"{key} = {value}"
+        settings, n = re.subn(rf"(?m)^{re.escape(key)} = .*$", line, settings)
+        if not n:
+            settings += f"\n{line}\n"
+    (out / "user" / "bf1943-settings.txt").write_text(settings)
+
+    maps = ["wake", "guadalcanal", "iwo", "coral"] if a.maps == "all" else a.maps.split(",")
+    env = dict(os.environ, BF_AUTO_JOIN="1", BF_TEST_HOST=f"3,{a.rate},{a.bots}",
+               BF_TEST_MAPS=a.maps, BF_TEST_TIME_LIMIT=str(a.minutes), BF_TEST_TICKETS=str(a.tickets))
+    if a.spectate:  # no pilot: the spawn screen's first press only (past Loading complete, no soldier)
+        env.update(BF_BOT_SPECTATE=str(a.spectate), BF_SPAWN_PRESSES="a")
+    elif a.walk >= 0:
+        env["BF_WALK_TEST"] = str(a.walk)
+        if a.walk_stick:
+            env["BF_WALK_STICK"] = a.walk_stick
+    elif a.port:
+        env["BF_BOT_PILOT"] = str(a.port)
+    if a.lan:
+        env["BF_TEST_HOST_LAN"] = "1"
+    if a.trace > 0:
+        env["BF_BOT_TRACE"] = str(a.trace)
+    log = out / "user" / "bf1943.log"
+    args = [str(exe), f"--user_data_root={out / 'user'}", f"--log_file={log}", f"--game_data_root={Path(a.game).resolve()}",
+            "--fullscreen=false", f"--cache_root={build / 'bench-cache'}", "--bf_dev_no_auto_join=true",
+            f"--bf_online_host={a.online_host}", f"--bf_tick_rate={a.start_rate or a.rate}",
+            # Never held to the screen's refresh: with the display asleep a vsync present waits ~250 ms (a Windows PC
+            # whose monitor was off ran the match at 4 frames a second, 1 Dec 2026).
+            "--native_x_renderer_present_mode=immediate"]
+    print(f"pilot rounds: {len(maps)} map(s) at {a.rate} Hz ({a.minutes} min, {a.bots} bots), the game started at "
+          f"{a.start_rate or a.rate} Hz; logs in {out}", flush=True)
+    proc = subprocess.Popen(args, env=env, cwd=build, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    server_log = out / "user" / "private_match" / "server.log"
+    deadline = time.time() + 600 + len(maps) * (a.minutes * 60 + 150)
+    ends = 0
+    try:
+        while proc.poll() is None and time.time() < deadline:
+            time.sleep(5)
+            text = server_log.read_text(errors="replace") if server_log.exists() else ""
+            n = text.count("BF rotation: the round is over")
+            if n != ends:
+                ends = n
+                print(f"  round {ends} of {len(maps)} over", flush=True)
+            if ends >= len(maps):
+                time.sleep(5)
+                break
+            if "left the game" in text:  # the player is gone (dropped, or the client quit): nothing more to play
+                print("  the player left the server before the rotation ended", flush=True)
+                break
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(20)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    summarize(log, server_log, maps, ends, proc.returncode, out)
+    trace = server_log.parent / "user" / "bot_trace.jsonl"
+    if trace.exists():
+        print(f"\nthe bots' trace: {trace}", flush=True)
+        subprocess.run([sys.executable, str(Path(__file__).with_name("bot_trace.py")), str(trace), "--png", str(out / "heat")])
+    return 0 if ends >= len(maps) else 1
+
+
+def summarize(log, server_log, maps, ends, code, out):
+    client = log.read_text(errors="replace") if log.exists() else ""
+    server = server_log.read_text(errors="replace") if server_log.exists() else ""
+    print(f"\n{ends} of {len(maps)} round(s) played to the end")
+    for line in re.findall(r"BF tick rate: \d+ to \d+ ticks a second without a restart.*", client):
+        print("  " + line)
+    # Each level the client loaded, and its ticks a second in the 30 s lines after it.
+    loads = [(m.start(), m.group(1)) for m in re.finditer(r"BF join: the map loaded [\d.]+ s after the join began \(([^)]+)\)", client)]
+    loads += [(m.start(), m.group(1)) for m in re.finditer(r"BF scene: loading \(the server list said ([^)]+)\) ended", client)]
+    ticks = [(m.start(), float(m.group(1)), m.group(2)) for m in re.finditer(r"BF client ticks: ([\d.]+) a second over 30 s \(tick ([\d.]+) s\)", client)]
+    print("client ticks a second by stretch (30 s each):", ", ".join(f"{t:.1f}" for _, t, _ in ticks) or "none")
+    fps = [float(f) for f in re.findall(r"BF client ticks: .*; ([\d.]+) frames a second", client)]
+    print("client frames a second by stretch:", ", ".join(f"{f:.1f}" for f in fps) or "none")
+    walk = [(float(v), int(b), float(j)) for v, b, j in re.findall(
+        r"BF walk test: [\d.]+ s: .*\(([\d.]+) m/s\), \d+ moves, (\d+) steps back \(largest [\d.]+ m\), largest step ([\d.]+) m", client)]
+    if walk:
+        moving = sorted(v for v, _, _ in walk if v > 0.5)
+        print(f"walk test: {len(walk)} windows of 5 s; speed median "
+              f"{moving[len(moving) // 2] if moving else 0:.2f} m/s (of {len(moving)} moving); steps back "
+              f"{sum(b for _, b, _ in walk)}; largest step {max(j for _, _, j in walk):.2f} m")
+    turns = sorted(float(t) for t in re.findall(r"BF walk test: [\d.]+ s: .*; turned -?[\d.]+ rad \(([\d.]+) rad/s\)", client))
+    turning = [t for t in turns if t > 0.05]
+    if turning:
+        print(f"turn: median {turning[len(turning) // 2]:.3f} rad/s (of {len(turning)} windows turning)")
+    for m in re.finditer(r"rubber banding: (\d+) jump\(s\)[^;]*", client):
+        print("  " + m.group(0))
+    print("server rounds:", ", ".join(re.findall(r"BF rotation: now ([^\n]+)", server)) or "(the first only)")
+    pilot = re.findall(r"BF bot pilot: (alive|dead)", server)
+    print(f"pilot: {pilot.count('alive')} reports alive, {pilot.count('dead')} dead (every 5 s)")
+    crashes = list((log.parent / "crashes").glob("*")) if (log.parent / "crashes").exists() else []
+    crashes += list((server_log.parent / "user" / "crashes").glob("*")) if (server_log.parent / "user" / "crashes").exists() else []
+    print(f"crashes: {len(crashes)}" + "".join(f"\n  {c}" for c in crashes))
+    print(f"exit code: {code}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

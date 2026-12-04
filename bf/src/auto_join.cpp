@@ -81,6 +81,7 @@ void SeatZoomPad(uint8_t left_trigger);  // fov.cpp: a gun seat's zoom
 void SeatKeysPad(uint8_t* gamepad);      // vehicle_binds.cpp: the seat keys
 #if defined(BF_DEV_TOOLS)
 extern std::atomic<float> g_dev_camera[3];                       // look.cpp: the local camera's position
+extern std::atomic<float> g_dev_view_rot[9];  // dev_matscan.cpp: its rows (right, up, forward)
 extern std::atomic<float> g_dev_view_pos[3];                     // dev_matscan.cpp: the rendered camera's
 void DevTeamScan(const uint8_t* base, bool in_world);              // dev_team_scan.cpp: BF_DEV_TEAMSCAN
 void DevPlayerScan(const uint8_t* base, bool in_world);            // dev_player_scan.cpp: BF_DEV_PLAYERSCAN
@@ -1620,6 +1621,19 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
         static float last[3] = {}, from[3] = {};
         static bool have = false;
         static double path = 0, worst_back = 0, worst_jump = 0;
+        // The view's turn (BF_WALK_STICK=rx: how fast the right stick turns it, at any frame and tick rate): the
+        // forward row's heading, its change each read summed.
+        static double turned = 0, heading = 1e9;
+        {
+          const double h = std::atan2(double(bf1943::g_dev_view_rot[6].load()), double(bf1943::g_dev_view_rot[8].load()));
+          if (heading < 1e8) {
+            double d = h - heading;
+            while (d > 3.14159265358979) d -= 2 * 3.14159265358979;
+            while (d < -3.14159265358979) d += 2 * 3.14159265358979;
+            turned += d;
+          }
+          heading = h;
+        }
         static int backs = 0, reads = 0;
         static std::chrono::steady_clock::time_point window{};
         const auto t = std::chrono::steady_clock::now();
@@ -1646,10 +1660,10 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
         if (seconds >= 5.0) {
           const double fx = last[0] - from[0], fz = last[2] - from[2];
           REXLOG_INFO("BF walk test: {:.1f} s: path {:.2f} m, {:.2f} m from the start ({:.2f} m/s), {} moves, {} steps back "
-                      "(largest {:.2f} m), largest step {:.2f} m",
+                      "(largest {:.2f} m), largest step {:.2f} m; turned {:.2f} rad ({:.3f} rad/s)",
                       seconds, path, std::sqrt(fx * fx + fz * fz), std::sqrt(fx * fx + fz * fz) / seconds, reads, backs,
-                      worst_back, worst_jump);
-          window = t, path = worst_back = worst_jump = 0, backs = reads = 0;
+                      worst_back, worst_jump, turned, std::fabs(turned) / seconds);
+          window = t, path = worst_back = worst_jump = turned = 0, backs = reads = 0;
           std::memcpy(from, last, sizeof(last));
         }
       }

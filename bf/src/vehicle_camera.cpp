@@ -54,6 +54,7 @@ uint64_t g_skipped = 0, g_ran = 0;
 }  // namespace
 
 namespace bf1943 {
+extern std::atomic<uint64_t> g_presents;  // frame_rate.cpp: frames presented so far
 // The client ticks run so far (effects.cpp: the particles step with the tick).
 uint64_t ClientTicks() { return g_ticks.load(std::memory_order_relaxed); }
 std::atomic<bool> g_in_client_tick{false};  // the client's tick is running (tick_blend.cpp's BF_DEV_TREE)
@@ -69,14 +70,15 @@ REX_HOOK_RAW(sub_82380600) {
   g_ticks.fetch_add(1, std::memory_order_relaxed);
   {  // The client's ticks a second, every 30 s (tick_rate.cpp: 30 or 60), to compare with the server's own line.
     static auto since = std::chrono::steady_clock::now();
-    static uint64_t from = 0;
+    static uint64_t from = 0, frames_from = 0;
     const auto now = std::chrono::steady_clock::now();
     const double s = std::chrono::duration<double>(now - since).count();
     if (s >= 30.0) {
       const uint64_t t = g_ticks.load(std::memory_order_relaxed);
-      REXLOG_INFO("BF client ticks: {:.1f} a second over {:.0f} s (tick {:.4f} s)", double(t - from) / s, s,
-                  ctx.f1.f64);
-      since = now, from = t;
+      const uint64_t f = bf1943::g_presents.load(std::memory_order_relaxed);
+      REXLOG_INFO("BF client ticks: {:.1f} a second over {:.0f} s (tick {:.4f} s); {:.1f} frames a second",
+                  double(t - from) / s, s, ctx.f1.f64, double(f - frames_from) / s);
+      since = now, from = t, frames_from = f;
     }
   }
   bf1943::TickBlendTick();

@@ -33,6 +33,17 @@
 #include <rex/hid/pad.h>
 #include <rex/logging.h>
 #include <rex/module.h>
+#if defined(_WIN32)
+#include <winsock2.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+#include <algorithm>
+#include <cmath>
 
 namespace bf1943 {
 namespace {
@@ -121,6 +132,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     state.right_trigger = (buttons & 0x20000) ? 255 : 0;
     state.thumb_lx = int16_t((buttons & 0x40000) ? 32767 : (buttons & 0x80000) ? -32768 : 0);
     state.thumb_ly = int16_t((buttons & 0x100000) ? 32767 : (buttons & 0x200000) ? -32768 : 0);
+    Pilot(state);
     return state;
   }
 
@@ -145,6 +157,76 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   static constexpr rex::hid::PadDeviceID kId{0xBF1943};
 
   // The script's buttons at this moment.
+  // BF_BOT_PILOT=<port> (bots.cpp PilotTick): the test server's plan for this player's soldier, as a controller would
+  // give it. The left stick moves, the right stick turns toward the plan's aim in proportion to how far off it is,
+  // RT fires, LT aims down the sights, the left stick's click sprints. BF_BOT_PILOT_TURN=<gain>[,<yaw sign>,<pitch
+  // sign>] tunes the turn (default 2.5,1,1).
+  struct Plan {
+    float forward, strafe, yaw_error, pitch_error;
+    uint8_t fire, sprint, ads, alive;
+    uint8_t b, pad[3];
+  };
+  void Pilot(rex::hid::PadState& state) {
+    static const int port = [] {
+      const char* v = std::getenv("BF_BOT_PILOT");
+      return v && *v ? std::atoi(v) : 0;
+    }();
+    if (!port) return;
+    if (!pilot_open_) {
+      pilot_open_ = true;
+#if defined(_WIN32)
+      WSADATA wsa;
+      WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+      pilot_sock_ = socket(AF_INET, SOCK_DGRAM, 0);
+      sockaddr_in at{};
+      at.sin_family = AF_INET, at.sin_port = htons(uint16_t(port)), at.sin_addr.s_addr = htonl(0x7F000001);
+      if (bind(pilot_sock_, reinterpret_cast<sockaddr*>(&at), sizeof(at)) != 0)
+        REXLOG_WARN("BF bot pilot: port {} could not be bound", port);
+#if defined(_WIN32)
+      u_long nonblocking = 1;
+      ioctlsocket(pilot_sock_, FIONBIO, &nonblocking);
+#else
+      fcntl(pilot_sock_, F_SETFL, O_NONBLOCK);
+#endif
+      const char* t = std::getenv("BF_BOT_PILOT_TURN");
+      if (t && *t) std::sscanf(t, "%f,%f,%f", &turn_gain_, &yaw_sign_, &pitch_sign_);
+      REXLOG_INFO("BF bot pilot: the controller follows the plans on port {} (turn {} {} {})", port, turn_gain_,
+                  yaw_sign_, pitch_sign_);
+    }
+    Plan plan{};
+    bool got = false;
+    while (recv(pilot_sock_, reinterpret_cast<char*>(&plan), int(sizeof(plan)), 0) == int(sizeof(plan)))
+      plan_ = plan, got = true;
+    if (got) plan_at_ = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - plan_at_ > std::chrono::milliseconds(500)) return;
+    if (!plan_.alive) {
+      // Dead: the deploy screen. A deploys at its default spawn point; without it the soldier never came back and the
+      // game dropped the idle player ~10 min later (overnight runs of 2 Dec 2026: no round played to its end).
+      if (std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 2000 < 200)
+        state.buttons |= 0x1000;
+      return;
+    }
+    const auto stick = [](float v) { return int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f)); };
+    state.thumb_lx = stick(plan_.strafe), state.thumb_ly = stick(plan_.forward);
+    state.thumb_rx = stick(plan_.yaw_error * turn_gain_ * yaw_sign_);
+    state.thumb_ry = stick(plan_.pitch_error * turn_gain_ * pitch_sign_);
+    if (plan_.fire && std::fabs(plan_.yaw_error) < 0.12f) state.right_trigger = 255;
+    if (plan_.ads) state.left_trigger = 255;
+    if (plan_.sprint && plan_.forward > 0.5f) state.buttons |= 0x0040;  // the left stick's click
+    if (plan_.b) state.buttons |= 0x2000;
+  }
+#if defined(_WIN32)
+  SOCKET pilot_sock_ = INVALID_SOCKET;
+#else
+  int pilot_sock_ = -1;
+#endif
+  bool pilot_open_ = false;
+  Plan plan_{};
+  std::chrono::steady_clock::time_point plan_at_{};
+  float turn_gain_ = 2.5f, yaw_sign_ = 1.0f, pitch_sign_ = 1.0f;
+
   uint32_t Update() {
     const auto now = std::chrono::steady_clock::now();
     if (!started_) {
@@ -194,7 +276,8 @@ class DevPadProvider final : public rex::IModule, public rex::IDriverModule {
 
 bool DevPadOn() {
   const char* script = std::getenv("BF_DEV_PAD");
-  return script && *script;
+  const char* pilot = std::getenv("BF_BOT_PILOT");
+  return (script && *script) || (pilot && *pilot);
 }
 
 rex::IModule* DevPadModule() {

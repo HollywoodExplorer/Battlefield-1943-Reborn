@@ -295,6 +295,7 @@ struct State {
   Clock::time_point last_aim{};   // last aim update
   Clock::time_point tick_at{};    // the frame time of the last aim update
   Clock::time_point frame_at{};   // this frame's time (latched at VdSwap)
+  double frame_gap = 0;           // the time from the frame before to this one (s)
   bool frame_valid = false;
   // Turn not yet handed to the game: the mouse part (radians) and the stick's speed (radians a second).
   double mouse_yaw = 0, mouse_pitch = 0;
@@ -425,6 +426,7 @@ void LookFrame() {
   const auto now = Clock::now();
   std::lock_guard lock(g.mutex);
   const double since = g.frame_valid ? std::chrono::duration<double>(now - g.frame_at).count() : 0.0;
+  g.frame_gap = since;
   g.frame_at = now;
   g.frame_valid = true;
   g.frame_id++;
@@ -830,6 +832,9 @@ REX_HOOK_RAW(sub_822B0B18) {
   // little ahead of the game or, after a frame of two ticks, a little behind it. The view itself is the same as before;
   // only the game's share per tick is even. The mouse's counts are handed as they come. A hitch (two ticks out) starts
   // again from the frame.
+  // Tick-rate sensitive: a frame holds rate / FPS ticks, all at its one time, so "out" is two ticks or two frames,
+  // whichever is longer. Two ticks alone (3 Dec 2026): at 100 Hz and 30 FPS a frame's 3.3 ticks ran past it, every
+  // frame started again from the frame, and the stick turned 13% fast (4.96 rad/s against 4.38 at any other pair).
   double el = std::min(std::chrono::duration<double>(g.frame_at - g.tick_at).count(), kMaxStep);
   Clock::time_point next_tick_at = g.frame_at;
   const bool tick_clock = REXCVAR_GET(bf_look_tick_clock) && !(fresh || moved) && g.frame_valid && dt > 1e-4 &&
@@ -837,7 +842,8 @@ REX_HOOK_RAW(sub_822B0B18) {
   if (tick_clock) {
     const auto at = g.tick_at + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(dt));
     const double ahead = std::chrono::duration<double>(at - g.frame_at).count();
-    if (ahead <= 2 * dt && ahead >= -2 * dt) next_tick_at = at, el = dt;
+    const double out = 2 * std::max(dt, std::min(g.frame_gap, kMaxStep));
+    if (ahead <= out && ahead >= -out) next_tick_at = at, el = dt;
   }
   const double give_yaw = g.mouse_yaw + g.rate_yaw * std::max(el, 0.0);
   const double give_pitch_want = pitch0 + g.mouse_pitch + g.rate_pitch * std::max(el, 0.0);

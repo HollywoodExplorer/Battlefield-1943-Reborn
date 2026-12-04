@@ -2769,6 +2769,7 @@
       pm_error_ = TRF("This run plays at {} Hz. To host at {} Hz, start the game again first.", TickRate(), pm_tick_);
       return;
     }
+    ApplyFrameRate();  // the rate may have changed here (tick_rate.cpp ChangeTickRate)
     // In everybody's browser only when Show in browser is on (as before 0.4.1: a custom match is joined by its address
     // unless its host says otherwise; the review of pull request 16 found it always listed, the row never shown). A
     // LAN match is on its network's LAN tab.
