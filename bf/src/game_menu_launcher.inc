@@ -2798,8 +2798,9 @@
   }
 
   bool lan_switch_ = false;  // the game is to sign in to the LAN match's backend once its server is up
+  double lan_switch_at_ = -1;  // when it was asked to (MenuTime), for SwitchStalled
   void EndPrivateMatch() {
-    lan_switch_ = false;
+    lan_switch_ = false, lan_switch_at_ = -1;
     if (!pm_hosting_) return;
     bf1943::StopPrivateMatch();
     pm_hosting_ = pm_joining_ = false;
@@ -2840,12 +2841,24 @@
     }
     if (pm_joining_ || pm_status_.state != "registered" || pm_status_.gid.empty()) return;
     if (lan_switch_) {
-      lan_switch_ = false;
+      lan_switch_ = false, lan_switch_at_ = MenuTime();
       bf1943::SwitchOnlineBackend("127.0.0.1");
+      return;
+    }
+    // The game did not sign in again (4 Dec 2026: after the switch's cut it can stay signed out, upstream 0.4.8.7 too):
+    // started again, as 0.4.2 to 0.4.8.6 did, hosting the match from Home before the game (HostLanAtStartTick).
+    if (lan_switch_at_ >= 0 && SwitchStalled(lan_switch_at_)) {
+      REXLOG_WARN("BF private match: no sign in on the LAN match's backend {:.0f} s after the switch: starting again to "
+                  "host it", MenuTime() - lan_switch_at_);
+      EndPrivateMatch();
+      SavePrivateMatchChoices();
+      SetEnv("BF_HOST_LAN_AT_START", "1");
+      RestartAfterStalledSwitch();
       return;
     }
     // Signing in to the match's backend, then its lost connection notice taken away (auto_join.cpp).
     if (!bf1943::OnlineBackendReady() || bf1943::GameDialogsOpen()) return;
+    lan_switch_at_ = -1;
     // This PC's own public address, as the backend gives it to joiners, reached through 127.0.0.1 (private_match.h).
     const size_t colon = pm_status_.address.rfind(':');
     in_addr ip{};
