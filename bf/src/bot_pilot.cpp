@@ -1,7 +1,7 @@
 // The pilot's test courses on a test match's server (developer builds; docs/superpowers/specs/2026-12-04-bot-pilot-
 // design.md): BF_PILOT_COURSE=<course file> and BF_PILOT_SPOTS=<spots file> (bot_pilot_course.h's formats), read
 // once; each server tick bots.cpp's PilotTick hands the pilot's soldier here as a Sample and does what the Action
-// says (spawn it near a spot, walk it there, or send the step's input as plan v2). Each result is a log line
+// says (wait for the player to deploy, walk it to a spot, or send the step's input as plan v2). Each result is a log line
 // "BF pilot test: <step>.<metric> <value> <status> <note>" and a JSON line in BF_PILOT_RESULTS=<file>.
 #if defined(BF_DEV_TOOLS)
 

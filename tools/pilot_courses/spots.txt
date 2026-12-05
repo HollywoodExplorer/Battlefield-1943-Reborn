@@ -3,5 +3,5 @@
 # Found by tools/find_spots.py from bf/data/bots/navmesh/<map>.nav (25 x 10 m within 0.2 m), nearest the home spawn
 # (4 Dec 2026, run pilot-spawns-*: one home spawn a side, five neutral flags).
 Wake_Island flat -558.0 228.80 27.0 -1.5708 1    # the US carrier's deck, 7 m from its spawn (Japan's: -161 230.30 -539)
-Guadalcanal flat -306.0 181.82 -298.0 -1.5708 1  # by the US base, a straight route from its spawn (Japan's: 185 190.07 375 0)
+Guadalcanal flat 185.0 190.07 375.0 0.0 2        # 9 m from Japan's spawn (the US base's, -306 181.82 -298 and -260 181.76 -252: the walk from its spawn snagged in run regress-course-g)
 Iwo_Jima flat -470.0 18.81 110.0 -1.5708 1       # by the US base, 27 m from its spawn (Japan's: 93 21.10 -467)

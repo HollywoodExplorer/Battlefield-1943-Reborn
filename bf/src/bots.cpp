@@ -8408,33 +8408,6 @@ void Tick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& listed, C
 // The plan travels as plan v2 (bot_pilot_plan.h); b: the knife at a fence in its way (pressed a quarter of each half
 // second, as Drive does), or enter/exit.
 using bf1943::pilot::PilotPlanV2;
-// The spawn point of the team nearest `at` (its soldier and vehicle spawns), the player spawned there as the
-// bots are (sub_8236B688): false without one, or without a kit (the player's last deploy's, +500).
-bool SpawnPilotNear(PPCContext& ctx, uint8_t* base, uint32_t player, int team, const float at[3]) {
-  // Vehicle spawn points too (a seat: the course's walk there gets out with B): Wake's US carrier deck has only the
-  // planes' (run pilot-smoke: its nearest soldier spawn was a landing craft 102 m off).
-  uint32_t best = 0;
-  float best_d = 1e9f;
-  std::vector<uint32_t> ours;
-  {
-    std::lock_guard lock(g.mutex);
-    for (uint32_t e : g.spawns)
-      if (Readable(e, 0x100) && Load32(base, e) == kSoldierSpawnVtable && int(Load32(base, e + 52)) == team &&
-          Readable(Load32(base, e + 20), 0x110))
-        ours.push_back(e);
-  }
-  for (uint32_t e : ours) {
-    float p[3] = {};
-    if (Position(ctx, base, e, p) && Dist2D(p, at) < best_d) best_d = Dist2D(p, at), best = e;
-  }
-  if (!best || !Load32(base, player + 500)) return false;
-  PPCContext call = ctx;
-  call.r3.u64 = best, call.r4.u64 = player, call.r5.u64 = 1, call.r6.u64 = 1, call.r7.u64 = 0;
-  sub_8236B688(call, base);
-  REXLOG_INFO("BF pilot test: spawned at the spawn point {:.0f} m from the spot", best_d);
-  return Load32(base, player + 288) != 0;
-}
-
 // The pilot's course for this tick (bot_pilot.cpp): true when the plan is filled (send it as it is), false when the
 // brain's fields go into it (walking to a spot: the forced goal, Think as a bot's).
 bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint32_t soldier, const float* pos,
@@ -8474,9 +8447,6 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
     }
     if (!n) REXLOG_INFO("BF pilot test: no vehicle within 30 m of {}", spot.name);
   };
-  static Clock::time_point dead_since{};  // the pilot's last death (one pilot a course)
-  if (soldier) dead_since = Clock::time_point{};
-  else if (dead_since == Clock::time_point{}) dead_since = now;
   bf1943::pilot::Sample s;
   s.t = std::chrono::duration<double>(now.time_since_epoch()).count();
   s.alive = soldier && pos;
@@ -8523,12 +8493,9 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
       REXLOG_INFO("BF pilot test: no way to {} from here: a new life near it", a.spot.name);
       return true;
     case bf1943::pilot::Action::kSpawnAt:
-      // Not before the player's own death screen has ended (about 4.5 s after a death): a spawn sooner is undone by
-      // it, the player back on the deploy screen while this soldier stands alive (run pilot-move-wake3).
-      if (!soldier && now - dead_since >= std::chrono::seconds(6) && now >= bot.next_press) {
-        bot.next_press = now + std::chrono::seconds(2);
-        SpawnPilotNear(ctx, base, player, int(Load32(base, player + 48)), a.spot.pos);
-      }
+      // Dead: the player's game deploys at its side's spawn (dev_pad.cpp presses A). The server's own spawn of the
+      // player (sub_8236B688, as the bots spawn) gave a soldier that never took the player's input: frozen from its
+      // first tick, its aim too (runs pilot-quick-g4, g5: Guadalcanal 0 of 7 steps that way, 9 of 9 deployed by A).
       return true;
     case bf1943::pilot::Action::kInput:
       plan->strafe = a.input.move[0], plan->forward = a.input.move[1];

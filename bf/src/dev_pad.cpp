@@ -236,14 +236,11 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     if (!plan_.alive) {
       // Dead: the deploy screen. A deploys at its default spawn point; without it the soldier never came back and the
       // game dropped the idle player ~10 min later (overnight runs of 2 Dec 2026: no round played to its end). A test
-      // course's server spawns the pilot near its spot itself (bot_pilot.cpp): A only if that has not happened in 15 s.
-      if (dead_since_ == std::chrono::steady_clock::time_point{}) dead_since_ = now;
-      const bool course_spawns = plan_.step && now - dead_since_ < std::chrono::seconds(15);
-      if (!course_spawns && std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 2000 < 200)
+      // course's spots are by its side's spawn, so the same A (bots.cpp CourseTick: the server's own spawn froze it).
+      if (std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 2000 < 200)
         state.buttons |= 0x1000;
       return;
     }
-    dead_since_ = {};
     if (plan_.request == 1 && now >= request_next_) {  // a course's respawn: the game's own suicide command
       request_next_ = now + std::chrono::seconds(3);
       bf1943::GameCommand("suicide", "");
@@ -273,7 +270,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   bool pilot_open_ = false;
   Plan plan_{};
   bool bad_plan_logged_ = false;
-  std::chrono::steady_clock::time_point dead_since_{}, request_next_{}, suicide_at_{};
+  std::chrono::steady_clock::time_point request_next_{}, suicide_at_{};
   std::chrono::steady_clock::time_point plan_at_{};
   float turn_gain_ = 2.5f, yaw_sign_ = 1.0f, pitch_sign_ = 1.0f;
 

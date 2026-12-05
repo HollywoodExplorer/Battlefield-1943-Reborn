@@ -3,7 +3,7 @@
 // Pure logic: no game and no SDK (bf/tests/bot_pilot_tests.cpp); bot_pilot.cpp drives it from the server's tick.
 //
 // A course, one step a line (# comments):
-//   at <spot>       spawn near the map's spot, walk to it, face its heading
+//   at <spot>       a life at its side's spawn (the player deploys), walk to the spot, face its heading
 //   survey          walk 25 m along the heading: the ground's height within 0.2 m and 20 m covered, else the spot's
 //                   steps are skipped
 //   step <name> [move=<strafe>,<forward>] [look=<x>,<y>] [hold=<buttons>] [press=<buttons>/<s>] [seconds=<s>]
@@ -67,7 +67,7 @@ struct Action {
   // kRespawn: no way to the spot (no progress for 20 s, e.g. boxed in a landing craft): end this life, then kSpawnAt.
   enum Kind { kInput, kSpawnAt, kGoto, kRespawn, kWait, kDone } kind = kWait;
   Input input;
-  Spot spot;      // kSpawnAt, kGoto: where
+  Spot spot;      // kSpawnAt (dead: the player deploys at its side's spawn), kGoto: where
   int step = -1;  // the course's step being run (or positioned for)
 };
 struct Result {
