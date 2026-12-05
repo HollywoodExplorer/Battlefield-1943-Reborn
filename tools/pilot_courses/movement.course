@@ -13,8 +13,8 @@ step walk_back_left move=-0.707,-0.707 seconds=5 measure=speed
 step walk_back_right move=0.707,-0.707 seconds=5 measure=speed
 step half_stick move=0,0.5 seconds=5 measure=speed
 step start_stop move=0,1 seconds=5 release_after=3 measure=time_to_speed,time_to_stop
-step sprint hold=sprint move=0,1 seconds=4 measure=speed,sprint_time
-step sprint_turn hold=sprint move=0,1 look=0.6,0 seconds=4 measure=speed,sprint_time
+step sprint hold=sprint move=0,1 seconds=4 measure=speed
+step sprint_turn hold=sprint move=0,1 look=0.6,0 seconds=4 measure=speed
 step turn_left look=-1,0 seconds=4 measure=yaw_rate
 step turn_right look=1,0 seconds=4 measure=yaw_rate
 step turn_half look=0.5,0 seconds=4 measure=yaw_rate
@@ -29,7 +29,7 @@ step jump_forward_left press=jump/1.5 move=-0.707,0.707 seconds=5 measure=rise,a
 step jump_forward_right press=jump/1.5 move=0.707,0.707 seconds=5 measure=rise,air_time,speed
 step jump_back_left press=jump/1.5 move=-0.707,-0.707 seconds=5 measure=rise,air_time,speed
 step jump_back_right press=jump/1.5 move=0.707,-0.707 seconds=5 measure=rise,air_time,speed
-step jump_sprint press=jump/1.5 hold=sprint move=0,1 seconds=4 measure=rise,speed,sprint_time
+step jump_sprint press=jump/1.5 hold=sprint move=0,1 seconds=4 measure=rise,speed
 step jump_cadence hold=jump seconds=5 measure=rise,air_time
 step crouch_stand crouch=1 seconds=3 measure=drift
 step crouch_walk_forward crouch=1 move=0,1 seconds=5 measure=speed

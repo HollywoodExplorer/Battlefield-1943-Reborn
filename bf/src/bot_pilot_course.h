@@ -121,7 +121,7 @@ constexpr double kWalkSpeed = 4.0;  // the Xbox's walk, m/s
 // A step's facing: the spot's heading plus kStrafeSign * atan2(strafe, forward), so its movement runs along the spot
 // (a strafe faces across it). The sign is the game's: which way a yaw turns against the stick's right.
 constexpr double kStrafeSign = -1.0;  // measured: facing pi, a left strafe moves -x
-double GroundSpeed(const std::vector<Sample>& s);  // the median of 1 s windows, the first second left out
+double GroundSpeed(const std::vector<Sample>& s);  // distance against time, least squares, the first second left out
 double Drift(const std::vector<Sample>& s);        // first to last, across the ground
 double Rise(const std::vector<Sample>& s);         // the median jump's top above the lowest height
 double AirTime(const std::vector<Sample>& s);      // the median time above the lowest height + 0.02 m

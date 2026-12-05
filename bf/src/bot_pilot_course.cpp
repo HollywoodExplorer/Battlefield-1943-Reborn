@@ -199,20 +199,19 @@ const Spot* FindSpot(const std::vector<Spot>& spots, const std::string& map, con
   return nullptr;
 }
 
+// The least-squares slope of the distance covered against the time (gaps left out): a stale sample and the catch-up
+// after it move one point each off the line, where 1 s windows read a tick fast or slow (regress course-v2: 4.65 for 4.5).
 double GroundSpeed(const std::vector<Sample>& s) {
   if (s.empty()) return 0;
   const double from = s.front().t + 1.0;
-  std::vector<double> metres, secs;
+  double x = 0, y = 0, n = 1, sx = 0, sy = 0, sxx = 0, sxy = 0;  // the first point: (0, 0)
   for (const Pair& p : Pairs(s)) {
     if (p.t < from) continue;
-    const size_t w = size_t((p.t - from) / 1.0);
-    if (metres.size() <= w) metres.resize(w + 1), secs.resize(w + 1);
-    metres[w] += p.metres, secs[w] += p.dt;
+    x += p.dt, y += p.metres, n += 1;
+    sx += x, sy += y, sxx += x * x, sxy += x * y;
   }
-  std::vector<double> speeds;
-  for (size_t i = 0; i < metres.size(); ++i)
-    if (secs[i] >= 0.5) speeds.push_back(metres[i] / secs[i]);
-  return Median(speeds);
+  const double var = sxx - sx * sx / n;
+  return var > 1e-9 ? (sxy - sx * sy / n) / var : 0;
 }
 double Drift(const std::vector<Sample>& s) { return s.empty() ? 0 : Dist2D(s.front().pos, s.back().pos); }
 double Rise(const std::vector<Sample>& s) {

@@ -119,6 +119,15 @@ int main() {
     for (auto& s : gappy)
       if (s.t > 2.5) s.t += 2.0;  // a 2 s hole in the stream (position goes on from where it was)
     Check(Near(GroundSpeed(gappy), 4.0, 0.05), "GroundSpeed with dt 0 and a 2 s gap: still 4, finite");
+    // Regress course-v2: a 4.5 m/s strafe read 4.58-4.65 (31 ticks' movement in a 1 s window's 30): a stale sample
+    // repeats the last position and the next catches up, and a 1 s window holding only the catch-up reads a tick fast.
+    std::vector<Sample> stale;
+    for (int i = 0; i <= 150; ++i) {
+      Sample s{};
+      s.t = i / 30.0, s.alive = true, s.pos[0] = float(4.5 * (i == 30 || i == 120 ? i - 1 : i) / 30.0);
+      stale.push_back(s);
+    }
+    Check(Near(GroundSpeed(stale), 4.5, 0.02), "GroundSpeed 4.5 m/s through stale ticks at the windows' edges");
     Check(Near(Drift(walk), 20.0, 0.01), "Drift 20 m");
     auto jumps = Track(0, 4.5, [](double t, Sample& s) {
       const double c = std::fmod(t, 1.5);

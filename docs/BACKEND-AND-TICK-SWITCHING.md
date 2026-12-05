@@ -115,8 +115,10 @@ The pilot also runs fixed tests (docs/superpowers/specs/2026-12-04-bot-pilot-des
 `survey` walks 25 m along it and skips the spot's steps unless the ground stays within 0.2 m, and `step` holds
 input for some seconds (`move=`, `look=`, `hold=`, `press=<buttons>/<s>`, `crouch=1`, `release_after=`) and
 measures it: `speed drift rise air_time yaw_rate pitch_rate pitch_min pitch_max time_to_speed time_to_stop
-sprint_time`. The server's runner (`bot_pilot_course.cpp`, pure logic with its tests in `bf/tests/bot_pilot_tests.cpp`;
-`bot_pilot.cpp` drives it) walks the pilot to the spot with the bots' brain, faces it so every step's movement runs
+sprint_time` (a speed is the least-squares slope of distance against time; the courses leave sprint_time out, as a
+sprint has no limit to time: run pilot-discover1 sprinted a 20 s circle whole). The server's runner (`bot_pilot_course.cpp`, pure logic with its tests in `bf/tests/bot_pilot_tests.cpp`;
+`bot_pilot.cpp` drives it) walks the pilot to the spot (straight there within 35 m, else, or after 5 s without
+getting a metre nearer, with the bots' brain), faces it so every step's movement runs
 along the spot (a strafe faces across it), sends the step's input as plan v2 (`bot_pilot_plan.h`), and writes each
 result as a log line `BF pilot test: <step>.<metric> <value> <status> <note>` and a JSON line in `BF_PILOT_RESULTS`.
 
