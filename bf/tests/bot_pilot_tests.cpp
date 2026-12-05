@@ -2,6 +2,7 @@
 // Build (no game, no SDK):
 //   clang++ -std=c++20 -I bf/src bf/tests/bot_pilot_tests.cpp bf/src/bot_pilot_course.cpp -o bot_pilot_tests
 #include "bot_pilot_course.h"
+#include "bot_pilot_plan.h"
 
 #include <cmath>
 #include <cstdio>
@@ -66,6 +67,9 @@ Sample AtSpot(double t) {
 }  // namespace
 
 int main() {
+  // Plan v2, as the server sends it and the player's game reads it.
+  Check(sizeof(PilotPlanV2) == 36, "plan v2 is 36 bytes");
+  Check(PilotPlanV2{}.version == 2, "plan v2 says so");
   // Courses.
   {
     Course c;

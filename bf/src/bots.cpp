@@ -84,6 +84,8 @@
 #include <rex/system/xmemory.h>
 
 #include "bot_brain.h"
+#include "bot_pilot_course.h"
+#include "bot_pilot_plan.h"
 #include "bot_nav.h"
 #include "dev_guest_memory.h"
 #include "diagnostics.h"
@@ -8399,12 +8401,9 @@ void Tick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& listed, C
 // 127.0.0.1:<port> once a server tick; the player's game (dev_pad.cpp) drives its own soldier with it through its
 // controller, so the match runs with nobody at the controls and the player's input goes the whole way a person's does
 // (the game's prediction, our input hooks, the network). The server writes nothing into the player's input.
-struct PilotPlan {  // as dev_pad.cpp reads it
-  float forward, strafe, yaw_error, pitch_error;
-  uint8_t fire, sprint, ads, alive;
-  uint8_t b;  // B: the knife at a fence in its way (pressed a quarter of each half second, as Drive does), or enter/exit
-  uint8_t pad[3];
-};
+// The plan travels as plan v2 (bot_pilot_plan.h); b: the knife at a fence in its way (pressed a quarter of each half
+// second, as Drive does), or enter/exit.
+using bf1943::pilot::PilotPlanV2;
 void PilotTick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& listed, Clock::time_point now) {
   static const int port = [] {
     const char* v = std::getenv("BF_BOT_PILOT");
@@ -8432,7 +8431,7 @@ void PilotTick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& list
     }
     bot.team = int(Load32(base, p + 48));
     const uint32_t soldier = Load32(base, p + 288);
-    PilotPlan plan{};
+    PilotPlanV2 plan{};
     if (soldier != bot.last_soldier) {
       bot.life_at = now, bot.weapon_slot = 0, bot.select_slot = -1, bot.held_ok = true, bot.swap_bits = 0;
       bot.contacts.clear(), bot.target = 0, bot.enemy = 0, bot.under_fire = 0, bot.plan = 0, bot.plan_move = false;

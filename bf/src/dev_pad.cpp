@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <array>
@@ -33,6 +34,9 @@
 #include <rex/hid/pad.h>
 #include <rex/logging.h>
 #include <rex/module.h>
+
+#include "bot_pilot_course.h"
+#include "bot_pilot_plan.h"
 #if defined(_WIN32)
 #include <winsock2.h>
 #else
@@ -161,10 +165,17 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   // give it. The left stick moves, the right stick turns toward the plan's aim in proportion to how far off it is,
   // RT fires, LT aims down the sights, the left stick's click sprints. BF_BOT_PILOT_TURN=<gain>[,<yaw sign>,<pitch
   // sign>] tunes the turn (default 2.5,1,1).
-  struct Plan {
-    float forward, strafe, yaw_error, pitch_error;
-    uint8_t fire, sprint, ads, alive;
-    uint8_t b, pad[3];
+  // Plan v2 (bot_pilot_plan.h). Step 0: the brain's plan, as above. A course's step: its buttons and its right stick
+  // as given (raw_look), each button through kPadFor.
+  using Plan = bf1943::pilot::PilotPlanV2;
+  static constexpr std::pair<uint16_t, uint16_t> kPadFor[] = {
+      {bf1943::pilot::kJump, 0x1000},    // A
+      {bf1943::pilot::kCrouch, 0x0080},  // the right stick's click (a toggle: run try-btn-rs, 4 Dec 2026)
+      {bf1943::pilot::kSprint, 0x0040},  // the left stick's click
+      // ponytail: X as reload is the game's layout but unconfirmed (nothing to see with a full magazine); phase 2's
+      // magazine count confirms it.
+      {bf1943::pilot::kReload, 0x4000},
+      {bf1943::pilot::kB, 0x2000},       // B: the knife, enter and exit
   };
   void Pilot(rex::hid::PadState& state) {
     static const int port = [] {
@@ -196,8 +207,15 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     }
     Plan plan{};
     bool got = false;
-    while (recv(pilot_sock_, reinterpret_cast<char*>(&plan), int(sizeof(plan)), 0) == int(sizeof(plan)))
-      plan_ = plan, got = true;
+    for (int n; (n = int(recv(pilot_sock_, reinterpret_cast<char*>(&plan), int(sizeof(plan)), 0))) > 0;) {
+      if (n == int(sizeof(plan)) && plan.version == 2) {
+        plan_ = plan, got = true;
+      } else if (!bad_plan_logged_) {
+        bad_plan_logged_ = true;
+        REXLOG_WARN("BF bot pilot: a plan of {} bytes (version {}) dropped: the server's build is another", n,
+                    n > 0 ? int(plan.version) : 0);
+      }
+    }
     if (got) plan_at_ = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
     if (now - plan_at_ > std::chrono::milliseconds(500)) return;
@@ -210,8 +228,15 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     }
     const auto stick = [](float v) { return int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f)); };
     state.thumb_lx = stick(plan_.strafe), state.thumb_ly = stick(plan_.forward);
-    state.thumb_rx = stick(plan_.yaw_error * turn_gain_ * yaw_sign_);
-    state.thumb_ry = stick(plan_.pitch_error * turn_gain_ * pitch_sign_);
+    state.thumb_rx = stick(plan_.raw_look ? plan_.look_x : plan_.yaw_error * turn_gain_ * yaw_sign_);
+    state.thumb_ry = stick(plan_.raw_look ? plan_.look_y : plan_.pitch_error * turn_gain_ * pitch_sign_);
+    if (plan_.step) {  // a course's step: its buttons as they are
+      for (const auto& [bit, pad] : kPadFor)
+        if (plan_.buttons & bit) state.buttons |= pad;
+      if (plan_.buttons & bf1943::pilot::kFire) state.right_trigger = 255;
+      if (plan_.buttons & bf1943::pilot::kAds) state.left_trigger = 255;
+      return;
+    }
     if (plan_.fire && std::fabs(plan_.yaw_error) < 0.12f) state.right_trigger = 255;
     if (plan_.ads) state.left_trigger = 255;
     if (plan_.sprint && plan_.forward > 0.5f) state.buttons |= 0x0040;  // the left stick's click
@@ -224,6 +249,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
 #endif
   bool pilot_open_ = false;
   Plan plan_{};
+  bool bad_plan_logged_ = false;
   std::chrono::steady_clock::time_point plan_at_{};
   float turn_gain_ = 2.5f, yaw_sign_ = 1.0f, pitch_sign_ = 1.0f;
 
