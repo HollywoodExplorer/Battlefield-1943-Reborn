@@ -208,7 +208,12 @@ extern "C" REX_FUNC(__imp__NetDll_connect) {
     g_ea_sockets.insert(socket);
   }
   g_sign_in_ask_at = 0;  // a sign in under way
-  if (port == kTheaterPort) g_theater_at = Now(), g_cut_watch = false;
+  if (port != kTheaterPort) return;
+  const int64_t switched = g_switched_at.load(), theater_before = g_theater_at.exchange(Now());
+  g_cut_watch = false;
+  if (switched && theater_before < switched)  // the first Theater since the switch: signed in on the new backend
+    REXLOG_INFO("BF online: signed in again after the switch ({:.1f} s, Theater connected)",
+                std::chrono::duration<double>(std::chrono::steady_clock::duration(Now() - switched)).count());
 }
 
 namespace bf1943 {
