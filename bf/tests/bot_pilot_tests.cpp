@@ -102,6 +102,10 @@ int main() {
     const Spot* g = FindSpot(spots, "Guadalcanal", "flat");
     Check(g && g->pos[0] == 4 && g->heading == 1.0f, "FindSpot by map and name");
     Check(!FindSpot(spots, "Iwo_Jima", "flat"), "no spot: null");
+    Check(g && g->team == 0, "no team given: either");
+    Check(ParseSpots("Wake_Island flat 1 2 3 0.5 2\n", &spots, &error) && spots.size() == 1 && spots[0].team == 2,
+          "a spot's team (2: Japan, whose island it is at the start)");
+    Check(!ParseSpots("Wake_Island flat 1 2 3 0.5 3\n", &spots, &error), "a team other than 1 or 2 is an error");
     Check(!ParseSpots("Wake_Island flat 1 2\n", &spots, &error) && Has(error, "line 1"), "a short spot line names its line");
   }
   // Metrics.
@@ -173,6 +177,29 @@ int main() {
               Near(res[0].value, 4.0, 0.05),
           "walk.speed 4 m/s ok");
   }
+  // The runner: a strafe faces across the spot, so the movement runs along its length; then back to its start.
+  {
+    Runner r(Parse("at flat\nstep right move=1,0 seconds=2\nstep fwd move=0,1 seconds=1\n"), WakeSpots(), "Wake_Island");
+    Action a = r.Tick(AtSpot(0));
+    Check(a.kind == Action::kInput && !a.input.raw_look && Near(a.input.look[0], kStrafeSign * 1.5708, 0.01),
+          "strafing right: turn a quarter first");
+    Sample s = AtSpot(0.5);
+    s.yaw = float(kStrafeSign * 1.5708);
+    a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.input.move[0] == 1.0f, "turned: the strafe");
+    Sample away = AtSpot(3);
+    away.pos[0] = 8;
+    a = r.Tick(away);
+    Check(a.kind == Action::kGoto, "the next step walks back to the spot's start");
+  }
+  // The runner: a small heading error still turns (a push under the right stick's dead zone never would).
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Sample s = AtSpot(0);
+    s.yaw = -0.14f;
+    Action a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.input.look[0] >= 0.3f, "0.14 rad off: turned at least as hard as 0.3 rad");
+  }
   // The runner: a press every 1.5 s, held 0.2 s; crouch pressed at the start and the end.
   {
     Runner r(Parse("at flat\nstep j crouch=1 press=jump/1.5 seconds=3\n"), WakeSpots(), "Wake_Island");
@@ -221,6 +248,24 @@ int main() {
     auto res = r.TakeResults();
     Check(res.size() == 2 && res[0].status == "skipped" && Has(res[0].note, "could not reach") && res[1].status == "skipped",
           "4 deaths on the way: the spot's steps are skipped");
+  }
+  // The runner: stuck on the way (boxed in a landing craft): a respawn, then on.
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Sample stuck = AtSpot(0);
+    stuck.pos[0] = 100;
+    Action a{};
+    int respawns = 0;
+    for (double t = 0; t < 30; t += 0.5) {
+      stuck.t = t;
+      a = r.Tick(stuck);
+      respawns += a.kind == Action::kRespawn;
+    }
+    Check(respawns == 1, "no progress toward the spot for 20 s: one respawn asked");
+    Sample dead{};
+    dead.t = 31;
+    a = r.Tick(dead);
+    Check(a.kind == Action::kSpawnAt, "then spawned near the spot");
   }
   // The runner: no live samples (Review Focus 4).
   {

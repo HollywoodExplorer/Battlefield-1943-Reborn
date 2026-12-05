@@ -98,6 +98,7 @@ void GameMenuPadRaw(const uint8_t* gamepad);  // game_menu.cpp: the controller's
 void ShowGameMenu();
 void ShowPauseMenu();
 void PressBf(const std::vector<uint16_t>& presses);
+bool DevPadOn();  // dev_pad.cpp: the developer pad drives the controller (the bot pilot, a pad script)
 bool OnlineBackendSwitchedLately();  // online_services.cpp: a backend switch in the last 20 s
 bool OnlineBackendReady();           // online_services.cpp: signed in again since the last switch
 bool GameDialogsOpen();              // below: one of the game's dialogs is up (its numDialogs)
@@ -1290,7 +1291,9 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
     const char* v = std::getenv("BF_TEST_NO_HOST_INPUT");
     return v && *v == '1';
   }();
-  if (no_host_input) std::memset(p + 4, 0, 12);  // XINPUT_GAMEPAD: buttons, triggers, sticks
+  // Not with the developer pad (the bot pilot, BF_DEV_PAD): the game reads only it then (hid.drivers = devpad,
+  // bf1943_app.cpp), and its state is the test's input (4 Dec 2026: cleared here, the pilot never moved).
+  if (no_host_input && !bf1943::DevPadOn()) std::memset(p + 4, 0, 12);  // XINPUT_GAMEPAD: buttons, triggers, sticks
 #endif
   static uint16_t last_real = 0;
 #if defined(BF_DEV_TOOLS)

@@ -630,6 +630,9 @@ struct Bot {
   uint8_t plan = 0;                   // botbrain::Plan
   float plan_pos[3] = {};
   bool plan_move = false;
+  // The pilot's test course (bot_pilot.cpp): walk to this spot by the bots' paths, whatever else it would do.
+  bool forced_goal = false;
+  float forced_goal_pos[3] = {};
   Clock::time_point plan_until{}, cover_at{}, exposed_since{}, look_until{}, fired_at{}, pursue_until{};
   float look_at[3] = {};
   int heavy_left[4] = {5, 6, 3, 2};   // shots left this life: anti-tank, rifle grenade, grenade, explosive pack
@@ -5068,6 +5071,7 @@ void Think(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t soldier, const flo
     }
   }
   if (bot.plan_move) std::copy(bot.plan_pos, bot.plan_pos + 3, bot.goal_pos), moved_off = true;
+  if (bot.forced_goal) std::copy(bot.forced_goal_pos, bot.forced_goal_pos + 3, bot.goal_pos), moved_off = true;
   // Walking back along its own trail (getting unstuck, below): that point is its goal until it is there (10 s at most).
   if (now < bot.backtrack_until && !bot.plan_move) {
     if (Dist2D(pos, bot.backtrack_pos) < 2.0f) bot.backtrack_until = now;
@@ -8404,6 +8408,106 @@ void Tick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& listed, C
 // The plan travels as plan v2 (bot_pilot_plan.h); b: the knife at a fence in its way (pressed a quarter of each half
 // second, as Drive does), or enter/exit.
 using bf1943::pilot::PilotPlanV2;
+// The spawn point of the team nearest `at` (its soldier and vehicle spawns), the player spawned there as the
+// bots are (sub_8236B688): false without one, or without a kit (the player's last deploy's, +500).
+bool SpawnPilotNear(PPCContext& ctx, uint8_t* base, uint32_t player, int team, const float at[3]) {
+  // Vehicle spawn points too (a seat: the course's walk there gets out with B): Wake's US carrier deck has only the
+  // planes' (run pilot-smoke: its nearest soldier spawn was a landing craft 102 m off).
+  uint32_t best = 0;
+  float best_d = 1e9f;
+  std::vector<uint32_t> ours;
+  {
+    std::lock_guard lock(g.mutex);
+    for (uint32_t e : g.spawns)
+      if (Readable(e, 0x100) && Load32(base, e) == kSoldierSpawnVtable && int(Load32(base, e + 52)) == team &&
+          Readable(Load32(base, e + 20), 0x110))
+        ours.push_back(e);
+  }
+  for (uint32_t e : ours) {
+    float p[3] = {};
+    if (Position(ctx, base, e, p) && Dist2D(p, at) < best_d) best_d = Dist2D(p, at), best = e;
+  }
+  if (!best || !Load32(base, player + 500)) return false;
+  PPCContext call = ctx;
+  call.r3.u64 = best, call.r4.u64 = player, call.r5.u64 = 1, call.r6.u64 = 1, call.r7.u64 = 0;
+  sub_8236B688(call, base);
+  REXLOG_INFO("BF pilot test: spawned at the spawn point {:.0f} m from the spot", best_d);
+  return Load32(base, player + 288) != 0;
+}
+
+// The pilot's course for this tick (bot_pilot.cpp): true when the plan is filled (send it as it is), false when the
+// brain's fields go into it (walking to a spot: the forced goal, Think as a bot's).
+bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint32_t soldier, const float* pos,
+                Clock::time_point now, PilotPlanV2* plan) {
+  static bool listed_spawns = false;  // once: every spawn point (the course's spots are chosen from these)
+  if (!listed_spawns && Manager(base)) {
+    std::vector<uint32_t> all;
+    {
+      std::lock_guard lock(g.mutex);
+      all.assign(g.spawns.begin(), g.spawns.end());
+    }
+    for (uint32_t e : all) {
+      float p[3] = {};
+      if (!Readable(e, 0x100) || Load32(base, e) != kSoldierSpawnVtable || !Position(ctx, base, e, p)) continue;
+      listed_spawns = true;
+      REXLOG_INFO("BF pilot test: spawn point team {} at {:.0f} {:.1f} {:.0f}{}", Load32(base, e + 52), p[0], p[1], p[2],
+                  g.vehicle_spawns.count(e) ? " (a seat)" : "");
+    }
+  }
+  bf1943::pilot::Sample s;
+  s.t = std::chrono::duration<double>(now.time_since_epoch()).count();
+  s.alive = soldier && pos;
+  if (pos) std::copy(pos, pos + 3, s.pos);
+  s.yaw = bot.yaw, s.pitch = bot.pitch;
+  const bf1943::pilot::Action a = bf1943::pilot::CourseTick(s, MapFileName(learn.map));
+  // Walking to a spot is the brain's plan (step 0: its B and sprint as a bot's); a step's input is the course's.
+  const bool brain = a.kind == bf1943::pilot::Action::kDone || a.kind == bf1943::pilot::Action::kGoto;
+  plan->step = uint16_t(brain ? 0 : std::max(1, a.step + 1));
+  plan->alive = s.alive ? 1 : 0;
+  bot.forced_goal = a.kind == bf1943::pilot::Action::kGoto;
+  // A spot only its side's spawns reach (Wake's and Iwo Jima's island: Japan's at the start): that side first.
+  const bool placing = a.kind == bf1943::pilot::Action::kGoto || a.kind == bf1943::pilot::Action::kSpawnAt ||
+                       a.kind == bf1943::pilot::Action::kRespawn;
+  if (placing && a.spot.team && int(Load32(base, player + 48)) != a.spot.team) {
+    plan->request = uint8_t(10 + a.spot.team), plan->step = uint16_t(std::max(1, a.step + 1));
+    bot.forced_goal = false;
+    return true;
+  }
+  switch (a.kind) {
+    case bf1943::pilot::Action::kGoto:
+      std::copy(a.spot.pos, a.spot.pos + 3, bot.forced_goal_pos);
+      // In a seat (the game's default deploy can be a landing craft's): B to get out, as a bot gets off.
+      if (const uint32_t controls = Load32(base, player + 312); controls && controls != soldier && now >= bot.next_press) {
+        bot.press_until = now + std::chrono::milliseconds(250), bot.next_press = now + std::chrono::milliseconds(1500);
+        REXLOG_INFO("BF pilot test: in a seat on the way to {}: B to get out", a.spot.name);
+      }
+      if (now >= bot.next_think) {
+        bot.next_think = now + std::chrono::milliseconds(250);
+        std::vector<uint32_t> none;
+        Think(ctx, base, bot, soldier, pos, none, now);
+      }
+      return false;
+    case bf1943::pilot::Action::kRespawn:
+      plan->request = 1;
+      REXLOG_INFO("BF pilot test: no way to {} from here: a new life near it", a.spot.name);
+      return true;
+    case bf1943::pilot::Action::kSpawnAt:
+      if (!soldier && now >= bot.next_press) {
+        bot.next_press = now + std::chrono::seconds(2);
+        SpawnPilotNear(ctx, base, player, int(Load32(base, player + 48)), a.spot.pos);
+      }
+      return true;
+    case bf1943::pilot::Action::kInput:
+      plan->strafe = a.input.move[0], plan->forward = a.input.move[1];
+      if (a.input.raw_look) plan->raw_look = 1, plan->look_x = a.input.look[0], plan->look_y = a.input.look[1];
+      else plan->yaw_error = a.input.look[0], plan->pitch_error = a.input.look[1];
+      plan->buttons = a.input.buttons;
+      return true;
+    default:  // waiting, or the course is done: standing still
+      return true;
+  }
+}
+
 void PilotTick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& listed, Clock::time_point now) {
   static const int port = [] {
     const char* v = std::getenv("BF_BOT_PILOT");
@@ -8443,7 +8547,9 @@ void PilotTick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& list
       // Its aim as its game sends it (the input's current state: yaw +136, pitch +140).
       const uint32_t input = Load32(base, p + 280), cur = input ? Load32(base, input + 352) : 0;
       if (cur) bot.yaw = LoadF(base, cur + 136), bot.pitch = LoadF(base, cur + 140);
-      if (now >= bot.next_think) {
+      if (bf1943::pilot::CourseOn()) {  // the test course decides (bot_pilot.cpp); the brain only walks to spots
+        if (CourseTick(ctx, base, bot, p, soldier, pos, now, &plan)) goto send;
+      } else if (now >= bot.next_think) {
         bot.next_think = now + std::chrono::milliseconds(250);
         Think(ctx, base, bot, soldier, pos, listed, now);
       }
@@ -8453,6 +8559,8 @@ void PilotTick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& list
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
       plan.b = (now < bot.melee_until && ms % 500 < 125) || now < bot.press_until;
     }
+    if (!soldier && bf1943::pilot::CourseOn()) CourseTick(ctx, base, bot, p, 0, nullptr, now, &plan);
+  send:
     sendto(sock, reinterpret_cast<const char*>(&plan), int(sizeof(plan)), 0, reinterpret_cast<const sockaddr*>(&to),
            int(sizeof(to)));
     static Clock::time_point next_log{};
@@ -8529,7 +8637,16 @@ void SpectateTick(PPCContext& ctx, uint8_t* base, Clock::time_point now) {
 void BotsTick(PPCContext& ctx, uint8_t* base) {
   if (!REXCVAR_GET(server)) return;
   NoteBotsPlaying();
+#if defined(BF_DEV_TOOLS)
+  // The pilot's test courses run on a match with no bots (--bots 0: the flags keep their first owners).
+  static const bool pilot = [] {
+    const char* v = std::getenv("BF_BOT_PILOT");
+    return v && *v;
+  }();
+  if (WantedBots() <= 0 && !pilot) return;
+#else
   if (WantedBots() <= 0) return;
+#endif
 #if defined(BF_DEV_TOOLS)
   // BF_BOT_DETAIL=1 (tests): bf_bots_log_detail on in a test's hosted server (its moves, sights, flags, deaths).
   static const bool detail = [] {

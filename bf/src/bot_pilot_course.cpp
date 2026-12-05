@@ -17,6 +17,7 @@ constexpr float kAtHeading = 0.1f;     // rad: facing its heading
 constexpr int kMaxDeathsOnWay = 4;     // deaths before the spot is given up
 constexpr double kSurveyLength = 25.0, kSurveyMin = 20.0, kSurveySpread = 0.2, kSurveySeconds = 15.0;
 constexpr double kPress = 0.2;         // s a press is held
+constexpr double kNoProgress = 20.0;   // s without getting 2 m nearer a spot: a respawn
 
 const char* const kMetrics[] = {"speed",      "drift",     "rise",          "air_time",     "yaw_rate",   "pitch_rate",
                                 "pitch_min",  "pitch_max", "time_to_speed", "time_to_stop", "sprint_time"};
@@ -176,12 +177,15 @@ bool ParseSpots(const std::string& text, std::vector<Spot>* out, std::string* er
     if (line.empty()) continue;
     std::stringstream w(line);
     Spot s;
-    std::string x, y, z, h;
+    std::string x, y, z, h, team;
+    float t = 0;
     if (!(w >> s.map >> s.name >> x >> y >> z >> h) || !Number(x, &s.pos[0]) || !Number(y, &s.pos[1]) ||
-        !Number(z, &s.pos[2]) || !Number(h, &s.heading)) {
-      *error = "spots line " + std::to_string(n) + ": wants <map> <name> <x> <y> <z> <heading>";
+        !Number(z, &s.pos[2]) || !Number(h, &s.heading) ||
+        ((w >> team) && (!Number(team, &t) || (t != 1 && t != 2)))) {
+      *error = "spots line " + std::to_string(n) + ": wants <map> <name> <x> <y> <z> <heading> [<team 1 or 2>]";
       return false;
     }
+    s.team = int(t);
     spots.push_back(s);
   }
   *out = std::move(spots);
@@ -286,14 +290,24 @@ bool Runner::Blocked(const Step& st, std::string* note) const {
 }
 
 // Spawned, walked to the spot and turned to its heading: kInput with nothing to do when there (the caller goes on).
-Action Runner::Position(const Sample& s, const Spot& spot) {
+Action Runner::Position(const Sample& s, const Spot& spot, double heading) {
   Action a;
   a.step = int(index_), a.spot = spot;
   if (!s.alive) return a.kind = Action::kSpawnAt, a;
-  if (Dist2D(s.pos, spot.pos) > kAtDistance) return a.kind = Action::kGoto, a;
-  const double err = Wrap(spot.heading - s.yaw);
+  const double d = Dist2D(s.pos, spot.pos);
+  if (d > kAtDistance) {
+    if (d < best_ - 2.0) best_ = d, improved_at_ = s.t;
+    if (s.t - improved_at_ > kNoProgress) {
+      improved_at_ = s.t;
+      return a.kind = Action::kRespawn, a;
+    }
+    return a.kind = Action::kGoto, a;
+  }
+  const double err = Wrap(heading - s.yaw);
   a.kind = Action::kInput;
-  if (std::fabs(err) > kAtHeading) a.input.look[0] = float(err);
+  // At least as hard as 0.3 rad off: a smaller error times the player's turn gain (2.5) stays in the right stick's
+  // dead zone, and the turn never ends (run pilot-smoke-wake: 0.14 rad off for good).
+  if (std::fabs(err) > kAtHeading) a.input.look[0] = float(err > 0 ? std::max(err, 0.3) : std::min(err, -0.3));
   return a;
 }
 
@@ -319,6 +333,7 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
 Action Runner::Tick(const Sample& s) {
   const bool died = last_alive_ && !s.alive;
   last_alive_ = s.alive;
+  if (s.alive) alive_at_ = s.t;
   while (index_ < course_.steps.size()) {
     const Step& st = course_.steps[index_];
     std::string why;
@@ -329,21 +344,24 @@ Action Runner::Tick(const Sample& s) {
     }
     const Spot& spot = *FindSpot(spots_, map_, st.spot);
     if (phase_ == Phase::kStart) {
-      phase_ = st.kind == Step::kAct && !needs_position_ ? Phase::kAct : Phase::kPosition;
+      phase_ = Phase::kPosition;  // every step starts at its spot's start, facing the way it moves
       since_ = s.t, t0_ = s.t, deaths_on_way_ = 0, samples_.clear();
+      best_ = 1e9, improved_at_ = s.t;
     }
     if (phase_ == Phase::kPosition) {
       if (died && ++deaths_on_way_ >= kMaxDeathsOnWay) {
         blocked_.push_back({st.spot, "could not reach " + st.spot + " (" + std::to_string(kMaxDeathsOnWay) + " deaths)"});
         continue;
       }
-      if (!s.alive && s.t - since_ > st.seconds + kNoSamples) {
+      if (!s.alive && s.t - std::max(since_, alive_at_) > st.seconds + kNoSamples) {
         if (st.kind == Step::kAct) results_.push_back({st.name, "", 0, "failed", "no samples"});
         else blocked_.push_back({st.spot, "no samples at " + st.spot});
         Next();
         continue;
       }
-      Action a = Position(s, spot);
+      const bool moves = st.kind == Step::kAct && (st.move[0] != 0 || st.move[1] != 0);
+      const double face = spot.heading + (moves ? kStrafeSign * std::atan2(st.move[0], st.move[1]) : 0.0);
+      Action a = Position(s, spot, face);
       if (a.kind != Action::kInput || a.input.look[0] != 0) return a;
       needs_position_ = false;
       if (st.kind == Step::kAt) {
@@ -393,6 +411,7 @@ Action Runner::Tick(const Sample& s) {
         }
         results_.push_back({st.name, "", 0, "interrupted", "died at " + std::to_string(s.t - t0_) + " s"});
         phase_ = Phase::kPosition, since_ = s.t, deaths_on_way_ = 0, samples_.clear();
+        best_ = 1e9, improved_at_ = s.t;
         continue;
       }
       phase_ = Phase::kPosition;

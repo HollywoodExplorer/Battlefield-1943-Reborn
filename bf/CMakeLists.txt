@@ -130,6 +130,8 @@ set(BF1943_SOURCES
     src/dev_spectate.cpp
     src/net_trace.cpp
     src/online_trace.cpp
+    src/bot_pilot.cpp
+    src/bot_pilot_course.cpp
     src/dev_stacks.cpp
     src/dev_ui_probe.cpp
     src/dev_mem_dump.cpp

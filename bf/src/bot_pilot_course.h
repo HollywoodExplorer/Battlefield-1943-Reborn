@@ -10,7 +10,8 @@
 //               [release_after=<s>] [crouch=1] [death=expected] [measure=<metric>,...]
 // Buttons (joined by +): jump crouch sprint reload fire ads b. Metrics: speed drift rise air_time yaw_rate pitch_rate
 // pitch_min pitch_max time_to_speed time_to_stop sprint_time.
-// Spots, one a line: <map> <name> <x> <y> <z> <heading> (the map as bots.cpp's MapFileName: Wake_Island, ...).
+// Spots, one a line: <map> <name> <x> <y> <z> <heading> [<team>] (the map as bots.cpp's MapFileName: Wake_Island,
+// ...; the team whose spawns reach it: on Wake Island and Iwo Jima the US starts on its carrier and landing craft).
 #pragma once
 
 #include <cstdint>
@@ -41,6 +42,7 @@ struct Spot {
   std::string map, name;
   float pos[3]{};
   float heading = 0;  // the yaw to face (bots.cpp YawTo's convention)
+  int team = 0;       // the side that can reach it from its spawns (1 the US, 2 Japan; 0 either)
 };
 bool ParseSpots(const std::string& text, std::vector<Spot>* out, std::string* error);
 const Spot* FindSpot(const std::vector<Spot>& spots, const std::string& map, const std::string& name);
@@ -61,7 +63,8 @@ struct Input {
   uint16_t buttons = 0;
 };
 struct Action {
-  enum Kind { kInput, kSpawnAt, kGoto, kWait, kDone } kind = kWait;
+  // kRespawn: no way to the spot (no progress for 20 s, e.g. boxed in a landing craft): end this life, then kSpawnAt.
+  enum Kind { kInput, kSpawnAt, kGoto, kRespawn, kWait, kDone } kind = kWait;
   Input input;
   Spot spot;      // kSpawnAt, kGoto: where
   int step = -1;  // the course's step being run (or positioned for)
@@ -85,7 +88,7 @@ class Runner {
   void Next();
   void Skip(const std::string& note);
   bool Blocked(const Step& st, std::string* note) const;
-  Action Position(const Sample& s, const Spot& spot);
+  Action Position(const Sample& s, const Spot& spot, double heading);
   void Finish(const Step& st, const std::vector<Sample>& samples);
 
   Course course_;
@@ -98,11 +101,21 @@ class Runner {
   bool needs_position_ = false, last_alive_ = false;
   int tries_ = 0, deaths_on_way_ = 0;
   double since_ = -1, t0_ = 0;
+  double best_ = 1e9, improved_at_ = 0;
+  double alive_at_ = -1e9;  // the last live sample's time  // walking to a spot: the nearest yet, and when it got 2 m nearer
   std::vector<Sample> samples_;
 };
 
+// The test match's server (bot_pilot.cpp, developer builds): a course is set (BF_PILOT_COURSE), and its Action for the
+// pilot's sample this tick (the course and spots read on the first call; results logged and written).
+bool CourseOn();
+Action CourseTick(const Sample& s, const std::string& map);
+
 // Metrics over a step's samples (gaps over 0.5 s and time standing still left out).
 constexpr double kWalkSpeed = 4.0;  // the Xbox's walk, m/s
+// A step's facing: the spot's heading plus kStrafeSign * atan2(strafe, forward), so its movement runs along the spot
+// (a strafe faces across it). The sign is the game's: which way a yaw turns against the stick's right.
+constexpr double kStrafeSign = 1.0;
 double GroundSpeed(const std::vector<Sample>& s);  // the median of 1 s windows, the first second left out
 double Drift(const std::vector<Sample>& s);        // first to last, across the ground
 double Rise(const std::vector<Sample>& s);         // the median jump's top above the lowest height

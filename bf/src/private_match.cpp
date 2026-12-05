@@ -149,7 +149,8 @@ std::wstring ServerEnvironment() {
                               _wcsnicmp(entry.c_str(), L"BF_DEV_MOVE_LOW_PORTS=", 22) == 0 ||  // under Wine (0.4.8.6)
                               _wcsnicmp(entry.c_str(), L"BF_DEV_SERVER_", 14) == 0 ||  // the server's own (a stall)
                               _wcsnicmp(entry.c_str(), L"BF_DEV_RATE_PROBE=", 18) == 0 ||  // the rate probes (3 Dec)
-                              _wcsnicmp(entry.c_str(), L"BF_BOT_", 7) == 0;
+                              _wcsnicmp(entry.c_str(), L"BF_BOT_", 7) == 0 ||
+                              _wcsnicmp(entry.c_str(), L"BF_PILOT_", 9) == 0;  // the pilot's test course (bot_pilot.cpp)
 #else
       const bool for_server = false;
 #endif
@@ -211,7 +212,7 @@ std::vector<std::string> ServerEnvironment() {
     const bool for_server = entry.rfind("BF_DEV_MOVE_SPAWNS", 0) == 0 || entry.rfind("BF_BOTS=", 0) == 0 ||
                             entry.rfind("BF_DEV_EVENT_RAMP=", 0) == 0 || entry.rfind("BF_DEV_MOVE_LOW_PORTS=", 0) == 0 ||
                             entry.rfind("BF_DEV_SERVER_", 0) == 0 || entry.rfind("BF_DEV_RATE_PROBE=", 0) == 0 ||
-                            entry.rfind("BF_BOT_", 0) == 0;
+                            entry.rfind("BF_BOT_", 0) == 0 || entry.rfind("BF_PILOT_", 0) == 0;
 #else
     const bool for_server = false;
 #endif

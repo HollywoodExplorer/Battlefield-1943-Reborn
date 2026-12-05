@@ -37,6 +37,10 @@
 
 #include "bot_pilot_course.h"
 #include "bot_pilot_plan.h"
+
+namespace bf1943 {
+void GameCommand(const std::string& name, const std::string& args);  // auto_join.cpp: as the game's menu sends it
+}
 #if defined(_WIN32)
 #include <winsock2.h>
 #else
@@ -219,12 +223,31 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     if (got) plan_at_ = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
     if (now - plan_at_ > std::chrono::milliseconds(500)) return;
+    if ((plan_.request == 11 || plan_.request == 12) && now >= request_next_) {  // a course's spot is that side's
+      request_next_ = now + std::chrono::seconds(10);
+      bf1943::GameCommand("selectTeam", std::to_string(plan_.request - 10));
+      if (plan_.alive) suicide_at_ = now + std::chrono::seconds(2);  // as the pause's Change Team does
+      REXLOG_INFO("BF bot pilot: the test course's spot is team {}'s: playing for it", plan_.request - 10);
+    }
+    if (suicide_at_ != std::chrono::steady_clock::time_point{} && now >= suicide_at_) {
+      suicide_at_ = {};
+      bf1943::GameCommand("suicide", "");
+    }
     if (!plan_.alive) {
       // Dead: the deploy screen. A deploys at its default spawn point; without it the soldier never came back and the
-      // game dropped the idle player ~10 min later (overnight runs of 2 Dec 2026: no round played to its end).
-      if (std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 2000 < 200)
+      // game dropped the idle player ~10 min later (overnight runs of 2 Dec 2026: no round played to its end). A test
+      // course's server spawns the pilot near its spot itself (bot_pilot.cpp): A only if that has not happened in 15 s.
+      if (dead_since_ == std::chrono::steady_clock::time_point{}) dead_since_ = now;
+      const bool course_spawns = plan_.step && now - dead_since_ < std::chrono::seconds(15);
+      if (!course_spawns && std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 2000 < 200)
         state.buttons |= 0x1000;
       return;
+    }
+    dead_since_ = {};
+    if (plan_.request == 1 && now >= request_next_) {  // a course's respawn: the game's own suicide command
+      request_next_ = now + std::chrono::seconds(3);
+      bf1943::GameCommand("suicide", "");
+      REXLOG_INFO("BF bot pilot: a new life asked by the test course");
     }
     const auto stick = [](float v) { return int16_t(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f)); };
     state.thumb_lx = stick(plan_.strafe), state.thumb_ly = stick(plan_.forward);
@@ -250,6 +273,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   bool pilot_open_ = false;
   Plan plan_{};
   bool bad_plan_logged_ = false;
+  std::chrono::steady_clock::time_point dead_since_{}, request_next_{}, suicide_at_{};
   std::chrono::steady_clock::time_point plan_at_{};
   float turn_gain_ = 2.5f, yaw_sign_ = 1.0f, pitch_sign_ = 1.0f;
 
