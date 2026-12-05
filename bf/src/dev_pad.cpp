@@ -486,6 +486,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
         REXLOG_INFO("BF pilot step: {} begins", plan_.step);
       }
       LogMagazine();
+      WatchState();
       if (!bindings_logged_) {
         auto* ks = rex::system::kernel_state();
         if (const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr) {
@@ -538,6 +539,39 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       magazines_[obj] = count;
     }
   }
+  // BF_PILOT_STATE_WATCH=<bytes>: every 0.25 s, each weapon state's 4-byte fields (its first <bytes>) that changed and
+  // read as a float from 0 to 60 (a timer's range), to find where a reload's or a weapon's availability timer lives:
+  // "BF pilot state: step N +0xOFF f" (tools/pilot_weapons.py lines them up against the waits).
+  void WatchState() {
+    static const uint32_t bytes = [] {
+      const char* v = std::getenv("BF_PILOT_STATE_WATCH");
+      return v ? std::min<uint32_t>(uint32_t(std::strtoul(v, nullptr, 0)) & ~3u, 0x4000) : 0;
+    }();
+    const auto now = std::chrono::steady_clock::now();
+    if (!bytes || now < watch_next_) return;
+    watch_next_ = now + std::chrono::milliseconds(250);
+    auto* ks = rex::system::kernel_state();
+    const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
+    if (!base) return;
+    for (const auto& [obj, count] : PilotMagazines(base)) {
+      auto& last = watched_[obj];
+      last.resize(bytes / 4);
+      std::string out;
+      for (uint32_t i = 0; i < bytes / 4; ++i) {
+        const uint8_t* p = base + obj + i * 4;
+        const uint32_t w = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+        if (w == last[i]) continue;
+        last[i] = w;
+        float f;
+        std::memcpy(&f, &w, 4);
+        if (std::isfinite(f) && f >= 0.0f && f <= 60.0f && (f == 0.0f || f > 1e-4f))
+          out += fmt::format(" +0x{:X} {:.4f}", i * 4, f);
+      }
+      if (!out.empty()) REXLOG_INFO("BF pilot state: step {} {:08X}{}", plan_.step, obj, out);
+    }
+  }
+  std::map<uint32_t, std::vector<uint32_t>> watched_;
+  std::chrono::steady_clock::time_point watch_next_{};
   std::chrono::steady_clock::time_point plan_at_{};
   float turn_gain_ = 2.5f, yaw_sign_ = 1.0f, pitch_sign_ = 1.0f;
 

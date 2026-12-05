@@ -7,11 +7,14 @@ the magazine's count, "BF pilot magazine: step N count C").
 
 Per step (named by the course; the weapon in hand from the server's results.jsonl note "held A>B"):
   shots      the count's steps down by one
-  fire_rate  shots a second, first to last shot (3 shots or more; a step that taps fire is limited by its taps)
+  shot_interval  the median time between one weapon's shots in the step (a launcher's: its next round's loading;
+             a step that taps fire is limited by its taps)
   switch     a switch step's start to the count's first change (the new weapon in hand, this side's view)
   draw_fire  a switch step's start to the first shot after that change (the draw, to the new weapon firing)
   reload     a reload step's start to the count's refill (a manual reload)
   reload_empty  the count reaching 0 to its refill (ammo is unlimited: an empty weapon refills after a timer)
+  available  a step named *_wait (pressing a switch over and over): the last change in hand before it (a launcher's
+             swap back to the gun) to the first change in it (the weapon back in hand)
 Times are this side's log clock (ms), read once a pad poll: about one frame's resolution. Standard library only.
 """
 import argparse
@@ -72,11 +75,13 @@ def parse_log(text):
 
 
 def analyse(steps, begins, mags):
-    """[(step number, name, kit, metric, value)]"""
-    out, shots = [], {}
-    prev, empty_at, empty_step = None, None, None
+    """[(step number, name, kit, metric, value)]. The weapon in hand changes the count to its own (a swap); a refill
+    brings it back to the most it held since the last swap (the weapon's size: a launcher's one loaded round too)."""
+    out, shots, gaps = [], {}, {}
+    prev, size, last_shot, empty_at, empty_step = None, 0, None, None, None
     switch_seen = {}  # switch step -> the time its new weapon came in hand
     last_switch = None
+    add = lambda n, metric, v: out.append((n, *steps.get(n, ("?", -1, []))[:2], metric, v))
     for t, n, count, new in mags:
         words = steps.get(n, ("", -1, []))[2]
         press = next((w[6:] for w in words if w.startswith("press=")), "")
@@ -84,36 +89,47 @@ def analyse(steps, begins, mags):
         if is_switch and n != last_switch:
             last_switch = n
         if new or prev is None:
-            prev = count
+            prev = size = count
+            last_shot = empty_at = None
             continue
-        if count == prev - 1:
+        if count == prev - 1:  # a shot
             shots.setdefault(n, []).append(t)
+            if last_shot is not None and last_shot[1] == n:  # within one step: across steps is the course's pause
+                gaps.setdefault(n, []).append(t - last_shot[0])
+            last_shot = (t, n)
             if last_switch in switch_seen and not any(m[0] == last_switch and m[3] == "draw_fire" for m in out):
                 if last_switch in begins and t - begins[last_switch] < DRAW_WINDOW:
-                    name, kit, _ = steps[last_switch]
-                    out.append((last_switch, name, kit, "draw_fire", t - begins[last_switch]))
+                    add(last_switch, "draw_fire", t - begins[last_switch])
             if count == 0:
                 empty_at, empty_step = t, n
         elif count != prev:
-            if is_switch and n not in switch_seen:
-                switch_seen[n] = t
-                if n in begins:
-                    name, kit, _ = steps[n]
-                    out.append((n, name, kit, "switch", t - begins[n]))
-            elif not is_switch and count > prev:
+            if count == size and not (is_switch and n not in switch_seen):  # a refill of the weapon in hand
                 if empty_at is not None:
-                    name, kit, _ = steps.get(empty_step, ("?", -1, []))
-                    out.append((empty_step, name, kit, "reload_empty", t - empty_at))
+                    add(empty_step, "reload_empty", t - empty_at)
                 elif "reload" in press and n in begins:
-                    name, kit, _ = steps[n]
-                    out.append((n, name, kit, "reload", t - begins[n]))
+                    add(n, "reload", t - begins[n])
+            else:  # another weapon in hand
+                if is_switch and n not in switch_seen:
+                    switch_seen[n] = t
+                    if n in begins:
+                        add(n, "switch", t - begins[n])
+                size, last_shot = count, None
             empty_at = None
+        size = max(size, count)
         prev = count
+    for n, (name, kit, _) in steps.items():  # a _wait step: its first change in hand, from the last one before it
+        if not name.endswith("_wait") or n not in begins:
+            continue
+        before = [m for m in mags if m[0] < begins[n]]
+        came = next((m for m in mags if m[1] == n and m[0] >= begins[n]), None)
+        if before and came:
+            out.append((n, name, kit, "available", came[0] - before[-1][0]))
     for n, ts in shots.items():
         name, kit, _ = steps.get(n, ("?", -1, []))
         out.append((n, name, kit, "shots", len(ts)))
-        if len(ts) >= 3 and ts[-1] > ts[0]:
-            out.append((n, name, kit, "fire_rate", (len(ts) - 1) / (ts[-1] - ts[0])))
+    for n, g in gaps.items():  # the time between shots of one weapon, more ammo in it (its median in the step)
+        g = sorted(g)
+        add(n, "shot_interval", g[len(g) // 2])
     return sorted(out, key=lambda r: (r[0], r[3]))
 
 
@@ -134,7 +150,7 @@ def report(rows, held, steps):
 
 def self_test():
     course = "kit 0\nat base_us\nstep fire hold=fire seconds=2\nstep rl press=reload/10 seconds=4\n" \
-             "step to_b press=next_weapon/10 hold=fire seconds=2\nstep to_c press=quick_switch/10 seconds=2\n"
+             "step to_b press=next_weapon/10 hold=fire seconds=2\nstep to_c press=quick_switch/10 seconds=2\nstep sec_wait press=next_weapon/0.3 seconds=9\n"
     steps = course_steps(course)
     assert steps[1][0] == "at base_us" and steps[4][0] == "to_b" and steps[4][1] == 0, steps
     d = "2026-12-05 10:00:"
@@ -154,14 +170,18 @@ def self_test():
         f"{d}06.000 I core t1 BF pilot step: 5 begins",
         f"{d}06.100 I core t1 BF pilot magazine: step 5 count 1 (state DEF1)",  # a tool: no shot within the window
         f"{d}20.000 I core t1 BF pilot magazine: step 5 count 0 (state DEF1)",
+        f"{d}21.000 I core t1 BF pilot step: 6 begins",
+        f"{d}25.500 I core t1 BF pilot magazine: step 6 count 1 (state DEF1)",  # back 5.5 s after the last change
     ])
     begins, mags = parse_log(log)
     got = {(r[0], r[3]): r[4] for r in analyse(steps, begins, mags)}
     near = lambda k, v: abs(got[k] - v) < 1e-4
-    assert got[(2, "shots")] == 3 and near((2, "fire_rate"), 10.0), got
+    assert got[(2, "shots")] == 3 and near((2, "shot_interval"), 0.1), got
     assert near((2, "reload_empty"), 3.0) and (3, "reload") not in got, got
+    assert (6, "reload_empty") not in got, got  # 0 to another weapon's count: a swap, not a refill
     assert near((4, "switch"), 0.1) and near((4, "draw_fire"), 0.6), got
     assert (5, "switch") in got and (5, "draw_fire") not in got, got
+    assert near((6, "available"), 5.5), got
     held = held_by_step('{"step":"to_b","note":"12 samples, held A>B"}')
     assert held == {"to_b": ["A>B"]}, held
     print("self-test ok")

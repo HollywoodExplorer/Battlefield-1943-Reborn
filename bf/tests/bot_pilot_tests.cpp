@@ -353,6 +353,27 @@ int main() {
     auto res = r.TakeResults();
     Check(!res.empty() && Has(res[0].note, "held Thompson>M18_US"), "a step's note lists the weapons it held");
   }
+  // until=held: a step that presses a switch over and over ends once the weapon in hand changes (it would switch back
+  // at the next press), so the next step starts with a known weapon; its draw_time is the wait to that change.
+  {
+    Runner r(Parse("at flat\nstep wait press=next_weapon/0.3 seconds=20 until=held measure=draw_time\nstep b seconds=1\n"),
+             WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    Sample s = AtSpot(0.5);
+    s.held = "Thompson";
+    for (; s.t < 4.0; s.t += 1.0 / 30) r.Tick(s);
+    s.held = "M18_US";
+    const Action a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.step == 2, "until=held: the weapon changed, the next step starts");
+    auto res = r.TakeResults();
+    Check(!res.empty() && res[0].metric == "draw_time" && Near(res[0].value, 4.03, 0.05),
+          "until=held: its draw_time is the step's start to the change");
+  }
+  {
+    Course c;
+    std::string e;
+    Check(!ParseCourse("step a until=x\n", &c, &e), "until wants 'held'");
+  }
   // The runner: out of the surveyed strip (25 m along the heading, 5 m either side) a step stops moving (a sprint
   // that turns ran Wake's off the deck in run pilot-move-wake4); its time still runs.
   {

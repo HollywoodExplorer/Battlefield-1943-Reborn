@@ -153,6 +153,9 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
           if (slash == std::string::npos || !Number(v.substr(slash + 1), &st.press_every) || st.press_every <= 0)
             return fail("press wants <buttons>/<seconds>, not '" + w + "'");
           if (!Buttons(v.substr(0, slash), &st.press, &bad)) return fail("unknown button '" + bad + "'");
+        } else if (key == "until") {
+          if (v != "held") return fail("until wants 'held', not '" + v + "'");
+          st.until_held = true;
         } else if (key == "crouch") {
           st.crouch = v == "1";
         } else if (key == "death") {
@@ -558,7 +561,9 @@ Action Runner::Tick(const Sample& s) {
     if (samples_.empty()) t0_ = s.t, left_at_ = -1;
     samples_.push_back(s);
     const double t = s.t - t0_;
-    if (t >= st.seconds) {
+    const auto first = std::find_if(samples_.begin(), samples_.end(), [](const Sample& x) { return !x.held.empty(); });
+    const bool changed = st.until_held && first != samples_.end() && !s.held.empty() && s.held != first->held;
+    if (t >= st.seconds || changed) {
       std::vector<Sample> kept;  // up to where it left the strip: standing at its edge is not the step's movement
       for (const Sample& x : samples_)
         if (left_at_ < 0 || x.t - t0_ < left_at_) kept.push_back(x);

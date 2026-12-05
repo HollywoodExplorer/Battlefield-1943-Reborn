@@ -8,60 +8,74 @@
 # times the draw to the first shot (tools/pilot_weapons.py draw_fire). gun_few leaves the magazine part full for a
 # manual reload (reload); an empty one refills on its own after a timer (reload_empty: ammo is unlimited). Explosive
 # steps may kill the pilot (death=expected).
+# The launcher and the rifle grenade (the user, 5 Dec 2026): three rounds, one loaded at a time; emptied, or reloaded
+# by hand with fewer than three, a timer starts and the gun comes back in hand; the weapon is available again when it
+# ends. Grenades (and charges) too: two, then a timer. Each *_wait step presses its switch every 0.3 s until the
+# weapon in hand changes (until=held): its draw_time is the wait from the swap back (the server's), and
+# pilot_weapons.py's available the same from the player's log. Taps every 0.3 s (0.2 s held): the weapon's own time
+# between shots, not the course's.
 kit 0
 at base_us
-step gun_taps press=fire/0.5 seconds=6
+step gun_taps press=fire/0.3 seconds=6
 step gun_hold hold=fire seconds=4
 step rest seconds=4
 step gun_few press=fire/10 seconds=1
 step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
 step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
-step secondary_taps press=fire/1.5 seconds=9 death=expected
-step rest2 seconds=1
-step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
+step secondary_taps press=fire/0.3 seconds=15 until=held death=expected
+step secondary_empty_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step secondary_fire press=fire/0.3 seconds=1.5 death=expected
+step secondary_load seconds=6
+step secondary_reload press=reload/10 seconds=1.5
+step secondary_reload_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step settle seconds=1.5
+step to_gun2 press=next_weapon/10 seconds=1.5 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_2 press=fire/10 seconds=3 death=expected
-step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step grenade_wait press=previous_weapon/0.3 seconds=30 until=held measure=draw_time
 step throw_3 press=fire/10 seconds=3 death=expected
 step to_tool press=quick_switch/10 seconds=2 measure=draw_time
 step tool_use press=fire/1 seconds=3
 step knife press=melee/1 seconds=3
 kit 1
 at base_us
-step gun_taps press=fire/0.5 seconds=6
+step gun_taps press=fire/0.3 seconds=6
 step gun_hold hold=fire seconds=4
 step rest seconds=4
 step gun_few press=fire/10 seconds=1
 step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
 step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
-step secondary_taps press=fire/1.5 seconds=9 death=expected
-step rest2 seconds=1
-step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
+step secondary_taps press=fire/0.3 seconds=15 until=held death=expected
+step secondary_empty_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step secondary_fire press=fire/0.3 seconds=1.5 death=expected
+step secondary_load seconds=6
+step secondary_reload press=reload/10 seconds=1.5
+step secondary_reload_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step settle seconds=1.5
+step to_gun2 press=next_weapon/10 seconds=1.5 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_2 press=fire/10 seconds=3 death=expected
-step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step grenade_wait press=previous_weapon/0.3 seconds=30 until=held measure=draw_time
 step throw_3 press=fire/10 seconds=3 death=expected
 step to_tool press=quick_switch/10 seconds=2 measure=draw_time
 step tool_use press=fire/1 seconds=3
 step knife press=melee/1 seconds=3
 kit 2
 at base_us
-step gun_taps press=fire/0.5 seconds=6
+step gun_taps press=fire/0.3 seconds=6
 step gun_hold hold=fire seconds=4
 step rest seconds=4
 step gun_few press=fire/10 seconds=1
 step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
 step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
-step secondary_taps press=fire/1.5 seconds=9 death=expected
+step secondary_taps press=fire/0.3 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
 step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
@@ -69,65 +83,73 @@ step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_2 press=fire/10 seconds=3 death=expected
-step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step grenade_wait press=previous_weapon/0.3 seconds=30 until=held measure=draw_time
 step throw_3 press=fire/10 seconds=3 death=expected
 step to_tool press=quick_switch/10 seconds=2 measure=draw_time
 step tool_use press=fire/1 seconds=3
 step knife press=melee/1 seconds=3
 kit 0
 at base_jp
-step gun_taps press=fire/0.5 seconds=6
+step gun_taps press=fire/0.3 seconds=6
 step gun_hold hold=fire seconds=4
 step rest seconds=4
 step gun_few press=fire/10 seconds=1
 step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
 step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
-step secondary_taps press=fire/1.5 seconds=9 death=expected
-step rest2 seconds=1
-step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
+step secondary_taps press=fire/0.3 seconds=15 until=held death=expected
+step secondary_empty_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step secondary_fire press=fire/0.3 seconds=1.5 death=expected
+step secondary_load seconds=6
+step secondary_reload press=reload/10 seconds=1.5
+step secondary_reload_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step settle seconds=1.5
+step to_gun2 press=next_weapon/10 seconds=1.5 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_2 press=fire/10 seconds=3 death=expected
-step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step grenade_wait press=previous_weapon/0.3 seconds=30 until=held measure=draw_time
 step throw_3 press=fire/10 seconds=3 death=expected
 step to_tool press=quick_switch/10 seconds=2 measure=draw_time
 step tool_use press=fire/1 seconds=3
 step knife press=melee/1 seconds=3
 kit 1
 at base_jp
-step gun_taps press=fire/0.5 seconds=6
+step gun_taps press=fire/0.3 seconds=6
 step gun_hold hold=fire seconds=4
 step rest seconds=4
 step gun_few press=fire/10 seconds=1
 step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
 step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
-step secondary_taps press=fire/1.5 seconds=9 death=expected
-step rest2 seconds=1
-step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
+step secondary_taps press=fire/0.3 seconds=15 until=held death=expected
+step secondary_empty_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step secondary_fire press=fire/0.3 seconds=1.5 death=expected
+step secondary_load seconds=6
+step secondary_reload press=reload/10 seconds=1.5
+step secondary_reload_wait press=next_weapon/0.3 seconds=30 until=held measure=draw_time
+step settle seconds=1.5
+step to_gun2 press=next_weapon/10 seconds=1.5 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_2 press=fire/10 seconds=3 death=expected
-step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step grenade_wait press=previous_weapon/0.3 seconds=30 until=held measure=draw_time
 step throw_3 press=fire/10 seconds=3 death=expected
 step to_tool press=quick_switch/10 seconds=2 measure=draw_time
 step tool_use press=fire/1 seconds=3
 step knife press=melee/1 seconds=3
 kit 2
 at base_jp
-step gun_taps press=fire/0.5 seconds=6
+step gun_taps press=fire/0.3 seconds=6
 step gun_hold hold=fire seconds=4
 step rest seconds=4
 step gun_few press=fire/10 seconds=1
 step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
 step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
-step secondary_taps press=fire/1.5 seconds=9 death=expected
+step secondary_taps press=fire/0.3 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
 step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
@@ -135,7 +157,7 @@ step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_2 press=fire/10 seconds=3 death=expected
-step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step grenade_wait press=previous_weapon/0.3 seconds=30 until=held measure=draw_time
 step throw_3 press=fire/10 seconds=3 death=expected
 step to_tool press=quick_switch/10 seconds=2 measure=draw_time
 step tool_use press=fire/1 seconds=3
