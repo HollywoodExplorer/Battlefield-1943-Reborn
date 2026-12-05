@@ -11,9 +11,14 @@ What runs (sims first, several at once; then the pilot rounds and the benchmark 
             banding, the client's ticks a second at the tick rate
   turn-*    the same with the right stick: every combination turns at the same rate as the first
   rot-*     a pilot through a rotation: every round played, no crash, no rubber banding
+  lan-host  a LAN match hosted while signed in to the main servers: the game signs in to its backend without starting
+            again (online_services.cpp), joins, walks at 4.00 m/s
+  lan-leave the same match left (BF_TEST_LEAVE): back on the main servers, signed in again without starting again
   bench     tools/bench/bench.py (Wake, 16 bots, the free camera's orbit): fps and 1% low; with --baseline, more than
             --bench-drop % below the baseline's fails
 Each case's output is in <out>/<case>.txt; results.json holds every number (a later run's --baseline).
+Beside each case: what else the machine was doing (machine_state.py: display asleep, busy programs, battery) and an
+update pop-up in its logs. Noted only: they never stop or fail a case.
 """
 import argparse
 import json
@@ -25,6 +30,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import machine_state
 
 TOOLS = Path(__file__).resolve().parent
 PY = sys.executable
@@ -48,6 +55,10 @@ def cases(profile):
                                        "--minutes", "1", "--bots", "4"], {}) for r, f in turns]
     rots = [(30, "wake,iwo")] + ([(60, "wake,guadalcanal,iwo")] if profile == "full" else [])
     out += [(f"rot-{r}", "rot", ["--rate", str(r), "--maps", m, "--minutes", "2", "--bots", "16"], {}) for r, m in rots]
+    # Backend switches without a restart, hosted after 10 s signed in to the main servers (the switch's cut then).
+    lan = ["--lan", "--rate", "30", "--fps", "30", "--walk", "20", "--maps", "wake", "--minutes", "3", "--bots", "4"]
+    out.append(("lan-host", "lan", lan, {"BF_TEST_HOST_DELAY": "10"}))
+    out.append(("lan-leave", "lan", lan + ["--after-leave", "25"], {"BF_TEST_HOST_DELAY": "10", "BF_TEST_LEAVE": "20"}))
     out.append(("bench", "bench", [], {}))
     return out
 
@@ -79,10 +90,17 @@ def run_case(a, name, kind, opts, env, port):
         cmd = [PY, str(TOOLS / "pilot_rounds.py")] + common + ["--settings", a.settings, "--version", a.version] + (
             ["--lan"] if a.lan else []) + opts + [
             "--out", str(out / name)]
-    started = time.time()
+    started, before = time.time(), machine_state.state()
     with open(txt, "w") as f:
         code = subprocess.call(cmd, stdout=f, stderr=subprocess.STDOUT, env=dict(os.environ, **env))
     r = {"name": name, "kind": kind, "exit": code, "seconds": round(time.time() - started)}
+    after = machine_state.state()
+    r["machine"] = {"before": before, "after": after}
+    notes = machine_state.notes(machine_state.merge(before, after))
+    logs = "".join(f.read_text(errors="replace") for f in (out / name).rglob("bf1943*.log")) if (out / name).exists() else ""
+    if re.search(r"refused by the version gate|BF update: v\S+ found", logs):
+        notes.append("update pop-up")
+    r["notes"] = notes
     text = txt.read_text(errors="replace")
     rate = float(opts[opts.index("--rate") + 1]) if "--rate" in opts else 0
     fails = []
@@ -129,7 +147,16 @@ def run_case(a, name, kind, opts, env, port):
             fails.append(f"{r['rubber_band_jumps']} rubber band jump(s)")
         if r["client_ticks"] is None or abs(r["client_ticks"] - rate) > rate * 0.03:
             fails.append(f"client {r['client_ticks']} ticks/s at {rate:.0f} Hz")
-        if kind == "walk":
+        if kind == "lan":
+            # The switch to the match's backend (and, leaving it, back to the main servers): each signed in again
+            # without the game starting again.
+            r["signed_in_again"] = len(re.findall(r"BF online: signed in again after the switch \(([\d.]+) s", logs))
+            want = 2 if name == "lan-leave" else 1
+            if r["signed_in_again"] < want:
+                fails.append(f"signed in again after {r['signed_in_again']} of {want} switch(es)")
+            if "started itself again" in text:
+                fails.append("the game started again (the restart fallback)")
+        if kind == "walk" or name == "lan-host":
             r["walk_mps"] = num(r"speed median ([\d.]+) m/s", text)
             if r["walk_mps"] is None or abs(r["walk_mps"] - 4.0) > 0.1:
                 fails.append(f"walk {r['walk_mps']} m/s")
@@ -144,6 +171,7 @@ def run_case(a, name, kind, opts, env, port):
         fails.append(f"exit code {code}")
     r["fails"] = fails
     warn = f" (warning: {r['hangs']} hang report(s))" if r.get("hangs") else ""
+    warn += f" (noted: {'; '.join(notes)})" if notes else ""
     print(f"  {name}: {'PASS' if not fails else 'FAIL ' + '; '.join(fails)}{warn} ({r['seconds']} s)", flush=True)
     return r
 
@@ -189,11 +217,12 @@ def main():
 
     print(f"\n{'case':18} {'result':6}  numbers")
     keys = ("rounds", "speed_x", "walk_mps", "turn_rad_s", "client_ticks", "fps", "low1_fps", "vs_baseline", "ticks_a_second",
-            "tick_work_ms", "rubber_band_jumps", "hangs", "trace_vs_2x")
+            "tick_work_ms", "rubber_band_jumps", "hangs", "signed_in_again", "trace_vs_2x")
     for r in results:
         nums = ", ".join(f"{k} {r[k]}" for k in keys if r.get(k) is not None)
         print(f"{r['name']:18} {'PASS' if not r['fails'] else 'FAIL':6}  {nums}" + (
-            f"\n{'':26}{'; '.join(r['fails'])}" if r["fails"] else ""))
+            f"\n{'':26}{'; '.join(r['fails'])}" if r["fails"] else "") + (
+            f"\n{'':26}noted: {'; '.join(r['notes'])}" if r.get("notes") else ""))
     failed = sum(1 for r in results if r["fails"])
     print(f"\n{len(results) - failed} passed, {failed} failed")
     (out / "results.json").write_text(json.dumps({"machine": platform.node(), "system": platform.system(),

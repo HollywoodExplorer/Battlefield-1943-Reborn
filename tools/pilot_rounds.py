@@ -163,7 +163,7 @@ def main():
     game = Game(proc, log)
     server_log = out / "user" / "private_match" / "server.log"
     deadline = time.time() + 600 + len(maps) * (a.minutes * 60 + 150)
-    ends, walked = 0, False
+    ends, walked, left = 0, False, False
     try:
         while game.running() and time.time() < deadline:
             time.sleep(5)
@@ -177,6 +177,7 @@ def main():
                 break
             if "left the game" in text:  # the player is gone (dropped, or the client quit): nothing more to play
                 print("  the player left the server before the rotation ended", flush=True)
+                left = True
                 if a.after_leave > 0:
                     print(f"  the game kept running {a.after_leave:.0f} s more (--after-leave)", flush=True)
                     end = time.time() + a.after_leave
@@ -198,7 +199,7 @@ def main():
     if trace.exists():
         print(f"\nthe bots' trace: {trace}", flush=True)
         subprocess.run([sys.executable, str(Path(__file__).with_name("bot_trace.py")), str(trace), "--png", str(out / "heat")])
-    return 0 if ends >= len(maps) or walked else 1
+    return 0 if ends >= len(maps) or walked or (left and a.after_leave > 0) else 1  # a leave asked for (BF_TEST_LEAVE)
 
 
 def summarize(log, server_log, maps, ends, code, out):

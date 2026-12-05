@@ -1223,6 +1223,22 @@ class GameMenu final : public rex::ui::ImGuiDialog {
       }
     }
 #endif
+#if defined(BF_DEV_TOOLS)
+    // BF_TEST_LEAVE=<s> (tests): <s> seconds into the match (the level loaded), Exit Game as the player's, once: back
+    // at the menu, a LAN match's backend is left for the main servers (OwnBackendLeaveTick).
+    if (const char* v = std::getenv("BF_TEST_LEAVE"); v && *v) {
+      static double at = -1;
+      static bool left = false;
+      if (!left && MenuDriverStage() == 5) {
+        if (at < 0) at = MenuTime() + std::atof(v);
+        else if (MenuTime() > at) {
+          left = true;
+          REXLOG_INFO("BF test: leaving the match, {} s into it", v);
+          LeaveMatch();
+        }
+      }
+    }
+#endif
     if (!open_) {
       was_open_ = false;
       return;
