@@ -1,0 +1,118 @@
+// The pilot's test courses (docs/superpowers/specs/2026-12-04-bot-pilot-design.md): a course file's steps, the maps'
+// named spots, and the runner that turns a stream of the soldier's samples into what the pilot does and the results.
+// Pure logic: no game and no SDK (bf/tests/bot_pilot_tests.cpp); bot_pilot.cpp drives it from the server's tick.
+//
+// A course, one step a line (# comments):
+//   at <spot>       spawn near the map's spot, walk to it, face its heading
+//   survey          walk 25 m along the heading: the ground's height within 0.2 m and 20 m covered, else the spot's
+//                   steps are skipped
+//   step <name> [move=<strafe>,<forward>] [look=<x>,<y>] [hold=<buttons>] [press=<buttons>/<s>] [seconds=<s>]
+//               [release_after=<s>] [crouch=1] [death=expected] [measure=<metric>,...]
+// Buttons (joined by +): jump crouch sprint reload fire ads b. Metrics: speed drift rise air_time yaw_rate pitch_rate
+// pitch_min pitch_max time_to_speed time_to_stop sprint_time.
+// Spots, one a line: <map> <name> <x> <y> <z> <heading> (the map as bots.cpp's MapFileName: Wake_Island, ...).
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace bf1943::pilot {
+
+enum Button : uint16_t { kJump = 1, kCrouch = 2, kSprint = 4, kReload = 8, kFire = 16, kAds = 32, kB = 64 };
+
+struct Step {
+  enum Kind { kAt, kSurvey, kAct } kind = kAct;
+  std::string name, spot;  // spot: the course's last `at` (an act's and a survey's place)
+  float move[2]{};         // the left stick: strafe, forward (-1..1)
+  float look[2]{};         // the right stick as is (x, y)
+  uint16_t hold = 0, press = 0;
+  float press_every = 0, seconds = 0, release_after = 0;
+  bool crouch = false, death_expected = false;
+  std::vector<std::string> measure;
+  int line = 0;
+};
+struct Course {
+  std::vector<Step> steps;
+};
+bool ParseCourse(const std::string& text, Course* out, std::string* error);
+
+struct Spot {
+  std::string map, name;
+  float pos[3]{};
+  float heading = 0;  // the yaw to face (bots.cpp YawTo's convention)
+};
+bool ParseSpots(const std::string& text, std::vector<Spot>* out, std::string* error);
+const Spot* FindSpot(const std::vector<Spot>& spots, const std::string& map, const std::string& name);
+
+// The soldier once a server tick: game seconds, its position, the aim its input sends, alive or not.
+struct Sample {
+  double t = 0;
+  float pos[3]{};
+  float yaw = 0, pitch = 0;
+  bool alive = false;
+};
+// What the pilot is to do this tick. raw_look: look is the right stick as is; else look[0], look[1] are the aim's yaw
+// and pitch errors (radians), which the player's game steers by as it does the brain's.
+struct Input {
+  float move[2]{};
+  float look[2]{};
+  bool raw_look = false;
+  uint16_t buttons = 0;
+};
+struct Action {
+  enum Kind { kInput, kSpawnAt, kGoto, kWait, kDone } kind = kWait;
+  Input input;
+  Spot spot;      // kSpawnAt, kGoto: where
+  int step = -1;  // the course's step being run (or positioned for)
+};
+struct Result {
+  std::string step, metric;
+  double value = 0;
+  std::string status;  // ok, failed, skipped, interrupted, death
+  std::string note;
+};
+
+class Runner {
+ public:
+  Runner(Course course, std::vector<Spot> spots, std::string map);
+  Action Tick(const Sample& s);
+  std::vector<Result> TakeResults();
+  bool Done() const;
+
+ private:
+  enum class Phase { kStart, kPosition, kSurvey, kAct };
+  void Next();
+  void Skip(const std::string& note);
+  bool Blocked(const Step& st, std::string* note) const;
+  Action Position(const Sample& s, const Spot& spot);
+  void Finish(const Step& st, const std::vector<Sample>& samples);
+
+  Course course_;
+  std::vector<Spot> spots_;
+  std::string map_;
+  std::vector<Result> results_;
+  std::vector<std::pair<std::string, std::string>> blocked_;  // spot, why its steps are skipped
+  size_t index_ = 0;
+  Phase phase_ = Phase::kStart;
+  bool needs_position_ = false, last_alive_ = false;
+  int tries_ = 0, deaths_on_way_ = 0;
+  double since_ = -1, t0_ = 0;
+  std::vector<Sample> samples_;
+};
+
+// Metrics over a step's samples (gaps over 0.5 s and time standing still left out).
+constexpr double kWalkSpeed = 4.0;  // the Xbox's walk, m/s
+double GroundSpeed(const std::vector<Sample>& s);  // the median of 1 s windows, the first second left out
+double Drift(const std::vector<Sample>& s);        // first to last, across the ground
+double Rise(const std::vector<Sample>& s);         // the median jump's top above the lowest height
+double AirTime(const std::vector<Sample>& s);      // the median time above the lowest height + 0.02 m
+double YawRate(const std::vector<Sample>& s);      // the median, the first 0.5 s left out
+double PitchRate(const std::vector<Sample>& s);
+double PitchMin(const std::vector<Sample>& s);
+double PitchMax(const std::vector<Sample>& s);
+double TimeToSpeed(const std::vector<Sample>& s, double release);  // to 90% of the speed before the release (0: none)
+double TimeToStop(const std::vector<Sample>& s, double release);   // from the release to under 0.3 m/s
+double SprintTime(const std::vector<Sample>& s);                   // the longest stretch over 1.1 x kWalkSpeed
+
+}  // namespace bf1943::pilot

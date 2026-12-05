@@ -1,0 +1,252 @@
+// The pilot's course runner (bot_pilot_course.h): courses, spots, steps, deaths and the movement metrics.
+// Build (no game, no SDK):
+//   clang++ -std=c++20 -I bf/src bf/tests/bot_pilot_tests.cpp bf/src/bot_pilot_course.cpp -o bot_pilot_tests
+#include "bot_pilot_course.h"
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace bf1943::pilot;
+
+namespace {
+int failures = 0, checks = 0;
+void Check(bool ok, const char* what) {
+  ++checks;
+  if (!ok) {
+    std::printf("FAIL %s\n", what);
+    ++failures;
+  }
+}
+bool Near(double a, double b, double tol) { return std::isfinite(a) && std::fabs(a - b) <= tol; }
+bool Has(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+
+const char* kCourse =
+    "at flat                         # spawn near the flat spot\n"
+    "survey\n"
+    "step walk_forward move=0,1 seconds=8 measure=speed\n"
+    "step jump_stand press=jump/1.5 seconds=9 measure=rise,air_time\n"
+    "step crouch_walk crouch=1 move=0,1 seconds=8 measure=speed\n"
+    "step stop move=0,1 seconds=6 release_after=3 measure=time_to_speed,time_to_stop\n"
+    "step look_up look=0,1 seconds=3 measure=pitch_rate,pitch_max\n"
+    "step edge move=0,1 seconds=12 death=expected measure=drift\n";
+
+// Samples 0.05 s apart from t0 to t1, position from f(t).
+template <typename F>
+std::vector<Sample> Track(double t0, double t1, F f) {
+  std::vector<Sample> out;
+  for (double t = t0; t <= t1 + 1e-9; t += 0.05) {
+    Sample s{};
+    s.t = t, s.alive = true;
+    f(t, s);
+    out.push_back(s);
+  }
+  return out;
+}
+
+Course Parse(const char* text) {
+  Course c;
+  std::string error;
+  Check(ParseCourse(text, &c, &error), "a test course parses");
+  return c;
+}
+std::vector<Spot> WakeSpots() {
+  std::vector<Spot> spots;
+  std::string error;
+  ParseSpots("Wake_Island flat 0 10 0 0\n", &spots, &error);
+  return spots;
+}
+// A live sample standing at the spot, facing its heading.
+Sample AtSpot(double t) {
+  Sample s{};
+  s.t = t, s.pos[1] = 10, s.yaw = 0, s.alive = true;
+  return s;
+}
+}  // namespace
+
+int main() {
+  // Courses.
+  {
+    Course c;
+    std::string error;
+    Check(ParseCourse(kCourse, &c, &error), "the sample course parses");
+    Check(c.steps.size() == 8, "8 steps (at, survey, 6 acts)");
+    if (c.steps.size() == 8) {
+      Check(c.steps[0].kind == Step::kAt && c.steps[0].spot == "flat", "at flat");
+      Check(c.steps[1].kind == Step::kSurvey, "survey");
+      Check(c.steps[3].press == kJump && c.steps[3].press_every == 1.5f, "jump_stand presses jump every 1.5 s");
+      Check(c.steps[4].crouch, "crouch_walk crouches");
+      Check(c.steps[5].release_after == 3.0f, "stop releases after 3 s");
+      Check(c.steps[7].death_expected, "edge expects a death");
+      Check(c.steps[2].spot == "flat", "an act step is at the last spot");
+      Check(c.steps[2].line == 3, "line numbers kept");
+    }
+    Check(!ParseCourse("step a speeed=1\n", &c, &error) && Has(error, "line 1") && Has(error, "speeed"),
+          "an unknown key names its line");
+    Check(!ParseCourse("step a seconds=x\n", &c, &error) && Has(error, "line 1"), "a bad number names its line");
+    Check(!ParseCourse("step a hold=jumpp\n", &c, &error) && Has(error, "jumpp"), "an unknown button is named");
+    Check(!ParseCourse("step a measure=speedd\n", &c, &error) && Has(error, "speedd"), "an unknown metric is named");
+  }
+  // Spots.
+  {
+    std::vector<Spot> spots;
+    std::string error;
+    Check(ParseSpots("# comment\nWake_Island flat 1 2 3 0.5\nGuadalcanal flat 4 5 6 1\n", &spots, &error),
+          "spots parse");
+    Check(spots.size() == 2, "two spots");
+    const Spot* g = FindSpot(spots, "Guadalcanal", "flat");
+    Check(g && g->pos[0] == 4 && g->heading == 1.0f, "FindSpot by map and name");
+    Check(!FindSpot(spots, "Iwo_Jima", "flat"), "no spot: null");
+    Check(!ParseSpots("Wake_Island flat 1 2\n", &spots, &error) && Has(error, "line 1"), "a short spot line names its line");
+  }
+  // Metrics.
+  {
+    auto walk = Track(0, 5, [](double t, Sample& s) { s.pos[0] = float(4.0 * t); });
+    Check(Near(GroundSpeed(walk), 4.0, 0.01), "GroundSpeed 4 m/s");
+    auto gappy = walk;
+    gappy.insert(gappy.begin() + 30, gappy[30]);  // time standing still: dt 0
+    for (auto& s : gappy)
+      if (s.t > 2.5) s.t += 2.0;  // a 2 s hole in the stream (position goes on from where it was)
+    Check(Near(GroundSpeed(gappy), 4.0, 0.05), "GroundSpeed with dt 0 and a 2 s gap: still 4, finite");
+    Check(Near(Drift(walk), 20.0, 0.01), "Drift 20 m");
+    auto jumps = Track(0, 4.5, [](double t, Sample& s) {
+      const double c = std::fmod(t, 1.5);
+      s.pos[1] = float(10 + (c < 0.6 ? 0.4 * std::sin(3.14159265 * c / 0.6) : 0.0));
+    });
+    Check(Near(Rise(jumps), 0.4, 0.01), "Rise 0.4 m");
+    Check(Near(AirTime(jumps), 0.6, 0.12), "AirTime about 0.6 s");
+    auto turn = Track(0, 4, [](double t, Sample& s) { s.yaw = float(std::remainder(2.5 + 2.0 * t, 2 * 3.14159265)); });
+    Check(Near(YawRate(turn), 2.0, 0.01), "YawRate 2 rad/s across the wrap");
+    auto look = Track(0, 2, [](double t, Sample& s) { s.pitch = float(std::min(1.2, 0.8 * t)); });
+    Check(Near(PitchMax(look), 1.2, 0.001) && Near(PitchMin(look), 0.0, 0.001), "PitchMin and PitchMax");
+    auto stop = Track(0, 6, [](double t, Sample& s) {
+      s.pos[0] = float(t < 3 ? 4 * t : t < 3.2 ? 12 + 4 * (t - 3) - 10 * (t - 3) * (t - 3) : 12.4);
+    });
+    Check(Near(TimeToStop(stop, 3.0), 0.2, 0.06), "TimeToStop 0.2 s");
+    auto start = Track(0, 3, [](double t, Sample& s) { s.pos[0] = float(t < 0.5 ? 4 * t * t : 1.0 + 4 * (t - 0.5)); });
+    Check(Near(TimeToSpeed(start, 0), 0.45, 0.1), "TimeToSpeed about 0.45 s");
+    auto sprint = Track(0, 8, [](double t, Sample& s) { s.pos[0] = float(t < 5 ? 6 * t : 30 + 4 * (t - 5)); });
+    Check(Near(SprintTime(sprint), 5.0, 0.15), "SprintTime 5 s over the walk");
+  }
+  // The runner: a missing spot (Review Focus 1).
+  {
+    Runner r(Parse("at flat\nstep a seconds=1 measure=speed\n"), WakeSpots(), "Iwo_Jima");
+    Action a{};
+    for (int i = 0; i < 5 && a.kind != Action::kDone; ++i) a = r.Tick(AtSpot(i * 0.05));
+    auto res = r.TakeResults();
+    Check(a.kind == Action::kDone, "a course with a missing spot finishes");
+    Check(res.size() == 1 && res[0].step == "a" && res[0].status == "skipped" &&
+              Has(res[0].note, "no spot flat on Iwo_Jima"),
+          "the missing spot's steps are skipped, named");
+  }
+  // The runner: spawn, walk to the spot, act, measure.
+  {
+    Runner r(Parse("at flat\nstep walk move=0,1 seconds=3 measure=speed\n"), WakeSpots(), "Wake_Island");
+    Sample dead{};
+    dead.t = 0;
+    Action a = r.Tick(dead);
+    Check(a.kind == Action::kSpawnAt && a.spot.name == "flat", "dead at the start: spawn near the spot");
+    Sample far = AtSpot(1);
+    far.pos[0] = 30;
+    a = r.Tick(far);
+    Check(a.kind == Action::kGoto, "alive and away from the spot: walk there");
+    Sample turned = AtSpot(2);
+    turned.yaw = 1.0f;
+    a = r.Tick(turned);
+    Check(a.kind == Action::kInput && !a.input.raw_look && a.input.look[0] < 0, "at the spot: turn to its heading (the aim error, as the brain steers)");
+    double t = 3;
+    a = r.Tick(AtSpot(t));
+    Check(a.kind == Action::kInput && a.input.move[1] == 1.0f, "facing it: the step's input");
+    for (int i = 1; i <= 70; ++i) {
+      Sample s = AtSpot(t + i * 0.05);
+      s.pos[2] = float(4.0 * i * 0.05);
+      a = r.Tick(s);
+    }
+    auto res = r.TakeResults();
+    Check(a.kind == Action::kDone, "the course is done after the step");
+    Check(res.size() == 1 && res[0].step == "walk" && res[0].metric == "speed" && res[0].status == "ok" &&
+              Near(res[0].value, 4.0, 0.05),
+          "walk.speed 4 m/s ok");
+  }
+  // The runner: a press every 1.5 s, held 0.2 s; crouch pressed at the start and the end.
+  {
+    Runner r(Parse("at flat\nstep j crouch=1 press=jump/1.5 seconds=3\n"), WakeSpots(), "Wake_Island");
+    Action a = r.Tick(AtSpot(0));
+    Check(a.kind == Action::kInput && (a.input.buttons & kJump) && (a.input.buttons & kCrouch), "t=0: jump and crouch");
+    a = r.Tick(AtSpot(0.5));
+    Check(a.kind == Action::kInput && !(a.input.buttons & (kJump | kCrouch)), "t=0.5: nothing pressed");
+    a = r.Tick(AtSpot(1.55));
+    Check(a.kind == Action::kInput && (a.input.buttons & kJump), "t=1.55: jump again");
+    a = r.Tick(AtSpot(2.9));
+    Check(a.kind == Action::kInput && (a.input.buttons & kCrouch), "the last 0.2 s: crouch again (stand up)");
+  }
+  // The runner: a death mid-step, a rerun, a second death fails.
+  {
+    Runner r(Parse("at flat\nstep s move=0,1 seconds=5 measure=speed\nstep t seconds=1 measure=drift\n"), WakeSpots(),
+             "Wake_Island");
+    Action a = r.Tick(AtSpot(0));
+    a = r.Tick(AtSpot(1));
+    Sample dead{};
+    dead.t = 2;
+    a = r.Tick(dead);
+    auto res = r.TakeResults();
+    Check(res.size() == 1 && res[0].step == "s" && res[0].status == "interrupted", "a death interrupts the step");
+    Check(a.kind == Action::kSpawnAt, "then the pilot is spawned again");
+    a = r.Tick(AtSpot(3));
+    Check(a.kind == Action::kInput && a.input.move[1] == 1.0f, "back at the spot: the step again");
+    dead.t = 4;
+    a = r.Tick(dead);
+    res = r.TakeResults();
+    Check(res.size() == 1 && res[0].step == "s" && res[0].status == "failed", "a second death fails the step");
+    a = r.Tick(dead);
+    Check(a.kind == Action::kSpawnAt, "and the course goes on to the next step (spawn first)");
+  }
+  // The runner: cannot reach the spot (Review Focus 3).
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\nstep b seconds=1\n"), WakeSpots(), "Wake_Island");
+    Sample dead{}, far = AtSpot(0);
+    far.pos[0] = 50;
+    Action a{};
+    double t = 0;
+    for (int death = 0; death < 4; ++death) {
+      far.t = t += 1, a = r.Tick(far);  // alive, walking there
+      dead.t = t += 1, a = r.Tick(dead);
+    }
+    for (int i = 0; i < 3 && a.kind != Action::kDone; ++i) dead.t = t += 1, a = r.Tick(dead);
+    auto res = r.TakeResults();
+    Check(res.size() == 2 && res[0].status == "skipped" && Has(res[0].note, "could not reach") && res[1].status == "skipped",
+          "4 deaths on the way: the spot's steps are skipped");
+  }
+  // The runner: no live samples (Review Focus 4).
+  {
+    Runner r(Parse("at flat\nstep a seconds=2 measure=speed\n"), WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    Action a{};
+    Sample dead{};
+    for (double t = 0.1; t < 40 && a.kind != Action::kDone; t += 0.5) {
+      dead.t = t;
+      a = r.Tick(dead);
+      if (a.kind == Action::kSpawnAt) {
+      }  // the director's spawn never takes
+    }
+    auto res = r.TakeResults();
+    bool failed = false;
+    for (auto& x : res) failed |= x.status == "failed" && Has(x.note, "no samples");
+    Check(failed, "no live samples for seconds + 30: failed, no samples");
+  }
+  // The runner: an expected death is the step's result.
+  {
+    Runner r(Parse("at flat\nstep edge move=0,1 seconds=12 death=expected measure=drift\nstep next seconds=1\n"),
+             WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    Sample dead{};
+    dead.t = 4;
+    Action a = r.Tick(dead);
+    auto res = r.TakeResults();
+    Check(res.size() == 1 && res[0].status == "death" && Near(res[0].value, 4.0, 0.01), "the death at 4 s is the result");
+    Check(a.kind == Action::kSpawnAt, "and the next step goes on");
+  }
+  std::printf("%d checks, %d failed\n", checks, failures);
+  return failures;
+}

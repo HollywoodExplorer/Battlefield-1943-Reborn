@@ -1,0 +1,424 @@
+// The pilot's test courses: parsing, the runner, the metrics (bot_pilot_course.h).
+#include "bot_pilot_course.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <sstream>
+
+namespace bf1943::pilot {
+namespace {
+
+constexpr double kPi = 3.14159265358979;
+constexpr double kMaxGap = 0.5;        // s: a longer hole in the samples is not movement
+constexpr double kNoSamples = 30.0;    // s past a step's own time with no live soldier: the step fails
+constexpr float kAtDistance = 1.5f;    // m: at the spot
+constexpr float kAtHeading = 0.1f;     // rad: facing its heading
+constexpr int kMaxDeathsOnWay = 4;     // deaths before the spot is given up
+constexpr double kSurveyLength = 25.0, kSurveyMin = 20.0, kSurveySpread = 0.2, kSurveySeconds = 15.0;
+constexpr double kPress = 0.2;         // s a press is held
+
+const char* const kMetrics[] = {"speed",      "drift",     "rise",          "air_time",     "yaw_rate",   "pitch_rate",
+                                "pitch_min",  "pitch_max", "time_to_speed", "time_to_stop", "sprint_time"};
+
+double Wrap(double a) { return std::remainder(a, 2 * kPi); }
+double Dist2D(const float a[3], const float b[3]) { return std::hypot(a[0] - b[0], a[2] - b[2]); }
+double Median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v[v.size() / 2];
+}
+
+std::string Trim(const std::string& s) {
+  const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+  return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+bool Number(const std::string& v, float* out) {
+  char* end = nullptr;
+  const double d = std::strtod(v.c_str(), &end);
+  if (v.empty() || *end || !std::isfinite(d)) return false;
+  *out = float(d);
+  return true;
+}
+bool Buttons(const std::string& v, uint16_t* out, std::string* bad) {
+  static const std::pair<const char*, uint16_t> kNames[] = {{"jump", kJump}, {"crouch", kCrouch}, {"sprint", kSprint},
+                                                             {"reload", kReload}, {"fire", kFire}, {"ads", kAds},
+                                                             {"b", kB}};
+  *out = 0;
+  std::stringstream ss(v);
+  for (std::string name; std::getline(ss, name, '+');) {
+    bool found = false;
+    for (const auto& [n, bit] : kNames)
+      if (name == n) *out |= bit, found = true;
+    if (!found) return *bad = name, false;
+  }
+  return true;
+}
+
+// Consecutive samples a usable step apart: (start time, metres across the ground, seconds).
+struct Pair {
+  double t, metres, dt;
+  const Sample *a, *b;
+};
+std::vector<Pair> Pairs(const std::vector<Sample>& s) {
+  std::vector<Pair> out;
+  for (size_t i = 1; i < s.size(); ++i) {
+    const double dt = s[i].t - s[i - 1].t;
+    if (dt > 0 && dt <= kMaxGap) out.push_back({s[i - 1].t, Dist2D(s[i].pos, s[i - 1].pos), dt, &s[i - 1], &s[i]});
+  }
+  return out;
+}
+// The stretches above the lowest height (a jump each): their tops above it and their lengths.
+void Humps(const std::vector<Sample>& s, std::vector<double>* tops, std::vector<double>* times) {
+  if (s.empty()) return;
+  float ground = s[0].pos[1];
+  for (const Sample& x : s) ground = std::min(ground, x.pos[1]);
+  double top = -1, from = 0, last = 0;
+  for (const Sample& x : s) {
+    if (x.pos[1] > ground + 0.02f) {
+      if (top < 0) from = x.t, top = 0;
+      top = std::max(top, double(x.pos[1] - ground)), last = x.t;
+    } else if (top >= 0) {
+      tops->push_back(top), times->push_back(last - from + 0.05);
+      top = -1;
+    }
+  }
+  if (top >= 0) tops->push_back(top), times->push_back(last - from + 0.05);
+}
+double AngleRate(const std::vector<Sample>& s, bool yaw) {
+  std::vector<double> rates;
+  for (const Pair& p : Pairs(s))
+    if (p.t >= s.front().t + 0.5)
+      rates.push_back(std::fabs(yaw ? Wrap(p.b->yaw - p.a->yaw) : double(p.b->pitch - p.a->pitch)) / p.dt);
+  return Median(rates);
+}
+
+}  // namespace
+
+bool ParseCourse(const std::string& text, Course* out, std::string* error) {
+  Course c;
+  std::string spot;
+  std::stringstream lines(text);
+  int n = 0;
+  for (std::string raw; std::getline(lines, raw);) {
+    ++n;
+    const std::string line = Trim(raw.substr(0, raw.find('#')));
+    if (line.empty()) continue;
+    std::stringstream words(line);
+    std::string verb;
+    words >> verb;
+    const auto fail = [&](const std::string& why) {
+      *error = "course line " + std::to_string(n) + ": " + why;
+      return false;
+    };
+    Step st;
+    st.line = n;
+    if (verb == "at") {
+      if (!(words >> st.spot)) return fail("at needs a spot");
+      st.kind = Step::kAt, st.name = "at " + st.spot, spot = st.spot;
+    } else if (verb == "survey") {
+      st.kind = Step::kSurvey, st.name = "survey", st.spot = spot;
+    } else if (verb == "step") {
+      if (!(words >> st.name)) return fail("step needs a name");
+      st.kind = Step::kAct, st.spot = spot;
+      for (std::string w; words >> w;) {
+        const size_t eq = w.find('=');
+        const std::string key = w.substr(0, eq), v = eq == std::string::npos ? "" : w.substr(eq + 1);
+        const auto pair = [&](float* xy) {
+          const size_t c2 = v.find(',');
+          return c2 != std::string::npos && Number(v.substr(0, c2), &xy[0]) && Number(v.substr(c2 + 1), &xy[1]);
+        };
+        std::string bad;
+        if (key == "move" || key == "look") {
+          if (!pair(key == "move" ? st.move : st.look)) return fail("bad numbers in '" + w + "'");
+        } else if (key == "seconds" || key == "release_after") {
+          if (!Number(v, key == "seconds" ? &st.seconds : &st.release_after)) return fail("bad number in '" + w + "'");
+        } else if (key == "hold") {
+          if (!Buttons(v, &st.hold, &bad)) return fail("unknown button '" + bad + "'");
+        } else if (key == "press") {
+          const size_t slash = v.find('/');
+          if (slash == std::string::npos || !Number(v.substr(slash + 1), &st.press_every) || st.press_every <= 0)
+            return fail("press wants <buttons>/<seconds>, not '" + w + "'");
+          if (!Buttons(v.substr(0, slash), &st.press, &bad)) return fail("unknown button '" + bad + "'");
+        } else if (key == "crouch") {
+          st.crouch = v == "1";
+        } else if (key == "death") {
+          if (v != "expected") return fail("death wants 'expected', not '" + v + "'");
+          st.death_expected = true;
+        } else if (key == "measure") {
+          std::stringstream ms(v);
+          for (std::string m; std::getline(ms, m, ',');) {
+            if (std::find_if(std::begin(kMetrics), std::end(kMetrics), [&](const char* k) { return m == k; }) ==
+                std::end(kMetrics))
+              return fail("unknown metric '" + m + "'");
+            st.measure.push_back(m);
+          }
+        } else {
+          return fail("unknown key '" + key + "'");
+        }
+      }
+    } else {
+      return fail("unknown line '" + verb + "'");
+    }
+    c.steps.push_back(st);
+  }
+  *out = std::move(c);
+  return true;
+}
+
+bool ParseSpots(const std::string& text, std::vector<Spot>* out, std::string* error) {
+  std::vector<Spot> spots;
+  std::stringstream lines(text);
+  int n = 0;
+  for (std::string raw; std::getline(lines, raw);) {
+    ++n;
+    const std::string line = Trim(raw.substr(0, raw.find('#')));
+    if (line.empty()) continue;
+    std::stringstream w(line);
+    Spot s;
+    std::string x, y, z, h;
+    if (!(w >> s.map >> s.name >> x >> y >> z >> h) || !Number(x, &s.pos[0]) || !Number(y, &s.pos[1]) ||
+        !Number(z, &s.pos[2]) || !Number(h, &s.heading)) {
+      *error = "spots line " + std::to_string(n) + ": wants <map> <name> <x> <y> <z> <heading>";
+      return false;
+    }
+    spots.push_back(s);
+  }
+  *out = std::move(spots);
+  return true;
+}
+
+const Spot* FindSpot(const std::vector<Spot>& spots, const std::string& map, const std::string& name) {
+  for (const Spot& s : spots)
+    if (s.map == map && s.name == name) return &s;
+  return nullptr;
+}
+
+double GroundSpeed(const std::vector<Sample>& s) {
+  if (s.empty()) return 0;
+  const double from = s.front().t + 1.0;
+  std::vector<double> metres, secs;
+  for (const Pair& p : Pairs(s)) {
+    if (p.t < from) continue;
+    const size_t w = size_t((p.t - from) / 1.0);
+    if (metres.size() <= w) metres.resize(w + 1), secs.resize(w + 1);
+    metres[w] += p.metres, secs[w] += p.dt;
+  }
+  std::vector<double> speeds;
+  for (size_t i = 0; i < metres.size(); ++i)
+    if (secs[i] >= 0.5) speeds.push_back(metres[i] / secs[i]);
+  return Median(speeds);
+}
+double Drift(const std::vector<Sample>& s) { return s.empty() ? 0 : Dist2D(s.front().pos, s.back().pos); }
+double Rise(const std::vector<Sample>& s) {
+  std::vector<double> tops, times;
+  Humps(s, &tops, &times);
+  return Median(tops);
+}
+double AirTime(const std::vector<Sample>& s) {
+  std::vector<double> tops, times;
+  Humps(s, &tops, &times);
+  return Median(times);
+}
+double YawRate(const std::vector<Sample>& s) { return s.empty() ? 0 : AngleRate(s, true); }
+double PitchRate(const std::vector<Sample>& s) { return s.empty() ? 0 : AngleRate(s, false); }
+double PitchMin(const std::vector<Sample>& s) {
+  double m = s.empty() ? 0 : s[0].pitch;
+  for (const Sample& x : s) m = std::min(m, double(x.pitch));
+  return m;
+}
+double PitchMax(const std::vector<Sample>& s) {
+  double m = s.empty() ? 0 : s[0].pitch;
+  for (const Sample& x : s) m = std::max(m, double(x.pitch));
+  return m;
+}
+double TimeToSpeed(const std::vector<Sample>& s, double release) {
+  const auto pairs = Pairs(s);
+  if (pairs.empty()) return 0;
+  const double end = release > 0 ? release : s.back().t;
+  std::vector<double> last;
+  for (const Pair& p : pairs)
+    if (p.t >= end - 1.0 && p.t < end) last.push_back(p.metres / p.dt);
+  const double full = Median(last);
+  for (const Pair& p : pairs)
+    if (p.t < end && p.metres / p.dt >= 0.9 * full) return p.t - s.front().t;
+  return end - s.front().t;
+}
+double TimeToStop(const std::vector<Sample>& s, double release) {
+  for (const Pair& p : Pairs(s))
+    if (p.t >= release && p.metres / p.dt < 0.3) return p.t - release;
+  return s.empty() ? 0 : s.back().t - release;
+}
+double SprintTime(const std::vector<Sample>& s) {
+  double best = 0, run = 0, last_end = -1;
+  for (const Pair& p : Pairs(s)) {
+    const bool fast = p.metres / p.dt > 1.1 * kWalkSpeed;
+    run = fast ? (std::fabs(p.t - last_end) < 1e-6 ? run : 0) + p.dt : 0;
+    last_end = p.t + p.dt;
+    best = std::max(best, run);
+  }
+  return best;
+}
+
+Runner::Runner(Course course, std::vector<Spot> spots, std::string map)
+    : course_(std::move(course)), spots_(std::move(spots)), map_(std::move(map)) {}
+
+std::vector<Result> Runner::TakeResults() {
+  std::vector<Result> out;
+  out.swap(results_);
+  return out;
+}
+bool Runner::Done() const { return index_ >= course_.steps.size(); }
+
+void Runner::Next() {
+  ++index_;
+  phase_ = Phase::kStart, tries_ = 0, since_ = -1, samples_.clear();
+}
+void Runner::Skip(const std::string& note) {
+  const Step& st = course_.steps[index_];
+  if (st.kind == Step::kAct) results_.push_back({st.name, "", 0, "skipped", note});
+}
+bool Runner::Blocked(const Step& st, std::string* note) const {
+  if (!FindSpot(spots_, map_, st.spot)) return *note = "no spot " + st.spot + " on " + map_, true;
+  for (const auto& [spot, why] : blocked_)
+    if (spot == st.spot) return *note = why, true;
+  return false;
+}
+
+// Spawned, walked to the spot and turned to its heading: kInput with nothing to do when there (the caller goes on).
+Action Runner::Position(const Sample& s, const Spot& spot) {
+  Action a;
+  a.step = int(index_), a.spot = spot;
+  if (!s.alive) return a.kind = Action::kSpawnAt, a;
+  if (Dist2D(s.pos, spot.pos) > kAtDistance) return a.kind = Action::kGoto, a;
+  const double err = Wrap(spot.heading - s.yaw);
+  a.kind = Action::kInput;
+  if (std::fabs(err) > kAtHeading) a.input.look[0] = float(err);
+  return a;
+}
+
+void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
+  const double release = st.release_after > 0 ? t0_ + st.release_after : 0;
+  if (st.measure.empty()) results_.push_back({st.name, "done", st.seconds, "ok", ""});
+  for (const std::string& m : st.measure) {
+    const double v = m == "speed"           ? GroundSpeed(samples)
+                     : m == "drift"         ? Drift(samples)
+                     : m == "rise"          ? Rise(samples)
+                     : m == "air_time"      ? AirTime(samples)
+                     : m == "yaw_rate"      ? YawRate(samples)
+                     : m == "pitch_rate"    ? PitchRate(samples)
+                     : m == "pitch_min"     ? PitchMin(samples)
+                     : m == "pitch_max"     ? PitchMax(samples)
+                     : m == "time_to_speed" ? TimeToSpeed(samples, release)
+                     : m == "time_to_stop"  ? TimeToStop(samples, release)
+                                            : SprintTime(samples);
+    results_.push_back({st.name, m, v, "ok", ""});
+  }
+}
+
+Action Runner::Tick(const Sample& s) {
+  const bool died = last_alive_ && !s.alive;
+  last_alive_ = s.alive;
+  while (index_ < course_.steps.size()) {
+    const Step& st = course_.steps[index_];
+    std::string why;
+    if (Blocked(st, &why)) {
+      Skip(why);
+      Next();
+      continue;
+    }
+    const Spot& spot = *FindSpot(spots_, map_, st.spot);
+    if (phase_ == Phase::kStart) {
+      phase_ = st.kind == Step::kAct && !needs_position_ ? Phase::kAct : Phase::kPosition;
+      since_ = s.t, t0_ = s.t, deaths_on_way_ = 0, samples_.clear();
+    }
+    if (phase_ == Phase::kPosition) {
+      if (died && ++deaths_on_way_ >= kMaxDeathsOnWay) {
+        blocked_.push_back({st.spot, "could not reach " + st.spot + " (" + std::to_string(kMaxDeathsOnWay) + " deaths)"});
+        continue;
+      }
+      if (!s.alive && s.t - since_ > st.seconds + kNoSamples) {
+        if (st.kind == Step::kAct) results_.push_back({st.name, "", 0, "failed", "no samples"});
+        else blocked_.push_back({st.spot, "no samples at " + st.spot});
+        Next();
+        continue;
+      }
+      Action a = Position(s, spot);
+      if (a.kind != Action::kInput || a.input.look[0] != 0) return a;
+      needs_position_ = false;
+      if (st.kind == Step::kAt) {
+        Next();
+        continue;
+      }
+      phase_ = st.kind == Step::kSurvey ? Phase::kSurvey : Phase::kAct;
+      t0_ = s.t, samples_.clear();
+    }
+    if (phase_ == Phase::kSurvey) {
+      if (!s.alive) {
+        blocked_.push_back({st.spot, "the survey of " + st.spot + " died"});
+        needs_position_ = true;
+        Next();
+        continue;
+      }
+      samples_.push_back(s);
+      if (Drift(samples_) < kSurveyLength && s.t - t0_ < kSurveySeconds) {
+        Action a;
+        a.kind = Action::kInput, a.step = int(index_), a.input.move[1] = 1.0f;
+        return a;
+      }
+      float lo = samples_[0].pos[1], hi = lo;
+      for (const Sample& x : samples_) lo = std::min(lo, x.pos[1]), hi = std::max(hi, x.pos[1]);
+      const bool flat = hi - lo < kSurveySpread && Drift(samples_) >= kSurveyMin;
+      results_.push_back({"survey", "spread", hi - lo, flat ? "ok" : "failed",
+                          flat ? "" : "covered " + std::to_string(int(Drift(samples_))) + " m"});
+      if (!flat) blocked_.push_back({st.spot, "the survey of " + st.spot + " failed"});
+      needs_position_ = true;
+      Next();
+      continue;
+    }
+    // kAct
+    if (!s.alive) {
+      if (st.death_expected && !samples_.empty()) {
+        results_.push_back({st.name, "death", s.t - t0_, "death", ""});
+        needs_position_ = true;
+        Next();
+        continue;
+      }
+      if (!samples_.empty()) {  // alive in the step until now: a death
+        needs_position_ = true;
+        if (++tries_ >= 2) {
+          results_.push_back({st.name, "", 0, "failed", "died twice"});
+          Next();
+          continue;
+        }
+        results_.push_back({st.name, "", 0, "interrupted", "died at " + std::to_string(s.t - t0_) + " s"});
+        phase_ = Phase::kPosition, since_ = s.t, deaths_on_way_ = 0, samples_.clear();
+        continue;
+      }
+      phase_ = Phase::kPosition;
+      continue;
+    }
+    if (samples_.empty()) t0_ = s.t;
+    samples_.push_back(s);
+    const double t = s.t - t0_;
+    if (t >= st.seconds) {
+      Finish(st, samples_);
+      Next();
+      continue;
+    }
+    Action a;
+    a.kind = Action::kInput, a.step = int(index_);
+    const bool moving = st.release_after <= 0 || t < st.release_after;
+    a.input.move[0] = moving ? st.move[0] : 0, a.input.move[1] = moving ? st.move[1] : 0;
+    if (st.look[0] != 0 || st.look[1] != 0) a.input.raw_look = true, a.input.look[0] = st.look[0], a.input.look[1] = st.look[1];
+    a.input.buttons = st.hold;
+    if (st.press && std::fmod(t, st.press_every) < kPress) a.input.buttons |= st.press;
+    if (st.crouch && (t < kPress || t >= st.seconds - kPress)) a.input.buttons |= kCrouch;
+    return a;
+  }
+  Action done;
+  done.kind = Action::kDone;
+  return done;
+}
+
+}  // namespace bf1943::pilot
