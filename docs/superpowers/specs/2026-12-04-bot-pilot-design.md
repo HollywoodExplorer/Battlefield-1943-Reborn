@@ -22,7 +22,9 @@ network). Bot sims cover the server; only a pilot covers the player's game.
    measured).
 3. The pilot respawns and carries on when it dies, including when a test kills it.
 4. A comprehensive movement catalogue (below), then weapons, swimming, emplacements and vehicles.
-5. Play mode: the bots' brain (`Think`) drives the pilot; anything the bots learn, the pilot gets without separate
+5. **Every test on all three infantry maps: Wake Island, Guadalcanal and Iwo Jima.** Nothing may depend on one map's
+   layout (Guadalcanal has no carrier). Coral Sea (planes only) gets the plane tests in the vehicle phase.
+6. Play mode: the bots' brain (`Think`) drives the pilot; anything the bots learn, the pilot gets without separate
    work.
 
 ## Non-goals
@@ -77,9 +79,19 @@ network). Bot sims cover the server; only a pilot covers the player's game.
 3. **The test director** (server, a new `bot_pilot.cpp` beside `bots.cpp`): reads a course file, runs its steps in
    order, overrides the brain's plan during a step, measures, and logs one result line per step.
 4. **Spawning**: the pilot spawned at a named spawn point (the game's own spawn call, `sub_8236B688(spawn point,
-   player)`, as the bots' spawns use) before a step that needs a place: the carrier, a land flag its team holds, a
-   vehicle seat. Named spots that are not spawn points (the water, an emplacement) are reached by walking from the
-   nearest spawn point.
+   player)`, as the bots' spawns use) before a step that needs a place: a land flag its team holds, a carrier where the
+   map has one, a vehicle seat. Named spots that are not spawn points (a flat stretch, the water, an emplacement) are
+   reached by walking from the nearest spawn point.
+8. **Test spots, per map** (`tools/pilot_courses/spots.txt`): for each of Wake Island, Guadalcanal and Iwo Jima, the
+   places the course uses, each a position, a heading and the spawn point it is reached from:
+   - `flat`: a stretch of level ground (or Wake's carrier deck) at least 25 m long and 10 m wide, with no obstacle;
+   - `water`: open water reachable on foot (a beach, a pier, or the carrier's edge);
+   - `slope`: a known slope, and `drop`: a known drop (land tests);
+   - `range`: open ground with 50 m of clear sight, for weapons and practice targets (often the same as `flat`);
+   - `fixed_gun:<kind>` and vehicle spawns: found from the level, not listed by hand.
+   A course names spots (`at flat`), never coordinates, so one course runs on every map. A survey step checks a spot
+   before it is used (the ground's height under the stretch varies less than 0.2 m; nothing in the way, by the bots'
+   own path checks) and the course fails that spot's steps clearly if a game update or a map change moved it.
 5. **Practice targets**: bots with their thinking off (`Think` skipped, no input written), spawned at a step's spot,
    standing, crouched or strafing on a set pattern; on either team.
 6. **Course files**: plain text, one step a line, in `tools/pilot_courses/` (e.g. `quick.course`, `full.course`).
@@ -113,7 +125,7 @@ Each test: where, what the pilot does, what is measured. "Windows" are the 5 s w
 Speeds are across the ground, from the server's position (authoritative) and the player's view (what the player sees);
 both are recorded. Turn rates come from the view.
 
-### Movement (the carrier's deck, a short stretch; no full-length walks)
+### Movement (each map's `flat` spot: Wake's deck or level ground; a short stretch, no full-length walks)
 
 | Test | Input | Measured |
 |---|---|---|
@@ -134,17 +146,17 @@ both are recorded. Turn rates come from the view.
 | Crouch walk | crouched, forward, back, strafe, diagonals | speed each |
 | Crouch and jump | A while crouched | whether it stands, jumps, or nothing |
 | Crouch sprint | sprint while crouched | whether it stands to sprint; speed |
-| Walk off an edge | walk off the deck into the sea | fall time, landing in water, damage taken |
+| Walk off an edge into water | from the `water` spot's edge (Wake's deck, a pier or a bank) | fall time, landing in water, damage taken |
 
 ### Land (a land flag's spawn point)
 
 | Test | Input | Measured |
 |---|---|---|
-| Walk on flat ground | forward, strafe | speed (against the deck's) |
+| Walk on other ground | forward, strafe on sand, grass, wood or metal where a map has them | speed (against `flat`'s) |
 | Slopes | up and down a known slope | speed each way |
 | Fall from height | walk off a known drop (expected death allowed) | fall speed, damage at landing |
 
-### Water (walk from the carrier's deck, or a beach)
+### Water (each map's `water` spot)
 
 | Test | Input | Measured |
 |---|---|---|
@@ -152,7 +164,7 @@ both are recorded. Turn rates come from the view.
 | Swim sprint | sprint in water | speed (or that it cannot) |
 | Into and out of water | from a beach | time to start swimming, time to stand |
 
-### Weapons (the carrier, practice targets at known ranges)
+### Weapons (each map's `range` spot, practice targets at known ranges)
 
 **Every class of both sides**: the three kits (Infantry, Rifleman, Scout; the game's Support, Assault, Specialist), the
 US's and Japan's (their weapons differ), each run as its own pass: the pilot spawns with that kit (the kit is the
@@ -203,11 +215,11 @@ The vehicles' weapons as the soldiers': every ammunition type expended and reloa
 
 ## Phases
 
-1. Plan v2, the director, course files, results lines, death and respawn handling; the movement catalogue on the
-   carrier; the reference run for movement.
-2. Weapons on the carrier with practice targets: all three classes of both sides, every ammunition type expended and
+1. Plan v2, the director, course files, results lines, death and respawn handling, spawning at a named spawn point,
+   the three maps' `flat` spots; the movement catalogue on all three maps; the reference run for movement.
+2. Weapons at each map's `range` with practice targets: all three classes of both sides, every ammunition type expended and
    reloaded, melee speed and distance (needs the soldier's health and the magazine's count: see Open).
-3. Spawning at land flags; land and water tests.
+3. The `water`, `slope` and `drop` spots; land and water tests on all three maps.
 4. Emplacements and vehicles.
 5. Play mode's `goto <feature>` and reports.
 6. Fighting: the pilot fights as bots do, measured against bots (kills, deaths, time to kill).
@@ -225,6 +237,8 @@ The vehicles' weapons as the soldiers': every ammunition type expended and reloa
 - Each weapon's ammunition: magazine and reserve counts per ammunition type (the kit's weapon list is mapped:
   `bots.cpp` kit weapons, +0x1B8), and whether the game has a knife lunge.
 - The vehicles' and fixed guns' seats with controls, and their weapons' ammunition and heat.
+- The spots themselves: one `flat`, `water`, `slope`, `drop` and `range` on each of Wake Island, Guadalcanal and Iwo
+  Jima, found from the bots' navigation data (the level's walkable cells and their heights) and checked in a run.
 - The list of Reborn adjustments to switch off for the reference run, each with its switch.
 - Whether a server-side position write moves a player's soldier cleanly (the Later teleport).
 
@@ -232,7 +246,7 @@ The vehicles' weapons as the soldiers': every ammunition type expended and reloa
 
 - Teleporting to any spot and mid-air starts (a server-side position write, if it moves the soldier cleanly).
 - Network conditions on courses (optional, the network test plan).
-- Other maps' courses (Guadalcanal, Iwo Jima, Coral Sea's planes).
+- Coral Sea's plane course beyond the vehicle phase's plane tests.
 
 ## Calls made here (not the user's)
 
@@ -240,4 +254,5 @@ The vehicles' weapons as the soldiers': every ammunition type expended and reloa
 - Course files as plain text in `tools/pilot_courses/`; results as JSON lines plus log lines.
 - A step interrupted by a death runs once more, then fails.
 - Tolerances from three reference runs' spread, with a floor per metric kind.
-- Weapons on the carrier (open, flat, near spawns); land and water after spawning at flags works.
+- Test spots are named per map in one file and surveyed before use, so a course is the same on every map.
+- The `flat` spot's minimum size (25 m by 10 m, 0.2 m of height variation) and the survey's checks.
