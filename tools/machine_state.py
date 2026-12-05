@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 
 BUSY_PERCENT = 50  # of one core
-OURS = ("bf1943", "python", "Python")  # the run itself
+OURS = ("bf1943", "python", "Python", "(Python)")  # the run itself
 
 
 def _run(cmd, timeout=15):

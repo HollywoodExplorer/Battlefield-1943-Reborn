@@ -127,6 +127,9 @@ def main():
         settings += f"\nlast_version = {a.version}\n"
     # Test runs are muted (the menu's music and the startup cards ignore the volumes: their own switches too).
     keys = [("frame_rate", a.fps), ("vsync", "off")] if a.fps else []
+    # Nobody at the machine steers the run: its keyboard and mouse are no pad and the pointer is never locked to the
+    # window (the SDK's hid.mnk_*), and the game reads its controller as nothing (BF_TEST_NO_HOST_INPUT, below).
+    keys += [("cvar.mnk_mode", "false"), ("cvar.mnk_mouse", "false")]
     for key, value in keys + [("cvar.audio_mute", "true"), ("cvar.bf_master_volume", "0"), ("cvar.bf_menu_music", "false"),
                        ("bf_startup_cards", "false"), ("news_muted", "1")]:
         line = f"{key} = {value}"
@@ -136,7 +139,7 @@ def main():
     (out / "user" / "bf1943-settings.txt").write_text(settings)
 
     maps = ["wake", "guadalcanal", "iwo", "coral"] if a.maps == "all" else a.maps.split(",")
-    env = dict(os.environ, BF_AUTO_JOIN="1", BF_TEST_HOST=f"{os.environ.get('BF_TEST_HOST_DELAY', '3')},{a.rate},{a.bots}",
+    env = dict(os.environ, BF_AUTO_JOIN="1", BF_TEST_NO_HOST_INPUT="1", BF_TEST_HOST=f"{os.environ.get('BF_TEST_HOST_DELAY', '3')},{a.rate},{a.bots}",
                BF_TEST_MAPS=a.maps, BF_TEST_TIME_LIMIT=str(a.minutes), BF_TEST_TICKETS=str(a.tickets))
     if a.spectate:  # no pilot: the spawn screen's first press only (past Loading complete, no soldier)
         env.update(BF_BOT_SPECTATE=str(a.spectate), BF_SPAWN_PRESSES="a")

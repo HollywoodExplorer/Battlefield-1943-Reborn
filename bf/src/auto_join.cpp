@@ -1282,6 +1282,16 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
     REXLOG_INFO("BF menu driver: real pad {}", connected ? "connected" : "not connected");
   }
   uint8_t* p = base + state;
+#if defined(BF_DEV_TOOLS)
+  // BF_TEST_NO_HOST_INPUT=1 (test runs, tools/pilot_rounds.py): the machine's own controller, and its keyboard and
+  // mouse as a pad, read as nothing, so someone at a test machine cannot steer the run (4 Dec 2026: a mouse moved
+  // on the Mac Studio turned the walk test's soldier). The tests' own presses and sticks below still go in.
+  static const bool no_host_input = [] {
+    const char* v = std::getenv("BF_TEST_NO_HOST_INPUT");
+    return v && *v == '1';
+  }();
+  if (no_host_input) std::memset(p + 4, 0, 12);  // XINPUT_GAMEPAD: buttons, triggers, sticks
+#endif
   static uint16_t last_real = 0;
 #if defined(BF_DEV_TOOLS)
   // BF_REAL_PAD=<s>:<button>[/<hold s>],... (tests): buttons on the real pad's state, from the process start, as if
