@@ -1412,7 +1412,11 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
     // Start in a match: our pause opens (game_menu.cpp, PausePage), in place of the game's, which never opens (the
     // Start is taken from the game's pad). The keyboard's Esc too (game_menu.cpp sees it while our menu is closed).
     const bool esc = bf1943::TakeEscapePress();
-    const bool start = ((buttons & 0x0010) && !(last_real & 0x0010)) || esc;
+    // With LB and RB held, Start and Back are the graphics panel's (f8_panel.cpp: the four together), not the pause's
+    // nor the game's scoreboard.
+    const bool shoulders = (buttons & 0x0300) == 0x0300;
+    if (shoulders) p[5] &= ~0x30;
+    const bool start = (((buttons & 0x0010) && !(last_real & 0x0010)) && !shoulders) || esc;
     bf1943::NotePlayerButtons(uint16_t(buttons & ~last_real));
     last_real = buttons;
     // Only with the soldier in the world (on foot or seated): at BF's loading screen, Loading complete and the
