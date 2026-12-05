@@ -8,6 +8,7 @@
 build: the reference runs (docs/superpowers/specs/2026-12-04-bot-pilot-design.md: the original game at 30 ticks and 30
 frames a second, Reborn's adjustments off: pilot_rounds.py --reference, three runs a map). Per map and step.metric: the
 median of the runs and a tolerance, the runs' spread or a floor for the metric's kind, whichever is larger.
+--leave-out step.metric (repeatable): left out of the reference, so only noted by check.
 check: each result of a run against it, PASS or FAIL; a result the reference lacks is noted, not checked; a step
 that failed or was skipped fails. Exit code: the number of failures. Standard library only.
 """
@@ -40,11 +41,11 @@ def key(r):
     return f"{r['step']}.{r['metric']}" if r.get("metric") else r["step"]
 
 
-def build(runs):
+def build(runs, leave_out=()):
     values = {}
     for rows in runs:
         for r in rows:
-            if r.get("status") in ("ok", "death"):
+            if r.get("status") in ("ok", "death") and key(r) not in leave_out:
                 values.setdefault(r["map"], {}).setdefault(key(r), []).append(r["value"])
     ref = {}
     for m, metrics in values.items():
@@ -87,6 +88,7 @@ def self_test():
     skipped = [{"map": "Wake_Island", "step": "walk", "metric": "", "value": 0, "status": "skipped", "note": "no spot"}]
     assert check(skipped, ref)[0][1] == "FAIL", "a skipped step fails"
     assert check(run(9.0), {})[0][1] == "NOTE", "no reference: noted"
+    assert "walk.speed" not in build([run(4.4)], leave_out={"walk.speed"}).get("Wake_Island", {}), "left out"
     print("pilot_reference self-test: ok")
 
 
@@ -98,13 +100,15 @@ def main():
     b = sub.add_parser("build")
     b.add_argument("runs", nargs="+")
     b.add_argument("-o", "--out", required=True)
+    b.add_argument("--leave-out", action="append", default=[], help="a step.metric the runs measure too noisily")
     c = sub.add_parser("check")
     c.add_argument("results")
     c.add_argument("--reference", default=str(Path(__file__).with_name("pilot_reference.json")))
     a = ap.parse_args()
     if a.cmd == "build":
-        ref = build([load(r) for r in a.runs])
+        ref = build([load(r) for r in a.runs], set(a.leave_out))
         Path(a.out).write_text(json.dumps({"made": time.strftime("%Y-%m-%d %H:%M"), "runs": a.runs,
+                                           "left_out": a.leave_out,
                                            "conditions": "30 ticks and 30 frames a second, Reborn's adjustments off "
                                                          "(tools/pilot_reference_cvars.txt)", "maps": ref}, indent=1))
         for m, metrics in ref.items():
