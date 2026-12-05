@@ -1,341 +1,22 @@
 {
- "made": "2026-12-05 06:50",
+ "made": "2026-12-05 09:51",
  "runs": [
-  "runs/pilot-ref-guadalcanal-1/results.jsonl",
-  "runs/pilot-ref-guadalcanal-2/results.jsonl",
-  "runs/pilot-ref-guadalcanal-3/results.jsonl",
-  "runs/pilot-ref-iwo-1/results.jsonl",
-  "runs/pilot-ref-iwo-2/results.jsonl",
-  "runs/pilot-ref-iwo-3/results.jsonl",
-  "runs/pilot-ref-wake-1/results.jsonl",
-  "runs/pilot-ref-wake-2/results.jsonl",
-  "runs/pilot-ref-wake-3/results.jsonl"
+  "runs/pilot-ref2-guadalcanal-1/results.jsonl",
+  "runs/pilot-ref2-guadalcanal-2/results.jsonl",
+  "runs/pilot-ref2-guadalcanal-3/results.jsonl",
+  "runs/pilot-ref2-iwo-1/results.jsonl",
+  "runs/pilot-ref2-iwo-2/results.jsonl",
+  "runs/pilot-ref2-iwo-3/results.jsonl",
+  "runs/pilot-ref2-wake-1/results.jsonl",
+  "runs/pilot-ref2-wake-2/results.jsonl",
+  "runs/pilot-ref2-wake-3/results.jsonl"
  ],
  "left_out": [
-  "start_stop.time_to_speed",
-  "sprint_turn.speed",
-  "look_up.pitch_rate"
+  "sprint_turn.sprint_time"
  ],
  "conditions": "30 ticks and 30 frames a second, Reborn's adjustments off (tools/pilot_reference_cvars.txt)",
  "maps": {
   "Guadalcanal": {
-   "survey.spread": {
-    "value": 0.0,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "stand.drift": {
-    "value": 0.0,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "walk_forward.speed": {
-    "value": 4.4975,
-    "tol": 0.1493,
-    "runs": 3
-   },
-   "walk_back.speed": {
-    "value": 4.4998,
-    "tol": 0.145,
-    "runs": 3
-   },
-   "walk_left.speed": {
-    "value": 4.5,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "walk_right.speed": {
-    "value": 4.5,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "walk_forward_left.speed": {
-    "value": 4.5001,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "walk_forward_right.speed": {
-    "value": 4.5,
-    "tol": 0.0821,
-    "runs": 3
-   },
-   "walk_back_left.speed": {
-    "value": 4.4996,
-    "tol": 0.0825,
-    "runs": 3
-   },
-   "walk_back_right.speed": {
-    "value": 4.4977,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "half_stick.speed": {
-    "value": 2.2495,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "start_stop.time_to_stop": {
-    "value": 0.1333,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "sprint.speed": {
-    "value": 6.0748,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "sprint.sprint_time": {
-    "value": 3.8,
-    "tol": 0.1334,
-    "runs": 3
-   },
-   "sprint_turn.sprint_time": {
-    "value": 2.6667,
-    "tol": 0.6334,
-    "runs": 3
-   },
-   "turn_left.yaw_rate": {
-    "value": 4.3676,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "turn_right.yaw_rate": {
-    "value": 4.375,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "turn_half.yaw_rate": {
-    "value": 0.2831,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "look_up.pitch_max": {
-    "value": 1.4835,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "look_down.pitch_rate": {
-    "value": 1.8718,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "look_down.pitch_min": {
-    "value": -1.4835,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_stand.rise": {
-    "value": 1.2579,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_stand.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_forward.rise": {
-    "value": 1.2579,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_forward.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_forward.speed": {
-    "value": 4.2248,
-    "tol": 0.1478,
-    "runs": 3
-   },
-   "jump_back.rise": {
-    "value": 1.2579,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_back.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_back.speed": {
-    "value": 4.2247,
-    "tol": 0.1581,
-    "runs": 3
-   },
-   "jump_left.rise": {
-    "value": 1.2579,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_left.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_left.speed": {
-    "value": 4.2247,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_right.rise": {
-    "value": 1.2578,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_right.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_right.speed": {
-    "value": 4.2247,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_forward_left.rise": {
-    "value": 1.2578,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_forward_left.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_forward_left.speed": {
-    "value": 4.2442,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_forward_right.rise": {
-    "value": 1.2507,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_forward_right.air_time": {
-    "value": 0.7167,
-    "tol": 0.0667,
-    "runs": 3
-   },
-   "jump_forward_right.speed": {
-    "value": 4.2247,
-    "tol": 0.12,
-    "runs": 3
-   },
-   "jump_back_left.rise": {
-    "value": 1.2578,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_back_left.air_time": {
-    "value": 0.6833,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_back_left.speed": {
-    "value": 4.2342,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_back_right.rise": {
-    "value": 1.2578,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_back_right.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_back_right.speed": {
-    "value": 4.2247,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_sprint.rise": {
-    "value": 1.6389,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_sprint.speed": {
-    "value": 5.6663,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "jump_sprint.sprint_time": {
-    "value": 3.8,
-    "tol": 0.1,
-    "runs": 3
-   },
-   "jump_cadence.rise": {
-    "value": 1.2507,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "jump_cadence.air_time": {
-    "value": 0.7167,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "crouch_stand.drift": {
-    "value": 0.0,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "crouch_walk_forward.speed": {
-    "value": 1.9998,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "crouch_walk_back.speed": {
-    "value": 2.0004,
-    "tol": 0.0665,
-    "runs": 3
-   },
-   "crouch_walk_left.speed": {
-    "value": 2.0,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "crouch_walk_right.speed": {
-    "value": 1.9996,
-    "tol": 0.0667,
-    "runs": 3
-   },
-   "crouch_walk_forward_left.speed": {
-    "value": 2.0,
-    "tol": 0.0672,
-    "runs": 3
-   },
-   "crouch_walk_forward_right.speed": {
-    "value": 1.9999,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "crouch_walk_back_left.speed": {
-    "value": 1.9999,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "crouch_walk_back_right.speed": {
-    "value": 1.9998,
-    "tol": 0.05,
-    "runs": 3
-   },
-   "crouch_jump.rise": {
-    "value": 1.2506,
-    "tol": 0.03,
-    "runs": 3
-   },
-   "crouch_sprint.speed": {
-    "value": 1.9997,
-    "tol": 0.0671,
-    "runs": 3
-   }
-  },
-  "Iwo_Jima": {
    "survey.spread": {
     "value": 0.0,
     "tol": 0.05,
@@ -352,63 +33,68 @@
     "runs": 3
    },
    "walk_back.speed": {
-    "value": 4.4998,
+    "value": 4.4999,
     "tol": 0.05,
     "runs": 3
    },
    "walk_left.speed": {
-    "value": 4.4974,
+    "value": 4.5001,
     "tol": 0.05,
     "runs": 3
    },
    "walk_right.speed": {
-    "value": 4.5,
-    "tol": 0.05,
+    "value": 4.4996,
+    "tol": 0.0893,
     "runs": 3
    },
    "walk_forward_left.speed": {
     "value": 4.5,
-    "tol": 0.05,
+    "tol": 0.0747,
     "runs": 3
    },
    "walk_forward_right.speed": {
-    "value": 4.4974,
-    "tol": 0.2323,
+    "value": 4.4997,
+    "tol": 0.05,
     "runs": 3
    },
    "walk_back_left.speed": {
     "value": 4.4996,
-    "tol": 0.05,
+    "tol": 0.1501,
     "runs": 3
    },
    "walk_back_right.speed": {
-    "value": 4.5,
-    "tol": 0.05,
+    "value": 4.4997,
+    "tol": 0.1497,
     "runs": 3
    },
    "half_stick.speed": {
-    "value": 2.2499,
+    "value": 2.25,
     "tol": 0.05,
+    "runs": 3
+   },
+   "start_stop.time_to_speed": {
+    "value": 0.6667,
+    "tol": 0.1,
     "runs": 3
    },
    "start_stop.time_to_stop": {
-    "value": 0.1333,
-    "tol": 0.05,
+    "value": 0.2,
+    "tol": 0.0666,
     "runs": 3
    },
    "sprint.speed": {
-    "value": 6.0748,
+    "value": 6.0753,
     "tol": 0.05,
     "runs": 3
    },
    "sprint.sprint_time": {
-    "value": 3.8333,
+    "value": 3.8667,
     "tol": 0.1,
     "runs": 3
    },
-   "sprint_turn.sprint_time": {
-    "value": 3.3333,
-    "tol": 0.4333,
+   "sprint_turn.speed": {
+    "value": 6.0709,
+    "tol": 0.2036,
     "runs": 3
    },
    "turn_left.yaw_rate": {
@@ -423,6 +109,338 @@
    },
    "turn_half.yaw_rate": {
     "value": 0.2831,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "look_up.pitch_rate": {
+    "value": 1.875,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "look_up.pitch_max": {
+    "value": 1.4835,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "look_down.pitch_rate": {
+    "value": 1.8718,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "look_down.pitch_min": {
+    "value": -1.4835,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_stand.rise": {
+    "value": 1.2578,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_stand.air_time": {
+    "value": 0.7167,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_forward.rise": {
+    "value": 1.2507,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_forward.air_time": {
+    "value": 0.75,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_forward.speed": {
+    "value": 4.2255,
+    "tol": 0.138,
+    "runs": 3
+   },
+   "jump_back.rise": {
+    "value": 1.2579,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_back.air_time": {
+    "value": 0.6833,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_back.speed": {
+    "value": 4.2528,
+    "tol": 0.1161,
+    "runs": 3
+   },
+   "jump_left.rise": {
+    "value": 1.2579,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_left.air_time": {
+    "value": 0.7167,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_left.speed": {
+    "value": 4.2247,
+    "tol": 0.1281,
+    "runs": 3
+   },
+   "jump_right.rise": {
+    "value": 1.2579,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_right.air_time": {
+    "value": 0.7167,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_right.speed": {
+    "value": 4.2238,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_forward_left.rise": {
+    "value": 1.2579,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_forward_left.air_time": {
+    "value": 0.7167,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_forward_left.speed": {
+    "value": 4.2542,
+    "tol": 0.1312,
+    "runs": 3
+   },
+   "jump_forward_right.rise": {
+    "value": 1.2578,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_forward_right.air_time": {
+    "value": 0.7167,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_forward_right.speed": {
+    "value": 4.2453,
+    "tol": 0.1322,
+    "runs": 3
+   },
+   "jump_back_left.rise": {
+    "value": 1.2579,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_back_left.air_time": {
+    "value": 0.7167,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_back_left.speed": {
+    "value": 4.2247,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_back_right.rise": {
+    "value": 1.2578,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_back_right.air_time": {
+    "value": 0.7167,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_back_right.speed": {
+    "value": 4.2442,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "jump_sprint.rise": {
+    "value": 1.6389,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_sprint.speed": {
+    "value": 5.6957,
+    "tol": 0.0767,
+    "runs": 3
+   },
+   "jump_sprint.sprint_time": {
+    "value": 3.9,
+    "tol": 0.1,
+    "runs": 3
+   },
+   "jump_cadence.rise": {
+    "value": 1.2578,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "jump_cadence.air_time": {
+    "value": 0.75,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "crouch_stand.drift": {
+    "value": 0.0,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "crouch_walk_forward.speed": {
+    "value": 2.0002,
+    "tol": 0.0666,
+    "runs": 3
+   },
+   "crouch_walk_back.speed": {
+    "value": 2.0003,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "crouch_walk_left.speed": {
+    "value": 2.0,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "crouch_walk_right.speed": {
+    "value": 2.0,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "crouch_walk_forward_left.speed": {
+    "value": 1.9996,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "crouch_walk_forward_right.speed": {
+    "value": 2.0002,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "crouch_walk_back_left.speed": {
+    "value": 2.0004,
+    "tol": 0.0667,
+    "runs": 3
+   },
+   "crouch_walk_back_right.speed": {
+    "value": 2.0,
+    "tol": 0.0673,
+    "runs": 3
+   },
+   "crouch_jump.rise": {
+    "value": 1.2578,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "crouch_sprint.speed": {
+    "value": 2.0003,
+    "tol": 0.05,
+    "runs": 3
+   }
+  },
+  "Iwo_Jima": {
+   "survey.spread": {
+    "value": 0.0,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "stand.drift": {
+    "value": 0.0,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "walk_forward.speed": {
+    "value": 4.5003,
+    "tol": 0.089,
+    "runs": 3
+   },
+   "walk_back.speed": {
+    "value": 4.4996,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "walk_left.speed": {
+    "value": 4.5003,
+    "tol": 0.0824,
+    "runs": 3
+   },
+   "walk_right.speed": {
+    "value": 4.5,
+    "tol": 0.0892,
+    "runs": 3
+   },
+   "walk_forward_left.speed": {
+    "value": 4.5001,
+    "tol": 0.1503,
+    "runs": 3
+   },
+   "walk_forward_right.speed": {
+    "value": 4.4998,
+    "tol": 0.0918,
+    "runs": 3
+   },
+   "walk_back_left.speed": {
+    "value": 4.4998,
+    "tol": 0.0607,
+    "runs": 3
+   },
+   "walk_back_right.speed": {
+    "value": 4.4998,
+    "tol": 0.0849,
+    "runs": 3
+   },
+   "half_stick.speed": {
+    "value": 2.2499,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "start_stop.time_to_speed": {
+    "value": 0.6333,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "start_stop.time_to_stop": {
+    "value": 0.2,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "sprint.speed": {
+    "value": 6.0746,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "sprint.sprint_time": {
+    "value": 3.8,
+    "tol": 0.1,
+    "runs": 3
+   },
+   "sprint_turn.speed": {
+    "value": 6.0694,
+    "tol": 0.2035,
+    "runs": 3
+   },
+   "turn_left.yaw_rate": {
+    "value": 4.3676,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "turn_right.yaw_rate": {
+    "value": 4.375,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "turn_half.yaw_rate": {
+    "value": 0.2831,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "look_up.pitch_rate": {
+    "value": 1.875,
     "tol": 0.03,
     "runs": 3
    },
@@ -452,18 +470,18 @@
     "runs": 3
    },
    "jump_forward.rise": {
-    "value": 1.2579,
+    "value": 1.2506,
     "tol": 0.03,
     "runs": 3
    },
    "jump_forward.air_time": {
     "value": 0.7167,
-    "tol": 0.05,
+    "tol": 0.0667,
     "runs": 3
    },
    "jump_forward.speed": {
-    "value": 4.2248,
-    "tol": 0.05,
+    "value": 4.1131,
+    "tol": 0.1429,
     "runs": 3
    },
    "jump_back.rise": {
@@ -477,8 +495,8 @@
     "runs": 3
    },
    "jump_back.speed": {
-    "value": 4.356,
-    "tol": 0.1331,
+    "value": 4.2454,
+    "tol": 0.05,
     "runs": 3
    },
    "jump_left.rise": {
@@ -492,8 +510,8 @@
     "runs": 3
    },
    "jump_left.speed": {
-    "value": 4.2247,
-    "tol": 0.1492,
+    "value": 4.2243,
+    "tol": 0.05,
     "runs": 3
    },
    "jump_right.rise": {
@@ -502,13 +520,13 @@
     "runs": 3
    },
    "jump_right.air_time": {
-    "value": 0.7167,
+    "value": 0.6833,
     "tol": 0.05,
     "runs": 3
    },
    "jump_right.speed": {
-    "value": 4.2454,
-    "tol": 0.1152,
+    "value": 4.2529,
+    "tol": 0.1119,
     "runs": 3
    },
    "jump_forward_left.rise": {
@@ -522,7 +540,7 @@
     "runs": 3
    },
    "jump_forward_left.speed": {
-    "value": 4.2404,
+    "value": 4.2255,
     "tol": 0.05,
     "runs": 3
    },
@@ -532,13 +550,13 @@
     "runs": 3
    },
    "jump_forward_right.air_time": {
-    "value": 0.7167,
+    "value": 0.6833,
     "tol": 0.05,
     "runs": 3
    },
    "jump_forward_right.speed": {
-    "value": 4.2247,
-    "tol": 0.1407,
+    "value": 4.2508,
+    "tol": 0.05,
     "runs": 3
    },
    "jump_back_left.rise": {
@@ -548,12 +566,12 @@
    },
    "jump_back_left.air_time": {
     "value": 0.7167,
-    "tol": 0.05,
+    "tol": 0.0667,
     "runs": 3
    },
    "jump_back_left.speed": {
-    "value": 4.2397,
-    "tol": 0.05,
+    "value": 4.2217,
+    "tol": 0.2416,
     "runs": 3
    },
    "jump_back_right.rise": {
@@ -567,7 +585,7 @@
     "runs": 3
    },
    "jump_back_right.speed": {
-    "value": 4.2529,
+    "value": 4.2442,
     "tol": 0.05,
     "runs": 3
    },
@@ -577,13 +595,13 @@
     "runs": 3
    },
    "jump_sprint.speed": {
-    "value": 5.7128,
-    "tol": 0.1754,
+    "value": 5.6959,
+    "tol": 0.1041,
     "runs": 3
    },
    "jump_sprint.sprint_time": {
-    "value": 3.8333,
-    "tol": 0.1333,
+    "value": 3.7667,
+    "tol": 0.2,
     "runs": 3
    },
    "jump_cadence.rise": {
@@ -602,42 +620,42 @@
     "runs": 3
    },
    "crouch_walk_forward.speed": {
-    "value": 1.9998,
+    "value": 2.0,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_back.speed": {
-    "value": 1.9998,
-    "tol": 0.05,
+    "value": 2.0004,
+    "tol": 0.067,
     "runs": 3
    },
    "crouch_walk_left.speed": {
-    "value": 2.0001,
+    "value": 2.0,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_right.speed": {
-    "value": 2.0002,
+    "value": 2.0003,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_forward_left.speed": {
-    "value": 2.0002,
+    "value": 2.0,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_forward_right.speed": {
-    "value": 2.0,
-    "tol": 0.0666,
+    "value": 1.9998,
+    "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_back_left.speed": {
-    "value": 2.0002,
+    "value": 1.9998,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_back_right.speed": {
-    "value": 2.0004,
+    "value": 1.9998,
     "tol": 0.05,
     "runs": 3
    },
@@ -647,8 +665,8 @@
     "runs": 3
    },
    "crouch_sprint.speed": {
-    "value": 1.9999,
-    "tol": 0.0639,
+    "value": 2.0001,
+    "tol": 0.05,
     "runs": 3
    }
   },
@@ -664,68 +682,73 @@
     "runs": 3
    },
    "walk_forward.speed": {
-    "value": 4.5007,
-    "tol": 0.0884,
+    "value": 4.5005,
+    "tol": 0.0821,
     "runs": 3
    },
    "walk_back.speed": {
-    "value": 4.4995,
-    "tol": 0.0869,
+    "value": 4.5001,
+    "tol": 0.1465,
     "runs": 3
    },
    "walk_left.speed": {
-    "value": 4.4994,
-    "tol": 0.05,
+    "value": 4.5002,
+    "tol": 0.0886,
     "runs": 3
    },
    "walk_right.speed": {
-    "value": 4.5006,
-    "tol": 0.1494,
-    "runs": 3
-   },
-   "walk_forward_left.speed": {
-    "value": 4.5,
-    "tol": 0.0824,
-    "runs": 3
-   },
-   "walk_forward_right.speed": {
-    "value": 4.5005,
-    "tol": 0.1468,
-    "runs": 3
-   },
-   "walk_back_left.speed": {
-    "value": 4.5746,
-    "tol": 0.1512,
-    "runs": 3
-   },
-   "walk_back_right.speed": {
-    "value": 4.4992,
-    "tol": 0.1535,
-    "runs": 3
-   },
-   "half_stick.speed": {
-    "value": 2.2505,
+    "value": 4.4996,
     "tol": 0.05,
     "runs": 3
    },
+   "walk_forward_left.speed": {
+    "value": 4.5002,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "walk_forward_right.speed": {
+    "value": 4.4997,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "walk_back_left.speed": {
+    "value": 4.5002,
+    "tol": 0.0887,
+    "runs": 3
+   },
+   "walk_back_right.speed": {
+    "value": 4.4999,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "half_stick.speed": {
+    "value": 2.2507,
+    "tol": 0.05,
+    "runs": 3
+   },
+   "start_stop.time_to_speed": {
+    "value": 0.6,
+    "tol": 0.3,
+    "runs": 3
+   },
    "start_stop.time_to_stop": {
-    "value": 0.1333,
+    "value": 0.2,
     "tol": 0.05,
     "runs": 3
    },
    "sprint.speed": {
-    "value": 6.0733,
-    "tol": 0.2041,
+    "value": 6.0757,
+    "tol": 0.05,
     "runs": 3
    },
    "sprint.sprint_time": {
-    "value": 3.8667,
-    "tol": 0.2,
+    "value": 3.8,
+    "tol": 0.1333,
     "runs": 3
    },
-   "sprint_turn.sprint_time": {
-    "value": 2.6,
-    "tol": 0.3,
+   "sprint_turn.speed": {
+    "value": 6.0709,
+    "tol": 0.05,
     "runs": 3
    },
    "turn_left.yaw_rate": {
@@ -740,6 +763,11 @@
    },
    "turn_half.yaw_rate": {
     "value": 0.2831,
+    "tol": 0.03,
+    "runs": 3
+   },
+   "look_up.pitch_rate": {
+    "value": 1.875,
     "tol": 0.03,
     "runs": 3
    },
@@ -764,27 +792,27 @@
     "runs": 3
    },
    "jump_stand.air_time": {
-    "value": 0.75,
+    "value": 0.7167,
     "tol": 0.05,
     "runs": 3
    },
    "jump_forward.rise": {
-    "value": 1.2506,
+    "value": 1.2579,
     "tol": 0.03,
     "runs": 3
    },
    "jump_forward.air_time": {
-    "value": 0.6833,
+    "value": 0.7167,
     "tol": 0.05,
     "runs": 3
    },
    "jump_forward.speed": {
-    "value": 4.2249,
+    "value": 4.2247,
     "tol": 0.05,
     "runs": 3
    },
    "jump_back.rise": {
-    "value": 1.2506,
+    "value": 1.2579,
     "tol": 0.03,
     "runs": 3
    },
@@ -794,8 +822,8 @@
     "runs": 3
    },
    "jump_back.speed": {
-    "value": 4.2247,
-    "tol": 0.1446,
+    "value": 4.2517,
+    "tol": 0.1164,
     "runs": 3
    },
    "jump_left.rise": {
@@ -809,8 +837,8 @@
     "runs": 3
    },
    "jump_left.speed": {
-    "value": 4.253,
-    "tol": 0.05,
+    "value": 4.2245,
+    "tol": 0.1491,
     "runs": 3
    },
    "jump_right.rise": {
@@ -824,7 +852,7 @@
     "runs": 3
    },
    "jump_right.speed": {
-    "value": 4.2239,
+    "value": 4.2257,
     "tol": 0.05,
     "runs": 3
    },
@@ -834,12 +862,12 @@
     "runs": 3
    },
    "jump_forward_left.air_time": {
-    "value": 0.75,
+    "value": 0.7167,
     "tol": 0.05,
     "runs": 3
    },
    "jump_forward_left.speed": {
-    "value": 4.2399,
+    "value": 4.2247,
     "tol": 0.05,
     "runs": 3
    },
@@ -850,11 +878,11 @@
    },
    "jump_forward_right.air_time": {
     "value": 0.7167,
-    "tol": 0.0667,
+    "tol": 0.05,
     "runs": 3
    },
    "jump_forward_right.speed": {
-    "value": 4.2396,
+    "value": 4.2247,
     "tol": 0.05,
     "runs": 3
    },
@@ -869,12 +897,12 @@
     "runs": 3
    },
    "jump_back_left.speed": {
-    "value": 4.2243,
-    "tol": 0.2349,
+    "value": 4.2247,
+    "tol": 0.05,
     "runs": 3
    },
    "jump_back_right.rise": {
-    "value": 1.2506,
+    "value": 1.2579,
     "tol": 0.03,
     "runs": 3
    },
@@ -884,8 +912,8 @@
     "runs": 3
    },
    "jump_back_right.speed": {
-    "value": 4.2248,
-    "tol": 0.1174,
+    "value": 4.2247,
+    "tol": 0.05,
     "runs": 3
    },
    "jump_sprint.rise": {
@@ -894,13 +922,13 @@
     "runs": 3
    },
    "jump_sprint.speed": {
-    "value": 5.6668,
-    "tol": 0.0773,
+    "value": 5.6666,
+    "tol": 0.0528,
     "runs": 3
    },
    "jump_sprint.sprint_time": {
-    "value": 3.7667,
-    "tol": 0.1334,
+    "value": 3.8333,
+    "tol": 0.1,
     "runs": 3
    },
    "jump_cadence.rise": {
@@ -909,7 +937,7 @@
     "runs": 3
    },
    "jump_cadence.air_time": {
-    "value": 0.75,
+    "value": 0.7167,
     "tol": 0.05,
     "runs": 3
    },
@@ -919,42 +947,42 @@
     "runs": 3
    },
    "crouch_walk_forward.speed": {
-    "value": 1.9997,
+    "value": 1.9998,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_back.speed": {
-    "value": 1.9997,
+    "value": 2.0002,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_left.speed": {
-    "value": 2.0003,
-    "tol": 0.0676,
+    "value": 1.9999,
+    "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_right.speed": {
-    "value": 2.0662,
-    "tol": 0.0685,
+    "value": 1.9997,
+    "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_forward_left.speed": {
-    "value": 2.0005,
+    "value": 1.9999,
     "tol": 0.05,
     "runs": 3
    },
    "crouch_walk_forward_right.speed": {
-    "value": 1.9997,
-    "tol": 0.0669,
-    "runs": 3
-   },
-   "crouch_walk_back_left.speed": {
     "value": 2.0001,
     "tol": 0.05,
     "runs": 3
    },
+   "crouch_walk_back_left.speed": {
+    "value": 2.066,
+    "tol": 0.0678,
+    "runs": 3
+   },
    "crouch_walk_back_right.speed": {
-    "value": 2.0004,
+    "value": 2.0007,
     "tol": 0.05,
     "runs": 3
    },
@@ -964,8 +992,8 @@
     "runs": 3
    },
    "crouch_sprint.speed": {
-    "value": 2.0007,
-    "tol": 0.063,
+    "value": 1.9995,
+    "tol": 0.0643,
     "runs": 3
    }
   }
