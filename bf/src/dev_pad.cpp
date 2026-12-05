@@ -16,6 +16,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -42,6 +44,10 @@ namespace bf1943 {
 void GameCommand(const std::string& name, const std::string& args);  // auto_join.cpp: as the game's menu sends it
 void DevScanGuestRanges(const uint8_t* base, const std::function<void(uint64_t, uint64_t)>& fn);  // bots.cpp
 std::vector<std::pair<uint32_t, uint32_t>> PilotMagazines(const uint8_t* base);  // below: each weapon state's count
+std::vector<uint32_t> DevConceptInputs(const uint8_t* base, int c);  // native_input.cpp: the game's bindings
+std::string DevBindingsText(const uint8_t* base);
+int DevDeployScreenKit();                       // flash_mouse.cpp: the kit the deploy screen last told the game
+void FlashCall(const std::string& path);        // auto_join.cpp: a function of the game's menu
 }
 #include <functional>
 #include <fmt/format.h>
@@ -336,16 +342,41 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   // RT fires, LT aims down the sights, the left stick's click sprints. BF_BOT_PILOT_TURN=<gain>[,<yaw sign>,<pitch
   // sign>] tunes the turn (default 2.5,1,1).
   // Plan v2 (bot_pilot_plan.h). Step 0: the brain's plan, as above. A course's step: its buttons and its right stick
-  // as given (raw_look), each button through kPadFor.
+  // as given (raw_look), each action through the game's bindings (kConceptOf).
   using Plan = bf1943::pilot::PilotPlanV2;
-  static constexpr std::pair<uint16_t, uint16_t> kPadFor[] = {
-      {bf1943::pilot::kJump, 0x1000},    // A
-      {bf1943::pilot::kCrouch, 0x0080},  // the right stick's click (a toggle: run try-btn-rs, 4 Dec 2026)
-      {bf1943::pilot::kSprint, 0x0040},  // the left stick's click
-      // X: reload (run pilot-ammo-scan2: the magazine's count went 22 to 30 and 19 to 30 at its presses).
-      {bf1943::pilot::kReload, 0x4000},
-      {bf1943::pilot::kB, 0x2000},       // B: the knife, enter and exit
-  };
+  // A course's action (bot_pilot_course.h Button) to the game's input concept (docs/input-concepts.md; the on-foot
+  // bindings logged in run pilot-kits1: c12 A, c15 RS, c22 LS, c20 X, c7 RT, c11 LT, c16 B, c17 RB, c18 LB, c19 Y). The
+  // pad input pressed is the one the game's bindings give the concept now (native_input.cpp DevConceptInputs): no
+  // button of our own.
+  static constexpr std::pair<uint16_t, int> kConceptOf[] = {
+      {bf1943::pilot::kJump, 12},          {bf1943::pilot::kCrouch, 15},       {bf1943::pilot::kSprint, 22},
+      {bf1943::pilot::kReload, 20},        {bf1943::pilot::kFire, 7},          {bf1943::pilot::kAds, 11},
+      {bf1943::pilot::kMelee, 16},         {bf1943::pilot::kNextWeapon, 17},   {bf1943::pilot::kPreviousWeapon, 18},
+      {bf1943::pilot::kQuickSwitch, 19}};
+  // An input manager number (native_input.cpp PadName's) as the pad's own: an XInput button bit or a trigger. The
+  // d-pad's four (8 to 11) are not told apart yet: an action bound there is logged, not guessed.
+  bool PressInput(rex::hid::PadState& st, uint32_t id) {
+    static constexpr std::pair<uint32_t, uint16_t> kBits[] = {{2, 0x0010}, {3, 0x0020}, {4, 0x8000}, {5, 0x1000},
+                                                              {6, 0x4000}, {7, 0x2000}, {13, 0x0100}, {15, 0x0200},
+                                                              {16, 0x0040}, {17, 0x0080}};
+    if (id == 12) return st.left_trigger = 255, true;
+    if (id == 14) return st.right_trigger = 255, true;
+    for (const auto& [n, bit] : kBits)
+      if (n == id) return st.buttons |= bit, true;
+    return false;
+  }
+  // Presses what the game binds to concept c; false (logged once a concept) when nothing it binds can be pressed.
+  bool PressConcept(rex::hid::PadState& st, int c) {
+    auto* ks = rex::system::kernel_state();
+    const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
+    bool pressed = false;
+    std::string ids;
+    if (base)
+      for (const uint32_t id : DevConceptInputs(base, c)) pressed = PressInput(st, id) || pressed, ids += fmt::format(" {}", id);
+    if (!pressed && unbound_told_.insert(c).second)
+      REXLOG_WARN("BF bot pilot: concept {} has no binding to press (inputs:{})", c, ids.empty() ? " none" : ids);
+    return pressed;
+  }
   void Pilot(rex::hid::PadState& state) {
     static const int port = [] {
       const char* v = std::getenv("BF_BOT_PILOT");
@@ -399,11 +430,24 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       bf1943::GameCommand("suicide", "");
     }
     if (!plan_.alive) {
-      // Dead: the deploy screen. A deploys at its default spawn point; without it the soldier never came back and the
-      // game dropped the idle player ~10 min later (overnight runs of 2 Dec 2026: no round played to its end). A test
-      // course's spots are by its side's spawn, so the same A (bots.cpp CourseTick: the server's own spawn froze it).
-      if (std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 2000 < 200)
-        state.buttons |= 0x1000;
+      // Dead: the deploy screen, by its own script and commands (no button: the pad's are the player's to bind): a
+      // course's class (plan kit 1 to 3: kit 0 to 2), then doSpawn as its Enter battle sends it. Without a
+      // deploy the soldier never came back and the game dropped the idle player ~10 min later (overnight runs of 2 Dec
+      // 2026); the server's own spawn of the player froze it (bots.cpp CourseTick).
+      // The screen's kit is its own: stepped with its script's onKitLeft (its kit index plus one, round the three;
+      // flash_mouse.cpp) until it tells the game the course's class, then deployed.
+      if (now >= deploy_next_) {
+        deploy_next_ = now + std::chrono::milliseconds(700);
+        const int want = plan_.kit ? plan_.kit - 1 : -1, shown = DevDeployScreenKit();
+        if (want >= 0 && shown != want) {
+          bf1943::FlashCall("method:_root.contentMC.loader1|onKitLeft");
+          REXLOG_INFO("BF bot pilot: the deploy screen shows kit {}: one on, for kit {}", shown, want);
+        } else if (now >= spawn_next_) {
+          spawn_next_ = now + std::chrono::seconds(2);
+          bf1943::GameCommand("doSpawn", "");
+          REXLOG_INFO("BF bot pilot: deploy (kit {})", shown);
+        }
+      }
       return;
     }
     if (plan_.request == 1 && now >= request_next_) {  // a course's respawn: the game's own suicide command
@@ -416,17 +460,27 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     state.thumb_rx = stick(plan_.raw_look ? plan_.look_x : plan_.yaw_error * turn_gain_ * yaw_sign_);
     state.thumb_ry = stick(plan_.raw_look ? plan_.look_y : plan_.pitch_error * turn_gain_ * pitch_sign_);
     if (plan_.step) {  // a course's step: its buttons as they are
+      LogMagazine();
+      if (!bindings_logged_) {
+        auto* ks = rex::system::kernel_state();
+        if (const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr) {
+          const std::string text = DevBindingsText(base);
+          if (!text.empty()) {
+            bindings_logged_ = true;
+            REXLOG_INFO("BF bot pilot: the game's bindings:{}", text);
+          }
+        }
+      }
       PilotAmmoScan(plan_.buttons, plan_.step);
-      for (const auto& [bit, pad] : kPadFor)
-        if (plan_.buttons & bit) state.buttons |= pad;
-      if (plan_.buttons & bf1943::pilot::kFire) state.right_trigger = 255;
-      if (plan_.buttons & bf1943::pilot::kAds) state.left_trigger = 255;
+      for (const auto& [bit, c] : kConceptOf)
+        if (plan_.buttons & bit) PressConcept(state, c);
       return;
     }
-    if (plan_.fire && std::fabs(plan_.yaw_error) < 0.12f) state.right_trigger = 255;
-    if (plan_.ads) state.left_trigger = 255;
-    if (plan_.sprint && plan_.forward > 0.5f) state.buttons |= 0x0040;  // the left stick's click
-    if (plan_.b) state.buttons |= 0x2000;
+    // The brain's plan (step 0): the same actions.
+    if (plan_.fire && std::fabs(plan_.yaw_error) < 0.12f) PressConcept(state, 7);
+    if (plan_.ads) PressConcept(state, 11);
+    if (plan_.sprint && plan_.forward > 0.5f) PressConcept(state, 22);
+    if (plan_.b) PressConcept(state, 16);  // B on foot: the knife; in a seat, its own binding of the concept
   }
 #if defined(_WIN32)
   SOCKET pilot_sock_ = INVALID_SOCKET;
@@ -436,7 +490,24 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   bool pilot_open_ = false;
   Plan plan_{};
   bool bad_plan_logged_ = false;
-  std::chrono::steady_clock::time_point request_next_{}, suicide_at_{};
+  std::chrono::steady_clock::time_point request_next_{}, suicide_at_{}, deploy_next_{}, spawn_next_{};
+  std::map<uint32_t, uint32_t> magazines_;
+  bool bindings_logged_ = false;
+  std::set<int> unbound_told_;  // each weapon state's last logged count
+  // Each change of the weapon state's count (the hooked objects': PilotMagazines), with the plan's step and the time:
+  // a shot a line, a reload's refill.
+  void LogMagazine() {
+    auto* ks = rex::system::kernel_state();
+    const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
+    if (!base) return;
+    for (const auto& [obj, count] : PilotMagazines(base)) {
+      const auto it = magazines_.find(obj);
+      if (it != magazines_.end() && it->second == count) continue;
+      REXLOG_INFO("BF pilot magazine: step {} count {} (state {:08X}{})", plan_.step, count, obj,
+                  it == magazines_.end() ? ", new" : "");
+      magazines_[obj] = count;
+    }
+  }
   std::chrono::steady_clock::time_point plan_at_{};
   float turn_gain_ = 2.5f, yaw_sign_ = 1.0f, pitch_sign_ = 1.0f;
 

@@ -12,6 +12,7 @@ namespace bf1943::pilot {
 namespace {
 
 constexpr double kPi = 3.14159265358979;
+constexpr double kKitChange = 30.0;  // s: a life of the asked class by then, else the spot's steps are skipped
 constexpr double kMaxGap = 0.5;        // s: a longer hole in the samples is not movement
 constexpr double kNoSamples = 30.0;    // s past a step's own time with no live soldier: the step fails
 constexpr float kAtDistance = 1.5f;    // m: at the spot
@@ -52,7 +53,9 @@ bool Number(const std::string& v, float* out) {
 bool Buttons(const std::string& v, uint16_t* out, std::string* bad) {
   static const std::pair<const char*, uint16_t> kNames[] = {{"jump", kJump}, {"crouch", kCrouch}, {"sprint", kSprint},
                                                              {"reload", kReload}, {"fire", kFire}, {"ads", kAds},
-                                                             {"b", kB}};
+                                                             {"melee", kMelee}, {"next_weapon", kNextWeapon},
+                                                             {"previous_weapon", kPreviousWeapon},
+                                                             {"quick_switch", kQuickSwitch}};
   *out = 0;
   std::stringstream ss(v);
   for (std::string name; std::getline(ss, name, '+');) {
@@ -100,6 +103,7 @@ void Humps(const std::vector<Sample>& s, std::vector<double>* tops, std::vector<
 bool ParseCourse(const std::string& text, Course* out, std::string* error) {
   Course c;
   std::string spot;
+  int kit = -1;
   std::stringstream lines(text);
   int n = 0;
   for (std::string raw; std::getline(lines, raw);) {
@@ -114,7 +118,13 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
       return false;
     };
     Step st;
-    st.line = n;
+    st.line = n, st.kit = kit;
+    if (verb == "kit") {
+      std::string v;
+      if (!(words >> v) || (v != "0" && v != "1" && v != "2")) return fail("kit wants 0, 1 or 2");
+      kit = v[0] - '0';
+      continue;
+    }
     if (verb == "at") {
       if (!(words >> st.spot)) return fail("at needs a spot");
       st.kind = Step::kAt, st.name = "at " + st.spot, spot = st.spot;
@@ -349,12 +359,18 @@ bool Runner::Blocked(const Step& st, std::string* note) const {
 }
 
 // Spawned, walked to the spot and turned to its heading: kInput with nothing to do when there (the caller goes on).
-Action Runner::Position(const Sample& s, const Spot& spot, double heading) {
+Action Runner::Position(const Sample& s, const Spot& spot, double heading, int kit) {
   Action a;
-  a.step = int(index_), a.spot = spot;
+  a.step = int(index_), a.spot = spot, a.kit = kit;
+  kit_respawn_ = false;
   if (!s.alive) {  // a new life gets a new try at walking straight
-    straight_best_ = 1e9, straight_at_ = s.t, straight_off_ = false;
+    straight_best_ = 1e9, straight_at_ = s.t, straight_off_ = false, deploy_kit_ = kit;
     return a.kind = Action::kSpawnAt, a;
+  }
+  if (kit >= 0 && life_kit_ != kit) {  // another class's life: a new one, deployed with this class
+    if (kit_asked_at_ < 0) kit_asked_at_ = s.t;
+    kit_respawn_ = true;
+    return a.kind = Action::kRespawn, a;
   }
   const double d = Dist2D(s.pos, spot.pos);
   if (d > kAtDistance) {
@@ -395,12 +411,17 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
   float ylo = 1e9f, yhi = -1e9f, wlo = 1e9f, whi = -1e9f;
   for (const Sample& x : samples)
     ylo = std::min(ylo, x.pos[1]), yhi = std::max(yhi, x.pos[1]), wlo = std::min(wlo, x.yaw), whi = std::max(whi, x.yaw);
-  char note[160];
+  char note[320];
   std::snprintf(note, sizeof(note), "%zu samples, height %.2f to %.2f, yaw %.2f to %.2f, from %.1f %.1f %.1f",
                 samples.size(), ylo, yhi, wlo, whi, samples.empty() ? 0.0f : samples[0].pos[0],
                 samples.empty() ? 0.0f : samples[0].pos[1], samples.empty() ? 0.0f : samples[0].pos[2]);
   if (left_at_ >= 0)
     std::snprintf(note + std::strlen(note), sizeof(note) - std::strlen(note), ", left the strip at %.1f s", left_at_);
+  std::string held;  // the weapons in hand, in turn (a switch's result: "held Thompson>M18_US")
+  std::string last;
+  for (const Sample& x : samples)
+    if (!x.held.empty() && x.held != last) held += (held.empty() ? ", held " : ">") + x.held, last = x.held;
+  std::strncat(note, held.c_str(), sizeof(note) - std::strlen(note) - 1);
   if (st.measure.empty()) results_.push_back({st.name, "done", st.seconds, "ok", note});
   for (const std::string& m : st.measure) {
     const double v = m == "speed"           ? GroundSpeed(samples)
@@ -421,6 +442,7 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
 
 Action Runner::Tick(const Sample& s) {
   const bool died = last_alive_ && !s.alive;
+  if (!last_alive_ && s.alive) life_kit_ = deploy_kit_, kit_asked_at_ = -1;  // a new life, deployed as last asked
   last_alive_ = s.alive;
   if (s.alive) alive_at_ = s.t;
   while (index_ < course_.steps.size()) {
@@ -450,9 +472,14 @@ Action Runner::Tick(const Sample& s) {
       }
       const bool moves = st.kind == Step::kAct && (st.move[0] != 0 || st.move[1] != 0);
       const double face = spot.heading + (moves ? kStrafeSign * std::atan2(st.move[0], st.move[1]) : 0.0);
-      Action a = Position(s, spot, face);
+      Action a = Position(s, spot, face, st.kit);
+      if (kit_respawn_ && s.t - kit_asked_at_ > kKitChange) {
+        blocked_.push_back({st.spot, "no life of kit " + std::to_string(st.kit) + " in " +
+                                         std::to_string(int(kKitChange)) + " s"});
+        continue;
+      }
       // A death asked for that never comes (the game ignoring it) must not ask forever: the 5th time, give up.
-      if (a.kind == Action::kRespawn && ++respawns_on_way_ > kMaxDeathsOnWay) {
+      if (a.kind == Action::kRespawn && !kit_respawn_ && ++respawns_on_way_ > kMaxDeathsOnWay) {
         blocked_.push_back({st.spot, "could not reach " + st.spot + " (stuck, " + std::to_string(kMaxDeathsOnWay) +
                                          " new lives asked)"});
         continue;

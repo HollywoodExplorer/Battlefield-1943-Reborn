@@ -8454,6 +8454,7 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
   s.yaw = bot.yaw, s.pitch = bot.pitch;
   if (const auto it = actor_tracks.find(player); soldier && it != actor_tracks.end() && it->second.soldier == soldier)
     s.crouched = it->second.crouched;
+  if (soldier && Readable(soldier, 0x204)) s.held = HeldWeapon(base, soldier);
   static bool was_crouched = false;
   if (s.crouched != was_crouched) {
     was_crouched = s.crouched;
@@ -8465,6 +8466,7 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
   const bool brain = a.kind == bf1943::pilot::Action::kDone || a.kind == bf1943::pilot::Action::kGoto;
   plan->step = uint16_t(brain ? 0 : std::max(1, a.step + 1));
   plan->alive = s.alive ? 1 : 0;
+  plan->kit = uint8_t(a.kit + 1);  // dead: the player's game picks it on the deploy screen
   bot.forced_goal = a.kind == bf1943::pilot::Action::kGoto;
   // A spot only its side's spawns reach (Wake's and Iwo Jima's island: Japan's at the start): that side first.
   const bool placing = a.kind == bf1943::pilot::Action::kGoto || a.kind == bf1943::pilot::Action::kSpawnAt ||
@@ -8490,7 +8492,11 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
       return false;
     case bf1943::pilot::Action::kRespawn:
       plan->request = 1;
-      REXLOG_INFO("BF pilot test: no way to {} from here: a new life near it", a.spot.name);
+      if (static int told = -1; told != a.step) {  // asked each tick until the life ends: told once a step
+        told = a.step;
+        if (a.kit >= 0) REXLOG_INFO("BF pilot test: a new life of kit {} for step {}", a.kit, a.step);
+        else REXLOG_INFO("BF pilot test: no way to {} from here: a new life near it", a.spot.name);
+      }
       return true;
     case bf1943::pilot::Action::kSpawnAt:
       // Dead: the player's game deploys at its side's spawn (dev_pad.cpp presses A). The server's own spawn of the

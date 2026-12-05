@@ -70,7 +70,7 @@ Sample AtSpot(double t) {
 
 int main() {
   // Plan v2, as the server sends it and the player's game reads it.
-  Check(sizeof(PilotPlanV2) == 36, "plan v2 is 36 bytes");
+  Check(sizeof(PilotPlanV2) == 40, "plan v2 is 40 bytes (a kit byte and its padding)");
   Check(PilotPlanV2{}.version == 2, "plan v2 says so");
   // Courses.
   {
@@ -278,6 +278,51 @@ int main() {
     s.t = 19, s.pos[2] = 20;
     a = r.Tick(s);
     Check(a.kind == Action::kInput && a.input.move[1] == 1.0f, "a new life 10 s later: straight again");
+  }
+  // A class for the steps after it (`kit <n>`: the deploy screen's) and the game's weapon actions: every
+  // weapon of every class (the user, 5 Dec 2026).
+  {
+    Course c = Parse("kit 1\nat flat\nstep a press=next_weapon/1 seconds=1\nkit 2\n"
+                     "step b press=previous_weapon+quick_switch+melee/1 seconds=1\n");
+    Check(c.steps.size() == 3 && c.steps[0].kit == 1 && c.steps[1].kit == 1 && c.steps[2].kit == 2,
+          "kit applies to the lines after it");
+    Check(c.steps[1].press == kNextWeapon && c.steps[2].press == (kPreviousWeapon | kQuickSwitch | kMelee),
+          "the weapon actions and melee, by the game's actions (the pad's buttons are the game's bindings')");
+    std::string bad;
+    Check(!ParseCourse("at flat\nstep a press=y/1 seconds=1\n", &c, &bad) && Has(bad, "unknown button 'y'"),
+          "a pad button by name is not an action");
+    Course none = Parse("at flat\nstep a seconds=1\n");
+    Check(none.steps[1].kit == -1, "no kit line: any kit");
+    std::string error;
+    Check(!ParseCourse("kit 3\n", &c, &error) && Has(error, "line 1"), "kit 0 to 2 only");
+  }
+  {
+    Runner r(Parse("kit 1\nat flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Action a = r.Tick(AtSpot(0));
+    Check(a.kind == Action::kRespawn && a.kit == 1, "alive at the spot in a life of no known kit: a new life, kit 1");
+    Sample dead{};
+    dead.t = 1;
+    a = r.Tick(dead);
+    Check(a.kind == Action::kSpawnAt && a.kit == 1, "dead: deploy with kit 1");
+    a = r.Tick(AtSpot(2));
+    Check(a.kind == Action::kInput && a.step == 1, "the new life is kit 1's: the step runs");
+  }
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Check(r.Tick(AtSpot(0)).kind == Action::kInput, "no kit asked: any life will do");
+  }
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    Sample s = AtSpot(0.5);
+    s.held = "Thompson";
+    r.Tick(s);
+    s.t = 0.9, s.held = "M18_US";
+    r.Tick(s);
+    s.t = 1.2;
+    r.Tick(s);
+    auto res = r.TakeResults();
+    Check(!res.empty() && Has(res[0].note, "held Thompson>M18_US"), "a step's note lists the weapons it held");
   }
   // The runner: out of the surveyed strip (25 m along the heading, 5 m either side) a step stops moving (a sprint
   // that turns ran Wake's off the deck in run pilot-move-wake4); its time still runs.

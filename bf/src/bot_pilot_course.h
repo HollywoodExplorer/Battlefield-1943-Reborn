@@ -3,12 +3,14 @@
 // Pure logic: no game and no SDK (bf/tests/bot_pilot_tests.cpp); bot_pilot.cpp drives it from the server's tick.
 //
 // A course, one step a line (# comments):
+//   kit <0-2>       the steps after it run in a life deployed with that class (a new life if this one is another)
 //   at <spot>       a life at its side's spawn (the player deploys), walk to the spot, face its heading
 //   survey          walk 25 m along the heading: the ground's height within 0.2 m and 20 m covered, else the spot's
 //                   steps are skipped
 //   step <name> [move=<strafe>,<forward>] [look=<x>,<y>] [hold=<buttons>] [press=<buttons>/<s>] [seconds=<s>]
 //               [release_after=<s>] [crouch=1] [death=expected] [measure=<metric>,...]
-// Buttons (joined by +): jump crouch sprint reload fire ads b. Metrics: speed drift rise air_time yaw_rate pitch_rate
+// Buttons (joined by +, the game's actions): jump crouch sprint reload fire ads melee next_weapon previous_weapon
+// quick_switch. Metrics: speed drift rise air_time yaw_rate pitch_rate
 // pitch_min pitch_max time_to_speed time_to_stop sprint_time.
 // Spots, one a line: <map> <name> <x> <y> <z> <heading> [<team>] (the map as bots.cpp's MapFileName: Wake_Island,
 // ...; the team whose spawns reach it: on Wake Island and Iwo Jima the US starts on its carrier and landing craft).
@@ -20,7 +22,14 @@
 
 namespace bf1943::pilot {
 
-enum Button : uint16_t { kJump = 1, kCrouch = 2, kSprint = 4, kReload = 8, kFire = 16, kAds = 32, kB = 64 };
+// The game's actions (its input concepts, docs/input-concepts.md): the player's game presses whatever pad input its
+// bindings give each (dev_pad.cpp, native_input.cpp DevConceptInputs), never a button of its own. On foot by default:
+// jump A (12), crouch RS (15), sprint LS (22), reload X (20), fire RT (7), ads LT (11), melee B (16), next_weapon RB (17:
+// the gun and the kit's secondary), previous_weapon LB (18: the grenade or pack), quick_switch Y (19: the tool or blade).
+enum Button : uint16_t {
+  kJump = 1, kCrouch = 2, kSprint = 4, kReload = 8, kFire = 16, kAds = 32, kMelee = 64, kNextWeapon = 128,
+  kPreviousWeapon = 256, kQuickSwitch = 512
+};
 
 struct Step {
   enum Kind { kAt, kSurvey, kAct } kind = kAct;
@@ -30,6 +39,7 @@ struct Step {
   uint16_t hold = 0, press = 0;
   float press_every = 0, seconds = 0, release_after = 0;
   bool crouch = false, death_expected = false;
+  int kit = -1;  // the class its life is deployed with (the course's last `kit` line: the deploy screen's selectKit); -1 any
   std::vector<std::string> measure;
   int line = 0;
 };
@@ -54,6 +64,7 @@ struct Sample {
   float yaw = 0, pitch = 0;
   bool alive = false;
   bool crouched = false;  // its pose as the server tracks the player's presses (bots.cpp ActorTrack)
+  std::string held;       // the weapon in its hands, by the server's name ("Thompson"; empty before a life's first switch)
 };
 // What the pilot is to do this tick. raw_look: look is the right stick as is; else look[0], look[1] are the aim's yaw
 // and pitch errors (radians), which the player's game steers by as it does the brain's.
@@ -69,6 +80,7 @@ struct Action {
   Input input;
   Spot spot;      // kSpawnAt (dead: the player deploys at its side's spawn), kGoto: where
   int step = -1;  // the course's step being run (or positioned for)
+  int kit = -1;   // kSpawnAt, kRespawn: the class to deploy with (-1 any)
 };
 struct Result {
   std::string step, metric;
@@ -89,7 +101,7 @@ class Runner {
   void Next();
   void Skip(const std::string& note);
   bool Blocked(const Step& st, std::string* note) const;
-  Action Position(const Sample& s, const Spot& spot, double heading);
+  Action Position(const Sample& s, const Spot& spot, double heading, int kit);
   void Finish(const Step& st, const std::vector<Sample>& samples);
 
   Course course_;
@@ -106,6 +118,9 @@ class Runner {
   double crouch_at_ = -1e9;  // the last pose press
   double straight_best_ = 1e9, straight_at_ = 0;  // walking straight to a spot: the nearest yet, when 1 m nearer
   bool straight_off_ = false;                      // no nearer that way: the brain's way for this walk
+  int life_kit_ = -1, deploy_kit_ = -1;  // the class this life was deployed with (-1 not known), the one asked at a deploy
+  double kit_asked_at_ = -1;             // this life: when a new life was first asked for its class (-1 not yet)
+  bool kit_respawn_ = false;             // Position's kRespawn is for a class: not a stuck walk's
   double left_at_ = -1;      // the step's time it left the surveyed strip (-1: not yet): later samples aren't measured
   double alive_at_ = -1e9;  // the last live sample's time  // walking to a spot: the nearest yet, and when it got 2 m nearer
   std::vector<Sample> samples_;

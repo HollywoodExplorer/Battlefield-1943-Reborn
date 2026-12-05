@@ -1,0 +1,126 @@
+# Every weapon of every class on both sides (the user, 5 Dec 2026), by the game's actions (the player's game presses
+# what its bindings give each: no button of the course's own): each kit's gun, its secondary (next_weapon), its thrown
+# weapon or pack (previous_weapon), its tool or blade (quick_switch) and the knife (melee). Each step's note names the
+# weapon in hand (the server's); the player's game logs each change of the magazine's count ("BF pilot magazine",
+# dev_pad.cpp). Expected (class-loadouts): rifleman 8, rifle grenade 3, grenades 2; infantry 30, anti-tank 3, grenades
+# 2; scout 5, pistol 7, two charges (placed, then set off). Explosive steps may kill the pilot (death=expected).
+kit 0
+at base_us
+step gun_taps press=fire/0.5 seconds=6
+step gun_hold hold=fire seconds=4
+step rest seconds=1
+step gun_reload press=reload/10 seconds=5
+step to_secondary press=next_weapon/10 seconds=2
+step secondary_taps press=fire/1.5 seconds=9 death=expected
+step rest2 seconds=1
+step secondary_reload press=reload/10 seconds=5
+step to_gun press=next_weapon/10 seconds=2
+step to_thrown_1 press=previous_weapon/10 seconds=1.5
+step throw_1 press=fire/10 seconds=3 death=expected
+step to_thrown_2 press=previous_weapon/10 seconds=1.5
+step throw_2 press=fire/10 seconds=3 death=expected
+step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step throw_3 press=fire/10 seconds=3 death=expected
+step to_tool press=quick_switch/10 seconds=2
+step tool_use press=fire/1 seconds=3
+step knife press=melee/1 seconds=3
+kit 1
+at base_us
+step gun_taps press=fire/0.5 seconds=6
+step gun_hold hold=fire seconds=4
+step rest seconds=1
+step gun_reload press=reload/10 seconds=5
+step to_secondary press=next_weapon/10 seconds=2
+step secondary_taps press=fire/1.5 seconds=9 death=expected
+step rest2 seconds=1
+step secondary_reload press=reload/10 seconds=5
+step to_gun press=next_weapon/10 seconds=2
+step to_thrown_1 press=previous_weapon/10 seconds=1.5
+step throw_1 press=fire/10 seconds=3 death=expected
+step to_thrown_2 press=previous_weapon/10 seconds=1.5
+step throw_2 press=fire/10 seconds=3 death=expected
+step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step throw_3 press=fire/10 seconds=3 death=expected
+step to_tool press=quick_switch/10 seconds=2
+step tool_use press=fire/1 seconds=3
+step knife press=melee/1 seconds=3
+kit 2
+at base_us
+step gun_taps press=fire/0.5 seconds=6
+step gun_hold hold=fire seconds=4
+step rest seconds=1
+step gun_reload press=reload/10 seconds=5
+step to_secondary press=next_weapon/10 seconds=2
+step secondary_taps press=fire/1.5 seconds=9 death=expected
+step rest2 seconds=1
+step secondary_reload press=reload/10 seconds=5
+step to_gun press=next_weapon/10 seconds=2
+step to_thrown_1 press=previous_weapon/10 seconds=1.5
+step throw_1 press=fire/10 seconds=3 death=expected
+step to_thrown_2 press=previous_weapon/10 seconds=1.5
+step throw_2 press=fire/10 seconds=3 death=expected
+step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step throw_3 press=fire/10 seconds=3 death=expected
+step to_tool press=quick_switch/10 seconds=2
+step tool_use press=fire/1 seconds=3
+step knife press=melee/1 seconds=3
+kit 0
+at base_jp
+step gun_taps press=fire/0.5 seconds=6
+step gun_hold hold=fire seconds=4
+step rest seconds=1
+step gun_reload press=reload/10 seconds=5
+step to_secondary press=next_weapon/10 seconds=2
+step secondary_taps press=fire/1.5 seconds=9 death=expected
+step rest2 seconds=1
+step secondary_reload press=reload/10 seconds=5
+step to_gun press=next_weapon/10 seconds=2
+step to_thrown_1 press=previous_weapon/10 seconds=1.5
+step throw_1 press=fire/10 seconds=3 death=expected
+step to_thrown_2 press=previous_weapon/10 seconds=1.5
+step throw_2 press=fire/10 seconds=3 death=expected
+step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step throw_3 press=fire/10 seconds=3 death=expected
+step to_tool press=quick_switch/10 seconds=2
+step tool_use press=fire/1 seconds=3
+step knife press=melee/1 seconds=3
+kit 1
+at base_jp
+step gun_taps press=fire/0.5 seconds=6
+step gun_hold hold=fire seconds=4
+step rest seconds=1
+step gun_reload press=reload/10 seconds=5
+step to_secondary press=next_weapon/10 seconds=2
+step secondary_taps press=fire/1.5 seconds=9 death=expected
+step rest2 seconds=1
+step secondary_reload press=reload/10 seconds=5
+step to_gun press=next_weapon/10 seconds=2
+step to_thrown_1 press=previous_weapon/10 seconds=1.5
+step throw_1 press=fire/10 seconds=3 death=expected
+step to_thrown_2 press=previous_weapon/10 seconds=1.5
+step throw_2 press=fire/10 seconds=3 death=expected
+step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step throw_3 press=fire/10 seconds=3 death=expected
+step to_tool press=quick_switch/10 seconds=2
+step tool_use press=fire/1 seconds=3
+step knife press=melee/1 seconds=3
+kit 2
+at base_jp
+step gun_taps press=fire/0.5 seconds=6
+step gun_hold hold=fire seconds=4
+step rest seconds=1
+step gun_reload press=reload/10 seconds=5
+step to_secondary press=next_weapon/10 seconds=2
+step secondary_taps press=fire/1.5 seconds=9 death=expected
+step rest2 seconds=1
+step secondary_reload press=reload/10 seconds=5
+step to_gun press=next_weapon/10 seconds=2
+step to_thrown_1 press=previous_weapon/10 seconds=1.5
+step throw_1 press=fire/10 seconds=3 death=expected
+step to_thrown_2 press=previous_weapon/10 seconds=1.5
+step throw_2 press=fire/10 seconds=3 death=expected
+step to_thrown_3 press=previous_weapon/10 seconds=1.5
+step throw_3 press=fire/10 seconds=3 death=expected
+step to_tool press=quick_switch/10 seconds=2
+step tool_use press=fire/1 seconds=3
+step knife press=melee/1 seconds=3
