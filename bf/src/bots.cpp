@@ -8454,12 +8454,43 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
                   g.vehicle_spawns.count(e) ? " (a seat)" : "");
     }
   }
+  // Each spot once: the vehicles parked within 30 m of it (not in the navigation mesh the spots come from, but in the
+  // way: Wake's US carrier deck has its planes).
+  static std::set<std::string> spots_seen;
+  auto note_vehicles = [&](const bf1943::pilot::Spot& spot) {
+    if (!spots_seen.insert(spot.map + "/" + spot.name).second) return;
+    std::vector<uint32_t> vs;
+    {
+      std::lock_guard lock(g.mutex);
+      vs.assign(g.vehicles.begin(), g.vehicles.end());
+    }
+    int n = 0;
+    for (uint32_t v : vs) {
+      float p[3] = {};
+      if (!Readable(v, 0x100) || !Position(ctx, base, v, p) || Dist2D(p, spot.pos) > 30.0f) continue;
+      ++n;
+      REXLOG_INFO("BF pilot test: a vehicle near {}: {} at {:.1f} {:.1f} {:.1f}, {:.1f} m off", spot.name,
+                  VehicleName(base, v), p[0], p[1], p[2], Dist2D(p, spot.pos));
+    }
+    if (!n) REXLOG_INFO("BF pilot test: no vehicle within 30 m of {}", spot.name);
+  };
+  static Clock::time_point dead_since{};  // the pilot's last death (one pilot a course)
+  if (soldier) dead_since = Clock::time_point{};
+  else if (dead_since == Clock::time_point{}) dead_since = now;
   bf1943::pilot::Sample s;
   s.t = std::chrono::duration<double>(now.time_since_epoch()).count();
   s.alive = soldier && pos;
   if (pos) std::copy(pos, pos + 3, s.pos);
   s.yaw = bot.yaw, s.pitch = bot.pitch;
+  if (const auto it = actor_tracks.find(player); soldier && it != actor_tracks.end() && it->second.soldier == soldier)
+    s.crouched = it->second.crouched;
+  static bool was_crouched = false;
+  if (s.crouched != was_crouched) {
+    was_crouched = s.crouched;
+    REXLOG_INFO("BF pilot test: the pilot {}", s.crouched ? "crouched" : "stood up");
+  }
   const bf1943::pilot::Action a = bf1943::pilot::CourseTick(s, MapFileName(learn.map));
+  if (a.kind == bf1943::pilot::Action::kGoto || a.kind == bf1943::pilot::Action::kInput) note_vehicles(a.spot);
   // Walking to a spot is the brain's plan (step 0: its B and sprint as a bot's); a step's input is the course's.
   const bool brain = a.kind == bf1943::pilot::Action::kDone || a.kind == bf1943::pilot::Action::kGoto;
   plan->step = uint16_t(brain ? 0 : std::max(1, a.step + 1));
@@ -8492,7 +8523,9 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
       REXLOG_INFO("BF pilot test: no way to {} from here: a new life near it", a.spot.name);
       return true;
     case bf1943::pilot::Action::kSpawnAt:
-      if (!soldier && now >= bot.next_press) {
+      // Not before the player's own death screen has ended (about 4.5 s after a death): a spawn sooner is undone by
+      // it, the player back on the deploy screen while this soldier stands alive (run pilot-move-wake3).
+      if (!soldier && now - dead_since >= std::chrono::seconds(6) && now >= bot.next_press) {
         bot.next_press = now + std::chrono::seconds(2);
         SpawnPilotNear(ctx, base, player, int(Load32(base, player + 48)), a.spot.pos);
       }

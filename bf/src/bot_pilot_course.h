@@ -53,6 +53,7 @@ struct Sample {
   float pos[3]{};
   float yaw = 0, pitch = 0;
   bool alive = false;
+  bool crouched = false;  // its pose as the server tracks the player's presses (bots.cpp ActorTrack)
 };
 // What the pilot is to do this tick. raw_look: look is the right stick as is; else look[0], look[1] are the aim's yaw
 // and pitch errors (radians), which the player's game steers by as it does the brain's.
@@ -101,7 +102,8 @@ class Runner {
   bool needs_position_ = false, last_alive_ = false;
   int tries_ = 0, deaths_on_way_ = 0;
   double since_ = -1, t0_ = 0;
-  double best_ = 1e9, improved_at_ = 0;
+  double best_ = 1e9, best_err_ = 1e9, improved_at_ = 0;  // nearest, best facing, when it last got better
+  double crouch_at_ = -1e9;  // the last pose press
   double alive_at_ = -1e9;  // the last live sample's time  // walking to a spot: the nearest yet, and when it got 2 m nearer
   std::vector<Sample> samples_;
 };
@@ -115,7 +117,7 @@ Action CourseTick(const Sample& s, const std::string& map);
 constexpr double kWalkSpeed = 4.0;  // the Xbox's walk, m/s
 // A step's facing: the spot's heading plus kStrafeSign * atan2(strafe, forward), so its movement runs along the spot
 // (a strafe faces across it). The sign is the game's: which way a yaw turns against the stick's right.
-constexpr double kStrafeSign = 1.0;
+constexpr double kStrafeSign = -1.0;  // measured: facing pi, a left strafe moves -x
 double GroundSpeed(const std::vector<Sample>& s);  // the median of 1 s windows, the first second left out
 double Drift(const std::vector<Sample>& s);        // first to last, across the ground
 double Rise(const std::vector<Sample>& s);         // the median jump's top above the lowest height

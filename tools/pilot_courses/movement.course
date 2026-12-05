@@ -14,7 +14,7 @@ step walk_back_right move=0.707,-0.707 seconds=5 measure=speed
 step half_stick move=0,0.5 seconds=5 measure=speed
 step start_stop move=0,1 seconds=5 release_after=3 measure=time_to_speed,time_to_stop
 step sprint hold=sprint move=0,1 seconds=4 measure=speed,sprint_time
-step sprint_turn hold=sprint move=0,1 look=0.3,0 seconds=4 measure=speed,sprint_time
+step sprint_turn hold=sprint move=0,1 look=0.6,0 seconds=4 measure=speed,sprint_time
 step turn_left look=-1,0 seconds=4 measure=yaw_rate
 step turn_right look=1,0 seconds=4 measure=yaw_rate
 step turn_half look=0.5,0 seconds=4 measure=yaw_rate

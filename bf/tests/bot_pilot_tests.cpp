@@ -130,6 +130,9 @@ int main() {
     Check(Near(YawRate(turn), 2.0, 0.01), "YawRate 2 rad/s across the wrap");
     auto look = Track(0, 2, [](double t, Sample& s) { s.pitch = float(std::min(1.2, 0.8 * t)); });
     Check(Near(PitchMax(look), 1.2, 0.001) && Near(PitchMin(look), 0.0, 0.001), "PitchMin and PitchMax");
+    // Wake run pilot-move-wake5: the pitch reached its limit within 0.5 s, so the rate is over the moving part only.
+    auto quick = Track(0, 3, [](double t, Sample& s) { s.pitch = float(std::min(1.484, 4.0 * t)); });
+    Check(Near(PitchRate(quick), 4.0, 0.05), "PitchRate 4 rad/s, at the limit within 0.4 s");
     auto stop = Track(0, 6, [](double t, Sample& s) {
       s.pos[0] = float(t < 3 ? 4 * t : t < 3.2 ? 12 + 4 * (t - 3) - 10 * (t - 3) * (t - 3) : 12.4);
     });
@@ -138,6 +141,12 @@ int main() {
     Check(Near(TimeToSpeed(start, 0), 0.45, 0.1), "TimeToSpeed about 0.45 s");
     auto sprint = Track(0, 8, [](double t, Sample& s) { s.pos[0] = float(t < 5 ? 6 * t : 30 + 4 * (t - 5)); });
     Check(Near(SprintTime(sprint), 5.0, 0.15), "SprintTime 5 s over the walk");
+    // The server's positions come unevenly (a tick moves 0.1 m, the next 0.3 m): a sprint at 6 m/s still reads whole.
+    auto jitter = Track(0, 4, [](double t, Sample& s) {
+      const int i = int(std::lround(t / 0.05));
+      s.pos[0] = float(6 * t + (i % 2 ? 0.1 : 0.0));
+    });
+    Check(Near(SprintTime(jitter), 4.0, 0.3), "SprintTime over uneven ticks: the whole 4 s");
   }
   // The runner: a missing spot (Review Focus 1).
   {
@@ -185,6 +194,9 @@ int main() {
     Action a = r.Tick(AtSpot(0));
     Check(a.kind == Action::kInput && !a.input.raw_look && Near(a.input.look[0], kStrafeSign * 1.5708, 0.01),
           "strafing right: turn a quarter first");
+    // The game's (Wake run pilot-move-wake3): facing pi, a left strafe moved -x; so a right strafe along a spot
+    // heading -pi/2 (+x) faces pi, a quarter turn to the left (a negative yaw error).
+    Check(Near(a.input.look[0], -1.5708, 0.01), "strafing right faces a quarter left of the spot's heading");
     Sample s = AtSpot(0.5);
     s.yaw = float(kStrafeSign * 1.5708);
     a = r.Tick(s);
@@ -194,6 +206,25 @@ int main() {
     a = r.Tick(away);
     Check(a.kind == Action::kGoto, "the next step walks back to the spot's start");
   }
+  // The runner: out of the surveyed strip (25 m along the heading, 5 m either side) a step stops moving (a sprint
+  // that turns ran Wake's off the deck in run pilot-move-wake4); its time still runs.
+  {
+    Runner r(Parse("at flat\nstep run hold=sprint move=0,1 look=0.6,0 seconds=5\n"), WakeSpots(), "Wake_Island");
+    Action a = r.Tick(AtSpot(0));
+    Sample in = AtSpot(1);
+    in.pos[0] = 1, in.pos[2] = 10;
+    a = r.Tick(in);
+    Check(a.kind == Action::kInput && a.input.move[1] == 1.0f && (a.input.buttons & kSprint), "inside the strip: moving");
+    Sample side = AtSpot(2);
+    side.pos[0] = 6, side.pos[2] = 12;
+    a = r.Tick(side);
+    Check(a.kind == Action::kInput && a.input.move[0] == 0 && a.input.move[1] == 0 && !(a.input.buttons & kSprint),
+          "6 m to the side: standing");
+    Sample far = AtSpot(3);
+    far.pos[2] = 26;
+    a = r.Tick(far);
+    Check(a.kind == Action::kInput && a.input.move[1] == 0, "26 m along: standing");
+  }
   // The runner: a small heading error still turns (a push under the right stick's dead zone never would).
   {
     Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
@@ -202,17 +233,38 @@ int main() {
     Action a = r.Tick(s);
     Check(a.kind == Action::kInput && a.input.look[0] >= 0.3f, "0.14 rad off: turned at least as hard as 0.3 rad");
   }
-  // The runner: a press every 1.5 s, held 0.2 s; crouch pressed at the start and the end.
+  // The runner: a press every 1.5 s, held 0.2 s. The pose by the soldier's (Sample::crouched): crouch pressed while it
+  // differs from the step's, 0.6 s apart (a toggle; walking back to a spot sprints, which stands it up).
   {
-    Runner r(Parse("at flat\nstep j crouch=1 press=jump/1.5 seconds=3\n"), WakeSpots(), "Wake_Island");
+    Runner r(Parse("at flat\nstep j crouch=1 press=jump/1.5 seconds=3\nstep up seconds=1\n"), WakeSpots(),
+             "Wake_Island");
     Action a = r.Tick(AtSpot(0));
     Check(a.kind == Action::kInput && (a.input.buttons & kJump) && (a.input.buttons & kCrouch), "t=0: jump and crouch");
     a = r.Tick(AtSpot(0.5));
     Check(a.kind == Action::kInput && !(a.input.buttons & (kJump | kCrouch)), "t=0.5: nothing pressed");
-    a = r.Tick(AtSpot(1.55));
-    Check(a.kind == Action::kInput && (a.input.buttons & kJump), "t=1.55: jump again");
-    a = r.Tick(AtSpot(2.9));
-    Check(a.kind == Action::kInput && (a.input.buttons & kCrouch), "the last 0.2 s: crouch again (stand up)");
+    a = r.Tick(AtSpot(0.7));
+    Check(a.kind == Action::kInput && (a.input.buttons & kCrouch), "t=0.7, still standing: crouch again");
+    Sample down = AtSpot(1.55);
+    down.crouched = true;
+    a = r.Tick(down);
+    Check(a.kind == Action::kInput && (a.input.buttons & kJump) && !(a.input.buttons & kCrouch),
+          "t=1.55, crouched: jump, no crouch");
+    down.t = 2.9;
+    a = r.Tick(down);
+    Check(a.kind == Action::kInput && !(a.input.buttons & kCrouch), "the step's end, crouched: no press");
+    down.t = 3.05;
+    a = r.Tick(down);
+    down.t = 3.1;
+    a = r.Tick(down);
+    Check(a.kind == Action::kInput && (a.input.buttons & kCrouch), "the next step, crouched: crouch to stand up");
+  }
+  // A sprint stands the soldier up (the game's): a crouched sprint presses crouch at its start only.
+  {
+    Runner r(Parse("at flat\nstep cs crouch=1 hold=sprint move=0,1 seconds=3\n"), WakeSpots(), "Wake_Island");
+    Action a = r.Tick(AtSpot(0));
+    Check(a.kind == Action::kInput && (a.input.buttons & kCrouch), "crouched sprint: crouch at its start");
+    a = r.Tick(AtSpot(1.0));
+    Check(a.kind == Action::kInput && !(a.input.buttons & kCrouch), "crouched sprint, standing at 1 s: no press");
   }
   // The runner: a death mid-step, a rerun, a second death fails.
   {
@@ -268,6 +320,19 @@ int main() {
     dead.t = 31;
     a = r.Tick(dead);
     Check(a.kind == Action::kSpawnAt, "then spawned near the spot");
+  }
+  // The runner: at the spot but the turn to its heading never comes (run pilot-move-wake2: 5 minutes, then the game's
+  // idle kick): a respawn too.
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Sample s = AtSpot(0);
+    s.yaw = -1.32f;
+    int respawns = 0;
+    for (double t = 0; t < 30; t += 0.5) {
+      s.t = t;
+      respawns += r.Tick(s).kind == Action::kRespawn;
+    }
+    Check(respawns == 1, "no turn for 20 s: one respawn asked");
   }
   // The runner: no live samples (Review Focus 4).
   {

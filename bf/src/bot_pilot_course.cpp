@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 
@@ -15,7 +16,9 @@ constexpr double kNoSamples = 30.0;    // s past a step's own time with no live 
 constexpr float kAtDistance = 1.5f;    // m: at the spot
 constexpr float kAtHeading = 0.1f;     // rad: facing its heading
 constexpr int kMaxDeathsOnWay = 4;     // deaths before the spot is given up
+constexpr double kSurveyWidth = 10.0;  // find_spots.py's rectangle
 constexpr double kSurveyLength = 25.0, kSurveyMin = 20.0, kSurveySpread = 0.2, kSurveySeconds = 15.0;
+constexpr double kPoseWait = 0.6;      // s between pose presses
 constexpr double kPress = 0.2;         // s a press is held
 constexpr double kNoProgress = 20.0;   // s without getting 2 m nearer a spot: a respawn
 
@@ -88,9 +91,11 @@ void Humps(const std::vector<Sample>& s, std::vector<double>* tops, std::vector<
 }
 double AngleRate(const std::vector<Sample>& s, bool yaw) {
   std::vector<double> rates;
-  for (const Pair& p : Pairs(s))
-    if (p.t >= s.front().t + 0.5)
-      rates.push_back(std::fabs(yaw ? Wrap(p.b->yaw - p.a->yaw) : double(p.b->pitch - p.a->pitch)) / p.dt);
+  // Yaw: the first 0.5 s (its ramp) left out. Pitch reaches its limit within that, so its moving pairs only.
+  for (const Pair& p : Pairs(s)) {
+    const double d = std::fabs(yaw ? Wrap(p.b->yaw - p.a->yaw) : double(p.b->pitch - p.a->pitch));
+    if (yaw ? p.t >= s.front().t + 0.5 : d > 1e-4) rates.push_back(d / p.dt);
+  }
   return Median(rates);
 }
 
@@ -253,13 +258,15 @@ double TimeToStop(const std::vector<Sample>& s, double release) {
     if (p.t >= release && p.metres / p.dt < 0.3) return p.t - release;
   return s.empty() ? 0 : s.back().t - release;
 }
+// A stretch goes on through dips under 0.25 s: the server's positions come unevenly (a tick moves 0.1 m, the next
+// 0.3 m), and single ticks of a 6 m/s sprint read under the threshold (run pilot-seq: 0.57 s of a 4 s sprint).
 double SprintTime(const std::vector<Sample>& s) {
-  double best = 0, run = 0, last_end = -1;
+  double best = 0, start = 0, last_fast = -1e9;
   for (const Pair& p : Pairs(s)) {
-    const bool fast = p.metres / p.dt > 1.1 * kWalkSpeed;
-    run = fast ? (std::fabs(p.t - last_end) < 1e-6 ? run : 0) + p.dt : 0;
-    last_end = p.t + p.dt;
-    best = std::max(best, run);
+    if (p.metres / p.dt <= 1.1 * kWalkSpeed) continue;
+    if (p.t - last_fast >= 0.25) start = p.t;
+    last_fast = p.t + p.dt;
+    best = std::max(best, last_fast - start);
   }
   return best;
 }
@@ -304,6 +311,14 @@ Action Runner::Position(const Sample& s, const Spot& spot, double heading) {
     return a.kind = Action::kGoto, a;
   }
   const double err = Wrap(heading - s.yaw);
+  // A turn that never comes counts as no way there too (run pilot-move-wake2: at the spot, not turning, 5 minutes).
+  if (std::fabs(err) > kAtHeading) {
+    if (std::fabs(err) < best_err_ - 0.1) best_err_ = std::fabs(err), improved_at_ = s.t;
+    if (s.t - improved_at_ > kNoProgress) {
+      improved_at_ = s.t, best_err_ = 1e9;
+      return a.kind = Action::kRespawn, a;
+    }
+  }
   a.kind = Action::kInput;
   // At least as hard as 0.3 rad off: a smaller error times the player's turn gain (2.5) stays in the right stick's
   // dead zone, and the turn never ends (run pilot-smoke-wake: 0.14 rad off for good).
@@ -313,7 +328,16 @@ Action Runner::Position(const Sample& s, const Spot& spot, double heading) {
 
 void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
   const double release = st.release_after > 0 ? t0_ + st.release_after : 0;
-  if (st.measure.empty()) results_.push_back({st.name, "done", st.seconds, "ok", ""});
+  // What the step saw, in each result's note: a value of 0 from a soldier that never moved reads differently from one
+  // that moved and measured 0.
+  float ylo = 1e9f, yhi = -1e9f, wlo = 1e9f, whi = -1e9f;
+  for (const Sample& x : samples)
+    ylo = std::min(ylo, x.pos[1]), yhi = std::max(yhi, x.pos[1]), wlo = std::min(wlo, x.yaw), whi = std::max(whi, x.yaw);
+  char note[160];
+  std::snprintf(note, sizeof(note), "%zu samples, height %.2f to %.2f, yaw %.2f to %.2f, from %.1f %.1f %.1f",
+                samples.size(), ylo, yhi, wlo, whi, samples.empty() ? 0.0f : samples[0].pos[0],
+                samples.empty() ? 0.0f : samples[0].pos[1], samples.empty() ? 0.0f : samples[0].pos[2]);
+  if (st.measure.empty()) results_.push_back({st.name, "done", st.seconds, "ok", note});
   for (const std::string& m : st.measure) {
     const double v = m == "speed"           ? GroundSpeed(samples)
                      : m == "drift"         ? Drift(samples)
@@ -326,7 +350,7 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
                      : m == "time_to_speed" ? TimeToSpeed(samples, release)
                      : m == "time_to_stop"  ? TimeToStop(samples, release)
                                             : SprintTime(samples);
-    results_.push_back({st.name, m, v, "ok", ""});
+    results_.push_back({st.name, m, v, "ok", note});
   }
 }
 
@@ -346,7 +370,7 @@ Action Runner::Tick(const Sample& s) {
     if (phase_ == Phase::kStart) {
       phase_ = Phase::kPosition;  // every step starts at its spot's start, facing the way it moves
       since_ = s.t, t0_ = s.t, deaths_on_way_ = 0, samples_.clear();
-      best_ = 1e9, improved_at_ = s.t;
+      best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t;
     }
     if (phase_ == Phase::kPosition) {
       if (died && ++deaths_on_way_ >= kMaxDeathsOnWay) {
@@ -411,7 +435,7 @@ Action Runner::Tick(const Sample& s) {
         }
         results_.push_back({st.name, "", 0, "interrupted", "died at " + std::to_string(s.t - t0_) + " s"});
         phase_ = Phase::kPosition, since_ = s.t, deaths_on_way_ = 0, samples_.clear();
-        best_ = 1e9, improved_at_ = s.t;
+        best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t;
         continue;
       }
       phase_ = Phase::kPosition;
@@ -427,12 +451,24 @@ Action Runner::Tick(const Sample& s) {
     }
     Action a;
     a.kind = Action::kInput, a.step = int(index_);
-    const bool moving = st.release_after <= 0 || t < st.release_after;
+    bool moving = st.release_after <= 0 || t < st.release_after;
+    if (const Spot* spot = FindSpot(spots_, map_, st.spot)) {  // only the surveyed strip is known to be flat ground
+      const double h = spot->heading, dx = s.pos[0] - spot->pos[0], dz = s.pos[2] - spot->pos[2];
+      const double along = -std::sin(h) * dx + std::cos(h) * dz, side = std::cos(h) * dx + std::sin(h) * dz;
+      if (along > kSurveyLength || std::fabs(side) > kSurveyWidth / 2) moving = false;
+    }
     a.input.move[0] = moving ? st.move[0] : 0, a.input.move[1] = moving ? st.move[1] : 0;
     if (st.look[0] != 0 || st.look[1] != 0) a.input.raw_look = true, a.input.look[0] = st.look[0], a.input.look[1] = st.look[1];
-    a.input.buttons = st.hold;
+    a.input.buttons = moving ? st.hold : uint16_t(st.hold & ~kSprint);
     if (st.press && std::fmod(t, st.press_every) < kPress) a.input.buttons |= st.press;
-    if (st.crouch && (t < kPress || t >= st.seconds - kPress)) a.input.buttons |= kCrouch;
+    // The pose is a toggle: pressed while the soldier's differs from the step's, 0.6 s apart for the game to show it.
+    // A sprint stands the soldier up, so a crouched sprint's press is at its start only.
+    if (s.t - crouch_at_ < kPress) {
+      a.input.buttons |= kCrouch;
+    } else if (s.crouched != st.crouch && s.t - crouch_at_ >= kPoseWait && (!(st.hold & kSprint) || t < kPress)) {
+      crouch_at_ = s.t;
+      a.input.buttons |= kCrouch;
+    }
     return a;
   }
   Action done;
