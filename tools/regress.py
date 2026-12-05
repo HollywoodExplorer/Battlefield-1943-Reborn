@@ -7,6 +7,9 @@
 What runs (sims first, several at once; then the pilot rounds and the benchmark one at a time, nothing else running):
   sim-*     sim_rounds.py at --speed max: every round ends, no crash or hang, the server keeps its tick rate
   speed-*   one seed at 2x and 4x, compared by trace_diff.py (reported, not checked: see docs/BOT-TRACE.md)
+            The sims' rate probes (BF_DEV_RATE_PROBE: a soldier's time to full speed, a jump, a boat's acceleration and
+            turn) against the 30 Hz sim: rates.txt (tools/rate_compare.py; reported, not checked: one 3 min seed is
+            noisy, compare several seeds before calling a finding)
   walk-*    pilot_rounds.py --walk at a tick rate x client frame rate: 4.00 m/s whatever the combination, no rubber
             banding, the client's ticks a second at the tick rate
   turn-*    the same with the right stick: every combination turns at the same rate as the first
@@ -42,8 +45,8 @@ def cases(profile):
     sims = [(30, "wake"), (60, "wake"), (100, "wake")] + ([(75, "iwo"), (120, "guadalcanal")] if profile == "full" else [])
     walks = [(30, "30"), (100, "30"), (60, "unlimited")] + ([(60, "60"), (75, "90"), (120, "unlimited")] if profile == "full" else [])
     turns = [(30, "30"), (100, "unlimited")] + ([(60, "30"), (120, "60")] if profile == "full" else [])
-    out = [(f"sim-{r}-{m}", "sim", ["--rate", str(r), "--maps", m, "--minutes", "3", "--speed", "max", "--seed", "1"], {})
-           for r, m in sims]
+    out = [(f"sim-{r}-{m}", "sim", ["--rate", str(r), "--maps", m, "--minutes", "3", "--speed", "max", "--seed", "1"],
+            {"BF_DEV_RATE_PROBE": "1"}) for r, m in sims]
     out += [(f"speed-{s}x", "speed", ["--rate", "60", "--maps", "wake", "--minutes", "2", "--speed", s, "--seed", "3"],
              {"BF_DEV_SETTINGS": "Game.XenonJobThread2Enable=00"}) for s in ("2", "4")]
     out += [(f"walk-{r}-{f}", "walk", ["--rate", str(r), "--fps", f, "--walk", "20", "--maps", "wake", "--minutes", "1",
@@ -78,7 +81,8 @@ def run_case(a, name, kind, opts, env, port):
     txt = out / f"{name}.txt"
     common = ["--build", a.build, "--game", a.game]
     if kind in ("sim", "speed"):
-        cmd = [PY, str(TOOLS / "sim_rounds.py")] + common + opts + ["--port", str(port), "--trace", "5",
+        # The rate sims' snaps 0.5 s apart: rate_compare.py's walking and driving speeds are measured between them.
+        cmd = [PY, str(TOOLS / "sim_rounds.py")] + common + opts + ["--port", str(port), "--trace", "0.5" if kind == "sim" else "5",
                                                                      "--out", str(out / name)]
     elif kind == "bench":
         cmd = [PY, str(TOOLS / "bench" / "bench.py"), "run", "--build", a.build, "--game", a.game, "--settings", a.settings,
@@ -209,6 +213,12 @@ def main():
     for r in turns:
         if r.get("turn_rad_s") is None or not ref or abs(r["turn_rad_s"] / ref - 1) > 0.05:
             r["fails"].append(f"turn {r.get('turn_rad_s')} rad/s vs {ref}")
+    rate_sims = [r for r in results if r["kind"] == "sim" and (out / r["name"] / "server.log").exists()]
+    if len(rate_sims) > 1:
+        runs = [f"{out / r['name']}:{r['name'].split('-')[1]}" for r in rate_sims]
+        d = subprocess.run([PY, str(TOOLS / "rate_compare.py")] + runs, capture_output=True, text=True).stdout
+        (out / "rates.txt").write_text(d)
+        print(f"rate probes against 30 Hz: {out / 'rates.txt'}", flush=True)
     if {"speed-2x", "speed-4x"} <= {r["name"] for r in results}:
         d = subprocess.run([PY, str(TOOLS / "trace_diff.py"), str(out / "speed-2x/user/bot_trace.jsonl"),
                             str(out / "speed-4x/user/bot_trace.jsonl")], capture_output=True, text=True).stdout
