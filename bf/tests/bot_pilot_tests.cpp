@@ -128,6 +128,11 @@ int main() {
     Check(Near(AirTime(jumps), 0.6, 0.12), "AirTime about 0.6 s");
     auto turn = Track(0, 4, [](double t, Sample& s) { s.yaw = float(std::remainder(2.5 + 2.0 * t, 2 * 3.14159265)); });
     Check(Near(YawRate(turn), 2.0, 0.01), "YawRate 2 rad/s across the wrap");
+    // Runs pilot-rate60/100-*: at 60 and 100 ticks most samples repeat the last yaw (a per-tick median read 0).
+    auto steppy = Track(0, 4, [](double t, Sample& s) {
+      s.yaw = float(std::remainder(4.0 * std::floor(t / 0.1 + 1e-9) * 0.1, 2 * 3.14159265));
+    });
+    Check(Near(YawRate(steppy), 4.0, 0.15), "YawRate 4 rad/s when the yaw moves every other sample");
     auto look = Track(0, 2, [](double t, Sample& s) { s.pitch = float(std::min(1.2, 0.8 * t)); });
     Check(Near(PitchMax(look), 1.2, 0.001) && Near(PitchMin(look), 0.0, 0.001), "PitchMin and PitchMax");
     // Wake run pilot-move-wake5: the pitch reached its limit within 0.5 s, so the rate is over the moving part only.
@@ -149,6 +154,22 @@ int main() {
       s.pos[0] = float(t > 0.04 && t < 0.06 ? 0.4 : t < 0.5 ? 4 * t * t : 1.0 + 4 * (t - 0.5));
     });
     Check(Near(TimeToSpeed(spike_start, 0), 0.45, 0.1), "TimeToSpeed about 0.45 s through a long tick");
+    // Reference runs pilot-ref-*: the aim moved every other tick (3.75 rad/s read for 1.875), and a 4.5 m/s walk's
+    // ticks alternated short and long, so its time to speed read up to the step's end (3.0 s for under 0.6 s).
+    auto halting = Track(0, 3, [](double t, Sample& s) {
+      s.pitch = float(std::min(1.484, 1.875 * std::floor(t / 0.1 + 1e-9) * 0.1));
+    });
+    Check(Near(PitchRate(halting), 1.875, 0.1), "PitchRate 1.875 rad/s when the aim moves every other tick");
+    auto uneven_start = Track(0, 3, [](double t, Sample& s) {
+      const int i = int(std::lround(t / 0.05));
+      s.pos[0] = float((t < 0.5 ? 4.5 * t * t : 1.125 + 4.5 * (t - 0.5)) + (i % 2 ? 0.075 : 0.0));
+    });
+    Check(Near(TimeToSpeed(uneven_start, 0), 0.45, 0.15), "TimeToSpeed about 0.45 s through uneven ticks");
+    auto uneven_stop = Track(0, 6, [](double t, Sample& s) {
+      const int i = int(std::lround(t / 0.05));
+      s.pos[0] = float((t < 3 ? 4.5 * t : 13.5) + (t < 3 && i % 2 ? 0.075 : 0.0));
+    });
+    Check(Near(TimeToStop(uneven_stop, 3.0), 0.0, 0.1), "TimeToStop at once through uneven ticks");
     auto frozen = Track(0, 5, [](double, Sample& s) { s.pos[0] = 3; });
     Check(std::isnan(TimeToSpeed(frozen, 0)) && std::isnan(TimeToStop(frozen, 3.0)),
           "a soldier that never moved: no start or stop time");
@@ -237,6 +258,23 @@ int main() {
     far.pos[2] = 26;
     a = r.Tick(far);
     Check(a.kind == Action::kInput && a.input.move[1] == 0, "26 m along: standing");
+  }
+  // The runner: a step's samples end where it left the strip (sprint_turn's speed read 2.5 to 6.07 m/s in the reference
+  // runs, by how long it stood at the edge).
+  {
+    Runner r(Parse("at flat\nstep run move=0,1 seconds=6 measure=speed\n"), WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    for (double t = 0.05; t < 6.2; t += 0.05) {
+      Sample s = AtSpot(t);
+      s.pos[2] = float(t < 2.5 ? 6 * t : 15), s.pos[0] = float(t < 2.5 ? 0 : 6);
+      r.Tick(s);
+    }
+    double speed = -1;
+    std::string note;
+    for (const Result& res : r.TakeResults())
+      if (res.step == "run" && res.metric == "speed") speed = res.value, note = res.note;
+    Check(Near(speed, 6.0, 0.1), "out of the strip: the speed is the moving part's");
+    Check(note.find("left the strip") != std::string::npos, "out of the strip: noted");
   }
   // The runner: a small heading error still turns (a push under the right stick's dead zone never would).
   {

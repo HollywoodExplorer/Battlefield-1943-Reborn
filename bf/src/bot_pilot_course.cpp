@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -88,15 +89,6 @@ void Humps(const std::vector<Sample>& s, std::vector<double>* tops, std::vector<
     }
   }
   if (top >= 0) tops->push_back(top), times->push_back(last - from + 0.05);
-}
-double AngleRate(const std::vector<Sample>& s, bool yaw) {
-  std::vector<double> rates;
-  // Yaw: the first 0.5 s (its ramp) left out. Pitch reaches its limit within that, so its moving pairs only.
-  for (const Pair& p : Pairs(s)) {
-    const double d = std::fabs(yaw ? Wrap(p.b->yaw - p.a->yaw) : double(p.b->pitch - p.a->pitch));
-    if (yaw ? p.t >= s.front().t + 0.5 : d > 1e-4) rates.push_back(d / p.dt);
-  }
-  return Median(rates);
 }
 
 }  // namespace
@@ -229,8 +221,6 @@ double AirTime(const std::vector<Sample>& s) {
   Humps(s, &tops, &times);
   return Median(times);
 }
-double YawRate(const std::vector<Sample>& s) { return s.empty() ? 0 : AngleRate(s, true); }
-double PitchRate(const std::vector<Sample>& s) { return s.empty() ? 0 : AngleRate(s, false); }
 double PitchMin(const std::vector<Sample>& s) {
   double m = s.empty() ? 0 : s[0].pitch;
   for (const Sample& x : s) m = std::min(m, double(x.pitch));
@@ -242,42 +232,80 @@ double PitchMax(const std::vector<Sample>& s) {
   return m;
 }
 namespace {
-// Speeds and their timing over uneven server positions (a tick moves 0.1 m, the next 0.3 m): a condition counts from
-// the first pair where it holds for 0.2 s (every pair starting in that time), not from one pair.
-constexpr double kHold = 0.2;
+constexpr double kHold = 0.2;  // s: a span of uneven server ticks (a tick moves 0.1 m, the next 0.3 m); updates up to 0.1 s apart
+// Rates over spans of at least kHold, from each sample to the first one kHold or more later (none across a gap over
+// kMaxGap), timed at the span's middle: a short tick and the long or stale one after it average out (reference runs
+// pilot-ref-*: per tick, a walk's time to speed read up to 3 s for under 0.6 s, and an aim moved every other tick read
+// at double its rate; pilot-rate60/100-*: most ticks repeat the last yaw, read as 0).
+struct Span {
+  double mid, rate;
+};
 template <class F>
-double FirstHeld(const std::vector<Pair>& ps, double from, double end, F ok) {
-  for (size_t i = 0; i < ps.size(); ++i) {
-    if (ps[i].t < from || ps[i].t >= end || !ok(ps[i])) continue;
-    bool held = true;
-    for (size_t j = i + 1; j < ps.size() && ps[j].t < ps[i].t + kHold; ++j) held = held && ok(ps[j]);
-    if (held) return ps[i].t;
+std::vector<Span> Spans(const std::vector<Sample>& s, size_t from, size_t to, F delta) {
+  std::vector<Span> out;
+  for (size_t i = from; i < to; ++i) {
+    size_t j = i + 1;
+    bool gap = false;
+    for (; j < to; ++j) {
+      gap = gap || s[j].t - s[j - 1].t > kMaxGap;
+      if (s[j].t - s[i].t >= kHold - 1e-6) break;
+    }
+    if (j >= to) break;
+    if (!gap) out.push_back({(s[i].t + s[j].t) / 2, delta(s[i], s[j]) / (s[j].t - s[i].t)});
   }
-  return -1;
+  return out;
 }
-double SpeedBefore(const std::vector<Pair>& ps, double end) {  // the median over the second before `end`
+std::vector<Span> SpeedSpans(const std::vector<Sample>& s) {
+  return Spans(s, 0, s.size(), [](const Sample& a, const Sample& b) { return Dist2D(a.pos, b.pos); });
+}
+double SpeedBefore(const std::vector<Span>& sp, double end) {  // the median over the second before `end`
   std::vector<double> last;
-  for (const Pair& p : ps)
-    if (p.t >= end - 1.0 && p.t < end) last.push_back(p.metres / p.dt);
+  for (const Span& x : sp)
+    if (x.mid >= end - 1.0 && x.mid < end - kHold / 2) last.push_back(x.rate);
   return Median(last);
 }
 }  // namespace
 
 // NaN: the soldier never got going (under 0.5 m/s), so there is nothing to time.
 double TimeToSpeed(const std::vector<Sample>& s, double release) {
-  const auto pairs = Pairs(s);
   if (s.empty()) return std::nan("");
+  const auto sp = SpeedSpans(s);
   const double end = release > 0 ? release : s.back().t;
-  const double full = SpeedBefore(pairs, end);
+  const double full = SpeedBefore(sp, end);
   if (full < 0.5) return std::nan("");
-  const double t = FirstHeld(pairs, s.front().t, end, [&](const Pair& p) { return p.metres / p.dt >= 0.9 * full; });
-  return (t < 0 ? end : t) - s.front().t;
+  for (const Span& x : sp)
+    if (x.mid < end && x.rate >= 0.9 * full) return x.mid - s.front().t;
+  return end - s.front().t;
 }
 double TimeToStop(const std::vector<Sample>& s, double release) {
-  const auto pairs = Pairs(s);
-  if (s.empty() || SpeedBefore(pairs, release) < 0.5) return std::nan("");
-  const double t = FirstHeld(pairs, release, 1e300, [](const Pair& p) { return p.metres / p.dt < 0.3; });
-  return (t < 0 ? s.back().t : t) - release;
+  if (s.empty()) return std::nan("");
+  const auto sp = SpeedSpans(s);
+  if (SpeedBefore(sp, release) < 0.5) return std::nan("");
+  for (const Span& x : sp)
+    if (x.mid >= release && x.rate < 0.3) return x.mid - release;
+  return s.back().t - release;
+}
+// The first 0.5 s (its ramp) left out.
+double YawRate(const std::vector<Sample>& s) {
+  std::vector<double> rates;
+  for (const Span& x : Spans(s, 0, s.size(), [](const Sample& a, const Sample& b) { return std::fabs(Wrap(b.yaw - a.yaw)); }))
+    if (x.mid >= s.front().t + 0.5 + kHold / 2) rates.push_back(x.rate);
+  return Median(rates);
+}
+// Over the stretch from the last sample at the start's pitch to the first at the furthest (its limit, reached within
+// 0.8 s), so the time held at the limit is left out.
+double PitchRate(const std::vector<Sample>& s) {
+  if (s.empty()) return 0;
+  size_t far = 0;
+  for (size_t i = 0; i < s.size(); ++i)
+    if (std::fabs(s[i].pitch - s[0].pitch) > std::fabs(s[far].pitch - s[0].pitch)) far = i;
+  size_t end = 0, begin = 0;
+  while (std::fabs(s[end].pitch - s[far].pitch) > 1e-3f) ++end;
+  while (begin + 1 < end && std::fabs(s[begin + 1].pitch - s[0].pitch) < 1e-4f) ++begin;
+  std::vector<double> rates;
+  for (const Span& x : Spans(s, begin, end + 1, [](const Sample& a, const Sample& b) { return std::fabs(b.pitch - a.pitch); }))
+    rates.push_back(x.rate);
+  return Median(rates);
 }
 // A stretch goes on through dips under 0.25 s: the server's positions come unevenly (a tick moves 0.1 m, the next
 // 0.3 m), and single ticks of a 6 m/s sprint read under the threshold (run pilot-seq: 0.57 s of a 4 s sprint).
@@ -358,6 +386,8 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
   std::snprintf(note, sizeof(note), "%zu samples, height %.2f to %.2f, yaw %.2f to %.2f, from %.1f %.1f %.1f",
                 samples.size(), ylo, yhi, wlo, whi, samples.empty() ? 0.0f : samples[0].pos[0],
                 samples.empty() ? 0.0f : samples[0].pos[1], samples.empty() ? 0.0f : samples[0].pos[2]);
+  if (left_at_ >= 0)
+    std::snprintf(note + std::strlen(note), sizeof(note) - std::strlen(note), ", left the strip at %.1f s", left_at_);
   if (st.measure.empty()) results_.push_back({st.name, "done", st.seconds, "ok", note});
   for (const std::string& m : st.measure) {
     const double v = m == "speed"           ? GroundSpeed(samples)
@@ -469,11 +499,14 @@ Action Runner::Tick(const Sample& s) {
       phase_ = Phase::kPosition;
       continue;
     }
-    if (samples_.empty()) t0_ = s.t;
+    if (samples_.empty()) t0_ = s.t, left_at_ = -1;
     samples_.push_back(s);
     const double t = s.t - t0_;
     if (t >= st.seconds) {
-      Finish(st, samples_);
+      std::vector<Sample> kept;  // up to where it left the strip: standing at its edge is not the step's movement
+      for (const Sample& x : samples_)
+        if (left_at_ < 0 || x.t - t0_ < left_at_) kept.push_back(x);
+      Finish(st, kept);
       Next();
       continue;
     }
@@ -483,7 +516,10 @@ Action Runner::Tick(const Sample& s) {
     if (const Spot* spot = FindSpot(spots_, map_, st.spot)) {  // only the surveyed strip is known to be flat ground
       const double h = spot->heading, dx = s.pos[0] - spot->pos[0], dz = s.pos[2] - spot->pos[2];
       const double along = -std::sin(h) * dx + std::cos(h) * dz, side = std::cos(h) * dx + std::sin(h) * dz;
-      if (along > kSurveyLength || std::fabs(side) > kSurveyWidth / 2) moving = false;
+      if (along > kSurveyLength || std::fabs(side) > kSurveyWidth / 2) {
+        moving = false;
+        if (left_at_ < 0) left_at_ = t;
+      }
     }
     a.input.move[0] = moving ? st.move[0] : 0, a.input.move[1] = moving ? st.move[1] : 0;
     if (st.look[0] != 0 || st.look[1] != 0) a.input.raw_look = true, a.input.look[0] = st.look[0], a.input.look[1] = st.look[1];

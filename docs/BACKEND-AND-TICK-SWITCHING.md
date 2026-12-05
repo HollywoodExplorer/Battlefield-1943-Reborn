@@ -128,7 +128,8 @@ result as a log line `BF pilot test: <step>.<metric> <value> <status> <note>` an
   (suicide) and the player deploys again with A. The server never spawns the player itself: its spawn
   (`sub_8236B688`) gave a soldier that never took the player's input. A step that dies is run once more, then
   fails; `death=expected` steps record the death instead.
-- A step leaving the surveyed strip stops moving (its time still runs). The pose follows the soldier's tracked pose
+- A step leaving the surveyed strip stops moving (its time still runs) and is measured only up to there. Speeds,
+  start and stop times and the pitch rate are taken over 0.2 s spans, since the server's ticks come unevenly. The pose follows the soldier's tracked pose
   (crouch pressed until it matches), since a sprint stands it up.
 - Courses: `movement.course` (66 results: stand, walking in 8 directions, half stick, start and stop, sprint, turns,
   looks, jumps in every direction, jump while sprinting, jump cadence, crouch, crouched walking in 8 directions,
@@ -138,7 +139,8 @@ result as a log line `BF pilot test: <step>.<metric> <value> <status> <note>` an
 skipped)` and prints the results. `--reference` (only at `--rate 30 --fps 30`) sets Reborn's adjustments back to the
 original game's (`tools/pilot_reference_cvars.txt`): the Xbox 360's 30 ticks at 30 frames are the values of truth.
 `tools/pilot_reference.py build` makes `tools/pilot_reference.json` (each result's median of three reference runs a
-map, with a tolerance) and `check` compares a run with it; `regress.py`'s `course-*` cases run the quick course on
+map, with a tolerance; `--leave-out <step.metric>` for one measured too noisily, which `check` then only notes) and
+`check` compares a run with it; `regress.py`'s `course-*` cases run the quick course on
 each infantry map and check it.
 
 A LAN match hosted before the game's first match still does not switch backends in developer test runs: the game's
