@@ -11,8 +11,12 @@ What runs (sims first, several at once; then the pilot rounds and the benchmark 
             turn) against the 30 Hz sim: rates.txt (tools/rate_compare.py; reported, not checked: one 3 min seed is
             noisy, compare several seeds before calling a finding)
   walk-*    pilot_rounds.py --walk at a tick rate x client frame rate: 4.00 m/s whatever the combination, no rubber
-            banding, the client's ticks a second at the tick rate
+            banding, the client's ticks a second at the tick rate (the carrier's spawn is near the deck's edge: after
+            the first seconds the soldier falls into the sea and the rest is swimming, 4 Dec 2026; still one speed at
+            every rate, but not a walk on the deck)
   turn-*    the same with the right stick: every combination turns at the same rate as the first
+  jump-*    the soldier standing on the carrier's deck, A every 1.5 s: the view's rise each 5 s (1.26 m at 30; 1.31 at
+            60, 1.35 at 100 on 4 Dec 2026); more than 10% from the first jump case fails
   rot-*     a pilot through a rotation: every round played, no crash, no rubber banding
   lan-host  a LAN match hosted while signed in to the main servers: the game signs in to its backend without starting
             again (online_services.cpp), joins, walks at 4.00 m/s
@@ -56,6 +60,9 @@ def cases(profile):
                                             "--minutes", "1", "--bots", "4"], {"BF_DEV_SLOW_FRAMES": "24,42"}))
     out += [(f"turn-{r}-{f}", "turn", ["--rate", str(r), "--fps", f, "--walk", "20", "--walk-stick", "rx", "--maps", "wake",
                                        "--minutes", "1", "--bots", "4"], {}) for r, f in turns]
+    jumps = [(30, "30"), (100, "unlimited")] + ([(60, "60")] if profile == "full" else [])
+    out += [(f"jump-{r}-{f}", "jump", ["--rate", str(r), "--fps", f, "--walk", "20", "--walk-press", "a/1.5", "--maps",
+                                       "wake", "--minutes", "1", "--bots", "2"], {"BF_WALK_AMOUNT": "0"}) for r, f in jumps]
     rots = [(30, "wake,iwo")] + ([(60, "wake,guadalcanal,iwo")] if profile == "full" else [])
     out += [(f"rot-{r}", "rot", ["--rate", str(r), "--maps", m, "--minutes", "2", "--bots", "16"], {}) for r, m in rots]
     # Backend switches without a restart, hosted after 10 s signed in to the main servers (the switch's cut then).
@@ -164,6 +171,8 @@ def run_case(a, name, kind, opts, env, port):
             r["walk_mps"] = num(r"speed median ([\d.]+) m/s", text)
             if r["walk_mps"] is None or abs(r["walk_mps"] - 4.0) > 0.1:
                 fails.append(f"walk {r['walk_mps']} m/s")
+        elif kind == "jump":
+            r["jump_m"] = num(r"height span: median ([\d.]+) m", text)  # checked against the first jump case after
         elif kind == "turn":
             r["turn_rad_s"] = num(r"turn: median ([\d.]+) rad/s", text)  # checked against the first turn case after
         elif kind == "rot":
@@ -219,6 +228,11 @@ def main():
         d = subprocess.run([PY, str(TOOLS / "rate_compare.py")] + runs, capture_output=True, text=True).stdout
         (out / "rates.txt").write_text(d)
         print(f"rate probes against 30 Hz: {out / 'rates.txt'}", flush=True)
+    jumps = [r for r in results if r["kind"] == "jump"]
+    ref_jump = next((r.get("jump_m") for r in jumps if r.get("jump_m")), None)
+    for r in jumps:
+        if r.get("jump_m") is None or not ref_jump or abs(r["jump_m"] / ref_jump - 1) > 0.10:
+            r["fails"].append(f"jump {r.get('jump_m')} m vs {ref_jump}")
     if {"speed-2x", "speed-4x"} <= {r["name"] for r in results}:
         d = subprocess.run([PY, str(TOOLS / "trace_diff.py"), str(out / "speed-2x/user/bot_trace.jsonl"),
                             str(out / "speed-4x/user/bot_trace.jsonl")], capture_output=True, text=True).stdout
@@ -226,7 +240,7 @@ def main():
         next(r for r in results if r["name"] == "speed-4x")["trace_vs_2x"] = (d.strip().splitlines() or ["?"])[-1][:80]
 
     print(f"\n{'case':18} {'result':6}  numbers")
-    keys = ("rounds", "speed_x", "walk_mps", "turn_rad_s", "client_ticks", "fps", "low1_fps", "vs_baseline", "ticks_a_second",
+    keys = ("rounds", "speed_x", "walk_mps", "turn_rad_s", "jump_m", "client_ticks", "fps", "low1_fps", "vs_baseline", "ticks_a_second",
             "tick_work_ms", "rubber_band_jumps", "hangs", "signed_in_again", "trace_vs_2x")
     for r in results:
         nums = ", ".join(f"{k} {r[k]}" for k in keys if r.get(k) is not None)

@@ -110,6 +110,10 @@ def main():
                     "joining (BF_WALK_TEST: speed, steps back and the largest step every 5 s)")
     ap.add_argument("--walk-stick", default="", help="with --walk: lx (strafe, default), ly (forward), rx (turn right: "
                     "the summary's turn rate), ry (BF_WALK_STICK)")
+    ap.add_argument("--walk-hold", default="", help="with --walk: buttons held all along, joined by + (BF_WALK_HOLD; "
+                    "the left stick's click held does not keep a sprint going: it is a toggle that runs out)")
+    ap.add_argument("--walk-press", default="", metavar="BUTTONS/S", help="with --walk: buttons pressed every S seconds "
+                    "(a/1.5: a jump each 1.5 s, the summary's jump height; BF_WALK_PRESS)")
     ap.add_argument("--after-leave", type=float, default=0, metavar="S", help="when the player leaves the server, "
                     "the game kept running S s more (what it does back at the menu, e.g. a backend switch's sign in)")
     ap.add_argument("--trace", type=float, default=15.0, help="the bots' trace: a snapshot every that many seconds "
@@ -147,6 +151,10 @@ def main():
         env["BF_WALK_TEST"] = str(a.walk)
         if a.walk_stick:
             env["BF_WALK_STICK"] = a.walk_stick
+        if a.walk_hold:
+            env["BF_WALK_HOLD"] = a.walk_hold
+        if a.walk_press:
+            env["BF_WALK_PRESS"] = a.walk_press
     elif a.port:
         env["BF_BOT_PILOT"] = str(a.port)
     if a.lan:
@@ -229,6 +237,9 @@ def summarize(log, server_log, maps, ends, code, out):
     turning = [t for t in turns if t > 0.05]
     if turning:
         print(f"turn: median {turning[len(turning) // 2]:.3f} rad/s (of {len(turning)} windows turning)")
+    spans = sorted(float(h) for h in re.findall(r"BF walk test: [\d.]+ s: .*; height span ([\d.]+) m", client))
+    if spans:  # the first window is the stick's start (and the spawn's settling): left out
+        print(f"height span: median {spans[len(spans) // 2]:.2f} m a window (of {len(spans)})")
     for m in re.finditer(r"rubber banding: (\d+) jump\(s\)[^;]*", client):
         print("  " + m.group(0))
     print("server rounds:", ", ".join(re.findall(r"BF rotation: now ([^\n]+)", server)) or "(the first only)")

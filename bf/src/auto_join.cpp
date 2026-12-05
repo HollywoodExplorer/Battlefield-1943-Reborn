@@ -1649,6 +1649,8 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
         const auto t = std::chrono::steady_clock::now();
         const float v[3] = {bf1943::g_dev_view_pos[0].load(), bf1943::g_dev_view_pos[1].load(),
                             bf1943::g_dev_view_pos[2].load()};
+        static float low = 1e9f, high = -1e9f;  // the view's height over the window: a jump's rise (BF_WALK_PRESS=a)
+        low = std::min(low, v[1]), high = std::max(high, v[1]);
         if (!have) {
           have = true, window = t;
           std::memcpy(last, v, sizeof(v)), std::memcpy(from, v, sizeof(v));
@@ -1670,10 +1672,11 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
         if (seconds >= 5.0) {
           const double fx = last[0] - from[0], fz = last[2] - from[2];
           REXLOG_INFO("BF walk test: {:.1f} s: path {:.2f} m, {:.2f} m from the start ({:.2f} m/s), {} moves, {} steps back "
-                      "(largest {:.2f} m), largest step {:.2f} m; turned {:.2f} rad ({:.3f} rad/s)",
+                      "(largest {:.2f} m), largest step {:.2f} m; turned {:.2f} rad ({:.3f} rad/s); height span {:.2f} m",
                       seconds, path, std::sqrt(fx * fx + fz * fz), std::sqrt(fx * fx + fz * fz) / seconds, reads, backs,
-                      worst_back, worst_jump, turned, std::fabs(turned) / seconds);
+                      worst_back, worst_jump, turned, std::fabs(turned) / seconds, high - low);
           window = t, path = worst_back = worst_jump = turned = 0, backs = reads = 0;
+          low = 1e9f, high = -1e9f;
           std::memcpy(from, last, sizeof(last));
         }
       }
@@ -1691,6 +1694,40 @@ extern "C" REX_FUNC(__imp__XamInputGetState) {
       }();
       const int16_t push = int16_t((stick == "lxl" || stick == "lyb" ? -32768.0 : 32767.0) * amount);
       p[stick_offset] = uint8_t(uint16_t(push) >> 8), p[stick_offset + 1] = uint8_t(uint16_t(push));
+      // BF_WALK_HOLD=<buttons> held all along (ls: the left stick's click, sprint); BF_WALK_PRESS=<buttons>/<s>: pressed
+      // for 0.2 s every <s> seconds (a/1.5: a jump each 1.5 s; with BF_WALK_AMOUNT=0, standing on the carrier's deck, the
+      // height span is the jump's rise). Buttons: a b x y ls rs lb rb, joined by +. (ls held: a sprint is a toggle that
+      // runs out, not a hold.)
+      {
+        const auto bits = [](const std::string& names) {
+          static const std::pair<const char*, uint16_t> kButtons[] = {{"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000},
+                                                                      {"y", 0x8000}, {"ls", 0x0040}, {"rs", 0x0080},
+                                                                      {"lb", 0x0100}, {"rb", 0x0200}};
+          uint16_t out = 0;
+          for (size_t at = 0; at < names.size();) {
+            const size_t end = std::min(names.find('+', at), names.size());
+            for (const auto& [name, bit] : kButtons)
+              if (names.compare(at, end - at, name) == 0) out |= bit;
+            at = end + 1;
+          }
+          return out;
+        };
+        static const uint16_t hold = [&] {
+          const char* v = std::getenv("BF_WALK_HOLD");
+          return v ? bits(v) : uint16_t(0);
+        }();
+        static const std::pair<uint16_t, double> press = [&] {
+          const char* v = std::getenv("BF_WALK_PRESS");
+          const char* slash = v ? std::strchr(v, '/') : nullptr;
+          return slash ? std::make_pair(bits(std::string(v, slash)), std::atof(slash + 1)) : std::make_pair(uint16_t(0), 0.0);
+        }();
+        uint16_t b = uint16_t(p[4] << 8 | p[5]) | hold;
+        if (press.first && press.second > 0) {
+          const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - joined).count() - walk_after;
+          if (std::fmod(since, press.second) < 0.2) b |= press.first;
+        }
+        p[4] = uint8_t(b >> 8), p[5] = uint8_t(b);
+      }
       ++packet;
     }
   }
