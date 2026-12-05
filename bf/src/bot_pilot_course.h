@@ -104,6 +104,8 @@ class Runner {
   double since_ = -1, t0_ = 0;
   double best_ = 1e9, best_err_ = 1e9, improved_at_ = 0;  // nearest, best facing, when it last got better
   double crouch_at_ = -1e9;  // the last pose press
+  double straight_best_ = 1e9, straight_at_ = 0;  // walking straight to a spot: the nearest yet, when 1 m nearer
+  bool straight_off_ = false;                      // no nearer that way: the brain's way for this walk
   double left_at_ = -1;      // the step's time it left the surveyed strip (-1: not yet): later samples aren't measured
   double alive_at_ = -1e9;  // the last live sample's time  // walking to a spot: the nearest yet, and when it got 2 m nearer
   std::vector<Sample> samples_;

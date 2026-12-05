@@ -201,9 +201,9 @@ int main() {
     Action a = r.Tick(dead);
     Check(a.kind == Action::kSpawnAt && a.spot.name == "flat", "dead at the start: spawn near the spot");
     Sample far = AtSpot(1);
-    far.pos[0] = 30;
+    far.pos[0] = 50;
     a = r.Tick(far);
-    Check(a.kind == Action::kGoto, "alive and away from the spot: walk there");
+    Check(a.kind == Action::kGoto, "alive and over 35 m from the spot: the brain's way there");
     Sample turned = AtSpot(2);
     turned.yaw = 1.0f;
     a = r.Tick(turned);
@@ -238,7 +238,37 @@ int main() {
     Sample away = AtSpot(3);
     away.pos[0] = 8;
     a = r.Tick(away);
-    Check(a.kind == Action::kGoto, "the next step walks back to the spot's start");
+    Check(a.kind == Action::kInput && a.input.move[1] == 0 && a.input.move[0] == 0,
+          "the next step walks back to the spot's start (straight: turned toward it first)");
+  }
+  // The runner: within 35 m of its spot the pilot walks straight there itself, turned toward it first (runs
+  // pilot-rate2/3-100-guadalcanal: the brain's walk back from the strip's end stuck, 20 and 27 steps skipped); no metre
+  // nearer in 5 s: the brain's way.
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Sample s = AtSpot(0);
+    s.pos[2] = 20, s.yaw = 0;  // 20 m along +z, facing +z: away from it
+    Action a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.input.move[1] == 0 && std::fabs(a.input.look[0]) > 3.0,
+          "20 m off, facing away: turn to the spot first");
+    s.t = 0.5, s.yaw = 3.14159265f;
+    a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.input.move[1] == 1.0f && std::fabs(a.input.look[0]) < 0.05,
+          "facing it: straight there");
+    s.pos[2] = 10, s.t = 2;
+    a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.input.move[1] == 1.0f, "getting nearer: still straight");
+    for (double t = 2.5; t <= 7.6; t += 0.5) s.t = t, a = r.Tick(s);
+    Check(a.kind == Action::kGoto, "no metre nearer in 5 s: the brain's way");
+    s.t = 8, s.pos[2] = 5;
+    a = r.Tick(s);
+    Check(a.kind == Action::kGoto, "once the brain's way, it stays so for this walk");
+    Sample dead{};
+    dead.t = 9;
+    r.Tick(dead);
+    s.t = 19, s.pos[2] = 20;
+    a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.input.move[1] == 1.0f, "a new life 10 s later: straight again");
   }
   // The runner: out of the surveyed strip (25 m along the heading, 5 m either side) a step stops moving (a sprint
   // that turns ran Wake's off the deck in run pilot-move-wake4); its time still runs.

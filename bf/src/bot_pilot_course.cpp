@@ -22,6 +22,10 @@ constexpr double kSurveyLength = 25.0, kSurveyMin = 20.0, kSurveySpread = 0.2, k
 constexpr double kPoseWait = 0.6;      // s between pose presses
 constexpr double kPress = 0.2;         // s a press is held
 constexpr double kNoProgress = 20.0;   // s without getting 2 m nearer a spot: a respawn
+// Within kStraight of its spot the pilot walks straight there itself, turned toward it first (kStraightTurn), until
+// kStraightStall s pass without a metre nearer; then the bots' paths (runs pilot-rate2/3-100-guadalcanal: their walk
+// back from the strip's end stuck at 100 ticks a second, 20 and 27 steps skipped).
+constexpr double kStraight = 35.0, kStraightTurn = 0.6, kStraightStall = 5.0;
 
 const char* const kMetrics[] = {"speed",      "drift",     "rise",          "air_time",     "yaw_rate",   "pitch_rate",
                                 "pitch_min",  "pitch_max", "time_to_speed", "time_to_stop", "sprint_time"};
@@ -349,7 +353,10 @@ bool Runner::Blocked(const Step& st, std::string* note) const {
 Action Runner::Position(const Sample& s, const Spot& spot, double heading) {
   Action a;
   a.step = int(index_), a.spot = spot;
-  if (!s.alive) return a.kind = Action::kSpawnAt, a;
+  if (!s.alive) {  // a new life gets a new try at walking straight
+    straight_best_ = 1e9, straight_at_ = s.t, straight_off_ = false;
+    return a.kind = Action::kSpawnAt, a;
+  }
   const double d = Dist2D(s.pos, spot.pos);
   if (d > kAtDistance) {
     if (d < best_ - 2.0) best_ = d, improved_at_ = s.t;
@@ -357,7 +364,14 @@ Action Runner::Position(const Sample& s, const Spot& spot, double heading) {
       improved_at_ = s.t;
       return a.kind = Action::kRespawn, a;
     }
-    return a.kind = Action::kGoto, a;
+    if (d < straight_best_ - 1.0) straight_best_ = d, straight_at_ = s.t;
+    if (s.t - straight_at_ > kStraightStall) straight_off_ = true;
+    if (straight_off_ || d > kStraight) return a.kind = Action::kGoto, a;
+    const double to = std::atan2(-(spot.pos[0] - s.pos[0]), spot.pos[2] - s.pos[2]), off = Wrap(to - s.yaw);
+    a.kind = Action::kInput;
+    a.input.look[0] = float(off);
+    if (std::fabs(off) < kStraightTurn) a.input.move[1] = d > 3.0 ? 1.0f : 0.5f;
+    return a;
   }
   const double err = Wrap(heading - s.yaw);
   // A turn that never comes counts as no way there too (run pilot-move-wake2: at the spot, not turning, 5 minutes).
@@ -422,7 +436,7 @@ Action Runner::Tick(const Sample& s) {
     if (phase_ == Phase::kStart) {
       phase_ = Phase::kPosition;  // every step starts at its spot's start, facing the way it moves
       since_ = s.t, t0_ = s.t, deaths_on_way_ = 0, respawns_on_way_ = 0, samples_.clear();
-      best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t;
+      best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t, straight_best_ = 1e9, straight_at_ = s.t, straight_off_ = false;
     }
     if (phase_ == Phase::kPosition) {
       if (died && ++deaths_on_way_ >= kMaxDeathsOnWay) {
@@ -493,7 +507,7 @@ Action Runner::Tick(const Sample& s) {
         }
         results_.push_back({st.name, "", 0, "interrupted", "died at " + std::to_string(s.t - t0_) + " s"});
         phase_ = Phase::kPosition, since_ = s.t, deaths_on_way_ = 0, respawns_on_way_ = 0, samples_.clear();
-        best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t;
+        best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t, straight_best_ = 1e9, straight_at_ = s.t, straight_off_ = false;
         continue;
       }
       phase_ = Phase::kPosition;
