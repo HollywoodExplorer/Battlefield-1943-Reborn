@@ -20,6 +20,8 @@ What runs (sims first, several at once; then the pilot rounds and the benchmark 
   rot-*     a pilot through a rotation: every round played, no crash, no rubber banding
   lan-host  a LAN match hosted while signed in to the main servers: the game signs in to its backend without starting
             again (online_services.cpp), joins, walks at 4.00 m/s
+  course-*  the pilot's quick course (tools/pilot_courses/quick.course) on Wake Island, Guadalcanal and Iwo Jima, each
+            result against tools/pilot_reference.json (pilot_reference.py check; without a reference: reported only)
   lan-leave the same match left (BF_TEST_LEAVE): back on the main servers, signed in again without starting again
   bench     tools/bench/bench.py (Wake, 16 bots, the free camera's orbit): fps and 1% low; with --baseline, more than
             --bench-drop % below the baseline's fails
@@ -69,6 +71,10 @@ def cases(profile):
     lan = ["--lan", "--rate", "30", "--fps", "30", "--walk", "20", "--maps", "wake", "--minutes", "3", "--bots", "4"]
     out.append(("lan-host", "lan", lan, {"BF_TEST_HOST_DELAY": "10"}))
     out.append(("lan-leave", "lan", lan + ["--after-leave", "25"], {"BF_TEST_HOST_DELAY": "10", "BF_TEST_LEAVE": "20"}))
+    # The pilot's quick course on each infantry map (tools/pilot_courses), checked against tools/pilot_reference.json.
+    course = str(TOOLS / "pilot_courses" / "quick.course")
+    out += [(f"course-{m}", "course", ["--course", course, "--maps", m, "--rate", "30", "--fps", "30", "--minutes", "30"],
+             {}) for m in ("wake", "guadalcanal", "iwo")]
     out.append(("bench", "bench", [], {}))
     return out
 
@@ -158,6 +164,19 @@ def run_case(a, name, kind, opts, env, port):
             fails.append(f"{r['rubber_band_jumps']} rubber band jump(s)")
         if r["client_ticks"] is None or abs(r["client_ticks"] - rate) > rate * 0.03:
             fails.append(f"client {r['client_ticks']} ticks/s at {rate:.0f} Hz")
+        if kind == "course":
+            # The course's results against the reference (pilot_reference.py check): without one, reported only.
+            res = out / name / "results.jsonl"
+            ref = TOOLS / "pilot_reference.json"
+            if not res.exists():
+                fails.append("no course results")
+            else:
+                chk = subprocess.run([PY, str(TOOLS / "pilot_reference.py"), "check", str(res), "--reference", str(ref)],
+                                     capture_output=True, text=True)
+                (out / f"{name}-check.txt").write_text(chk.stdout)
+                r["course_checks"] = (chk.stdout.strip().splitlines() or ["?"])[-1]
+                if ref.exists() and chk.returncode:
+                    fails.append(f"{chk.returncode} result(s) off the reference ({name}-check.txt)")
         if kind == "lan":
             # The switch to the match's backend (and, leaving it, back to the main servers): each signed in again
             # without the game starting again.
@@ -241,7 +260,7 @@ def main():
 
     print(f"\n{'case':18} {'result':6}  numbers")
     keys = ("rounds", "speed_x", "walk_mps", "turn_rad_s", "jump_m", "client_ticks", "fps", "low1_fps", "vs_baseline", "ticks_a_second",
-            "tick_work_ms", "rubber_band_jumps", "hangs", "signed_in_again", "trace_vs_2x")
+            "tick_work_ms", "rubber_band_jumps", "hangs", "signed_in_again", "course_checks", "trace_vs_2x")
     for r in results:
         nums = ", ".join(f"{k} {r[k]}" for k in keys if r.get(k) is not None)
         print(f"{r['name']:18} {'PASS' if not r['fails'] else 'FAIL':6}  {nums}" + (

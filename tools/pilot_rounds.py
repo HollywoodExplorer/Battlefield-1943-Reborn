@@ -13,6 +13,7 @@ ChangeTickRate). --settings: a muted player settings file (the run's copy says t
 new pop-up). Hosted matches only: the pilot never plays on a public server.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -114,6 +115,12 @@ def main():
                     "the left stick's click held does not keep a sprint going: it is a toggle that runs out)")
     ap.add_argument("--walk-press", default="", metavar="BUTTONS/S", help="with --walk: buttons pressed every S seconds "
                     "(a/1.5: a jump each 1.5 s, the summary's jump height; BF_WALK_PRESS)")
+    ap.add_argument("--course", help="a test course (tools/pilot_courses/*.course): the pilot runs it on a match with no "
+                    "bots and the run ends when it is done; results in <out>/results.jsonl (bot_pilot.cpp)")
+    ap.add_argument("--spots", default=str(Path(__file__).with_name("pilot_courses") / "spots.txt"),
+                    help="the course's spots file")
+    ap.add_argument("--reference", action="store_true", help="a reference run: Reborn's adjustments set back to the "
+                    "original game's (tools/pilot_reference_cvars.txt), at 30 ticks and 30 frames a second")
     ap.add_argument("--after-leave", type=float, default=0, metavar="S", help="when the player leaves the server, "
                     "the game kept running S s more (what it does back at the menu, e.g. a backend switch's sign in)")
     ap.add_argument("--trace", type=float, default=15.0, help="the bots' trace: a snapshot every that many seconds "
@@ -140,9 +147,22 @@ def main():
         settings, n = re.subn(rf"(?m)^{re.escape(key)} = .*$", line, settings)
         if not n:
             settings += f"\n{line}\n"
+    if a.reference:  # the original game's behavior (the reference of tools/pilot_reference.py)
+        for line in Path(__file__).with_name("pilot_reference_cvars.txt").read_text().splitlines():
+            line = line.split("#")[0].strip()
+            if " = " in line:
+                key = line.split(" = ")[0]
+                settings, n = re.subn(rf"(?m)^{re.escape(key)} = .*$", line, settings)
+                if not n:
+                    settings += f"\n{line}\n"
     (out / "user" / "bf1943-settings.txt").write_text(settings)
 
     maps = ["wake", "guadalcanal", "iwo", "coral"] if a.maps == "all" else a.maps.split(",")
+    if a.reference and (a.rate != 30 or a.fps != "30"):
+        print("--reference runs at --rate 30 --fps 30 (the original game's)", file=sys.stderr)
+        return 2
+    if a.course:  # no bots: the flags keep their first owners, nobody in the way
+        a.bots, a.walk = 0, -1
     env = dict(os.environ, BF_AUTO_JOIN="1", BF_TEST_NO_HOST_INPUT="1", BF_TEST_HOST=f"{os.environ.get('BF_TEST_HOST_DELAY', '3')},{a.rate},{a.bots}",
                BF_TEST_MAPS=a.maps, BF_TEST_TIME_LIMIT=str(a.minutes), BF_TEST_TICKETS=str(a.tickets))
     if a.spectate:  # no pilot: the spawn screen's first press only (past Loading complete, no soldier)
@@ -157,6 +177,10 @@ def main():
             env["BF_WALK_PRESS"] = a.walk_press
     elif a.port:
         env["BF_BOT_PILOT"] = str(a.port)
+    results = out / "results.jsonl"
+    if a.course:
+        env.update(BF_PILOT_COURSE=str(Path(a.course).resolve()), BF_PILOT_SPOTS=str(Path(a.spots).resolve()),
+                   BF_PILOT_RESULTS=str(results))
     if a.lan:
         env["BF_TEST_HOST_LAN"] = "1"
     if a.trace > 0:
@@ -186,6 +210,9 @@ def main():
             if ends >= len(maps):
                 time.sleep(5)
                 break
+            if a.course and "BF pilot test: course done" in text:
+                print("  " + text[text.index("BF pilot test: course done"):].splitlines()[0], flush=True)
+                break
             if "left the game" in text:  # the player is gone (dropped, or the client quit): nothing more to play
                 print("  the player left the server before the rotation ended", flush=True)
                 left = True
@@ -210,6 +237,14 @@ def main():
     if trace.exists():
         print(f"\nthe bots' trace: {trace}", flush=True)
         subprocess.run([sys.executable, str(Path(__file__).with_name("bot_trace.py")), str(trace), "--png", str(out / "heat")])
+    if a.course:  # each result; 0 when the course finished with no step failed or skipped
+        rows = [json.loads(l) for l in results.read_text().splitlines() if l.strip()] if results.exists() else []
+        print(f"\ncourse {Path(a.course).name}: {len(rows)} result(s) in {results}")
+        for r in rows:
+            name = f"{r['step']}.{r['metric']}" if r["metric"] else r["step"]
+            print(f"  {r['status']:11} {name:32} {r['value']:9.3f}  {r['note']}")
+        done = server_log.exists() and "BF pilot test: course done" in server_log.read_text(errors="replace")
+        return 0 if done and not any(r["status"] in ("failed", "skipped") for r in rows) else 1
     return 0 if ends >= len(maps) or walked or (left and a.after_leave > 0) else 1  # a leave asked for (BF_TEST_LEAVE)
 
 
