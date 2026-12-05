@@ -108,6 +108,39 @@ match's rate and the rate the game starts at (a live switch when they differ), o
 last round with a summary: the switch, the client's ticks a second, rubber banding, the server's maps, the pilot's
 life and deaths, crashes. Test settings: `BF_TEST_MAPS`, `BF_TEST_TIME_LIMIT`, `BF_TEST_TICKETS`.
 
+#### Test courses (phase 1: movement)
+
+The pilot also runs fixed tests (docs/superpowers/specs/2026-12-04-bot-pilot-design.md). A course file
+(`tools/pilot_courses/*.course`, the format in `bot_pilot_course.h`) lists steps: `at <spot>` goes to a named spot,
+`survey` walks 25 m along it and skips the spot's steps unless the ground stays within 0.2 m, and `step` holds
+input for some seconds (`move=`, `look=`, `hold=`, `press=<buttons>/<s>`, `crouch=1`, `release_after=`) and
+measures it: `speed drift rise air_time yaw_rate pitch_rate pitch_min pitch_max time_to_speed time_to_stop
+sprint_time`. The server's runner (`bot_pilot_course.cpp`, pure logic with its tests in `bf/tests/bot_pilot_tests.cpp`;
+`bot_pilot.cpp` drives it) walks the pilot to the spot with the bots' brain, faces it so every step's movement runs
+along the spot (a strafe faces across it), sends the step's input as plan v2 (`bot_pilot_plan.h`), and writes each
+result as a log line `BF pilot test: <step>.<metric> <value> <status> <note>` and a JSON line in `BF_PILOT_RESULTS`.
+
+- Spots (`tools/pilot_courses/spots.txt`) are 25 x 10 m flats near a side's home spawn, found by
+  `tools/find_spots.py` from the navigation meshes: Wake Island's US carrier deck, Guadalcanal by Japan's spawn
+  (the US base's route snagged), Iwo Jima by the US base. The flags start neutral, so only home spawns deploy; a
+  spot's side is played first (selectTeam, then a new life).
+- Deaths: a death on the way, or 20 s without getting nearer or turning toward the heading, ends that life
+  (suicide) and the player deploys again with A. The server never spawns the player itself: its spawn
+  (`sub_8236B688`) gave a soldier that never took the player's input. A step that dies is run once more, then
+  fails; `death=expected` steps record the death instead.
+- A step leaving the surveyed strip stops moving (its time still runs). The pose follows the soldier's tracked pose
+  (crouch pressed until it matches), since a sprint stands it up.
+- Courses: `movement.course` (66 results: stand, walking in 8 directions, half stick, start and stop, sprint, turns,
+  looks, jumps in every direction, jump while sprinting, jump cadence, crouch, crouched walking in 8 directions,
+  crouched jump and sprint) and `quick.course` (9 results, about 3 minutes).
+
+`pilot_rounds.py --course <file> [--spots <file>]` runs one (no bots), ends at `course done (n ok, n failed, n
+skipped)` and prints the results. `--reference` (only at `--rate 30 --fps 30`) sets Reborn's adjustments back to the
+original game's (`tools/pilot_reference_cvars.txt`): the Xbox 360's 30 ticks at 30 frames are the values of truth.
+`tools/pilot_reference.py build` makes `tools/pilot_reference.json` (each result's median of three reference runs a
+map, with a tolerance) and `check` compares a run with it; `regress.py`'s `course-*` cases run the quick course on
+each infantry map and check it.
+
 A LAN match hosted before the game's first match still does not switch backends in developer test runs: the game's
 connections are shut down but it never signs in again (runs lan2 to lan6; neither the connection's own thread, BF's
 menu entered again, nor a Quick Match asked of the old connection woke it). After one match it switches as in players'
