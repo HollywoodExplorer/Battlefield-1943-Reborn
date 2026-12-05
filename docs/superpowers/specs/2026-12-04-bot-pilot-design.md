@@ -152,28 +152,45 @@ both are recorded. Turn rates come from the view.
 | Swim sprint | sprint in water | speed (or that it cannot) |
 | Into and out of water | from a beach | time to start swimming, time to stand |
 
-### Weapons (the carrier, practice targets at known ranges; each kit in turn)
+### Weapons (the carrier, practice targets at known ranges)
+
+**Every class of both sides**: the three kits (Infantry, Rifleman, Scout; the game's Support, Assault, Specialist), the
+US's and Japan's (their weapons differ), each run as its own pass: the pilot spawns with that kit (the kit is the
+player's soldier data, set before the spawn, as the bots' kits are) and runs the weapon tests with everything it
+carries.
+
+**Every ammunition type, all of it**: each weapon and each ammunition the kit has (bullets, rifle grenades, rockets,
+grenades, explosive packs, the tool), fired or thrown until every round in the weapon and in reserve is gone, with a
+reload after each magazine. Each magazine is a measurement; the pass ends with the kit empty, and the reserve's count
+at each reload checks the ammunition the game gives.
 
 | Test | Input | Measured |
 |---|---|---|
-| Full magazine | fire held until empty, primary | shots, rate of fire, time to empty |
-| Reload | reload with rounds left; reload empty | time each; rounds after |
+| Magazine after magazine | fire held until the weapon and its reserve are empty, reloading each time | shots a magazine, magazines carried, rate of fire, time to empty |
+| Reload | reload with rounds left; reload empty | time each; rounds after; reserve after |
 | Aim down sights | ADS on and off | time to zoom in and out; the view's zoom |
 | Recoil and spread | bursts at a target at 10, 25, 50 m | hits, the view's kick per shot |
-| Secondary | switch, fire a magazine, reload | switch time, rate, reload time |
-| Thrown explosive | grenade or explosive pack at a target at known range | throw distance, fuse or detonation time, damage at distances |
-| Rifle grenade, anti-tank | fire at a target or a parked vehicle | flight time, damage |
-| Knife | at a standing target | reach, swings to kill |
+| Secondary | switch, then every round of it as above | switch time, rate, reload times |
+| Thrown explosives | every grenade or explosive pack, at targets at known ranges | throw distance, fuse or detonation time, damage at distances, how many carried |
+| Rifle grenades, rockets | every one, at a target or a parked vehicle | flight time, damage, how many carried, reload time each |
+| Melee speed | knife swings in the air, then at a standing target | time a swing takes, time until the next swing, swings to kill |
+| Melee distance | a standing target at 1.0, 1.5, 2.0, 2.5, 3.0 m (and the lunge, if the game has one) | the farthest that hits; the lunge's distance |
 | Damage | each weapon at targets at 10, 25, 50 m | damage per hit, shots to kill |
 | Tool | the repair tool on a damaged vehicle | repair rate |
 
 ### Emplacements and vehicles (later phases)
 
+**Every vehicle type** the maps have, both sides' (found from each level's vehicle spawn points, which the server
+already records and names), and every fixed gun. Each in every seat that has controls (the driver's, the gunners').
+The vehicles' weapons as the soldiers': every ammunition type expended and reloaded.
+
 | Test | Input | Measured |
 |---|---|---|
-| Fixed guns (HMG, Bofors AA) | walk to it, B, traverse full left/right/up/down, fire | enter time, traverse rates, rate of fire |
-| Jeep, tank, boat, landing craft | spawn in the seat or walk and enter; full throttle, full lock | top speed, acceleration (0 to 8 m/s), turn rate |
-| Plane | from its spawn: take off, climb, level, bail out | take-off speed, climb rate, parachute fall speed |
+| Fixed guns (machine-gun nests, anti-aircraft guns, any other fixed gun a map has) | walk to it, B, traverse full left/right/up/down, fire until it overheats or reloads | enter and exit time, traverse rates, rate of fire, overheat or reload time |
+| Jeeps | spawn in the seat or walk and enter; full throttle, full lock, brake, reverse | top speed, acceleration (0 to 8 m/s), braking distance, turn rate, reverse speed; the passenger gun as a fixed gun |
+| Tanks | as jeeps; the turret and the main gun, the machine gun | speeds as jeeps; turret traverse, the gun's reload, every shell and the machine gun's ammunition |
+| Landing craft and boats | as jeeps, on water; beaching | speeds as jeeps; time to beach; the gun as a fixed gun |
+| Planes | from its spawn: take off, climb, level, turn, dive; guns and bombs; bail out | take-off speed, climb rate, top speed, turn rate, the guns' rate and heat, bomb count and reload, parachute fall speed |
 
 ## Play mode
 
@@ -188,7 +205,8 @@ both are recorded. Turn rates come from the view.
 
 1. Plan v2, the director, course files, results lines, death and respawn handling; the movement catalogue on the
    carrier; the reference run for movement.
-2. Weapons on the carrier with practice targets (needs the soldier's health and the magazine's count: see Open).
+2. Weapons on the carrier with practice targets: all three classes of both sides, every ammunition type expended and
+   reloaded, melee speed and distance (needs the soldier's health and the magazine's count: see Open).
 3. Spawning at land flags; land and water tests.
 4. Emplacements and vehicles.
 5. Play mode's `goto <feature>` and reports.
@@ -203,7 +221,10 @@ both are recorded. Turn rates come from the view.
 - The game's button layout for crouch, reload and the weapon slots on the controller (`docs/input-concepts.md` has
   the concepts: 15 the pose toggle, 20 reload, 22 sprint; the pad mapping is the game's default layout).
 - Whether the spawn call works for a human player mid-round (it does for bots), and what the deploy screen does
-  meanwhile.
+  meanwhile; and setting the player's kit (and side) before it, as the bots' are, for each class pass.
+- Each weapon's ammunition: magazine and reserve counts per ammunition type (the kit's weapon list is mapped:
+  `bots.cpp` kit weapons, +0x1B8), and whether the game has a knife lunge.
+- The vehicles' and fixed guns' seats with controls, and their weapons' ammunition and heat.
 - The list of Reborn adjustments to switch off for the reference run, each with its switch.
 - Whether a server-side position write moves a player's soldier cleanly (the Later teleport).
 
