@@ -11,7 +11,7 @@
 //               [release_after=<s>] [crouch=1] [death=expected] [measure=<metric>,...]
 // Buttons (joined by +, the game's actions): jump crouch sprint reload fire ads melee next_weapon previous_weapon
 // quick_switch. Metrics: speed drift rise air_time yaw_rate pitch_rate
-// pitch_min pitch_max time_to_speed time_to_stop sprint_time.
+// pitch_min pitch_max time_to_speed time_to_stop sprint_time draw_time.
 // Spots, one a line: <map> <name> <x> <y> <z> <heading> [<team>] (the map as bots.cpp's MapFileName: Wake_Island,
 // ...; the team whose spawns reach it: on Wake Island and Iwo Jima the US starts on its carrier and landing craft).
 #pragma once
@@ -81,6 +81,7 @@ struct Action {
   Spot spot;      // kSpawnAt (dead: the player deploys at its side's spawn), kGoto: where
   int step = -1;  // the course's step being run (or positioned for)
   int kit = -1;   // kSpawnAt, kRespawn: the class to deploy with (-1 any)
+  bool kit_change = false;  // kRespawn: for the class (else no way to the spot)
 };
 struct Result {
   std::string step, metric;
@@ -147,5 +148,6 @@ double PitchMax(const std::vector<Sample>& s);
 double TimeToSpeed(const std::vector<Sample>& s, double release);  // to 90% of the speed before the release (0: none)
 double TimeToStop(const std::vector<Sample>& s, double release);   // from the release to under 0.3 m/s
 double SprintTime(const std::vector<Sample>& s);                   // the longest stretch over 1.1 x kWalkSpeed
+double DrawTime(const std::vector<Sample>& s);  // the step's start to another weapon in hand (NaN: no change)
 
 }  // namespace bf1943::pilot

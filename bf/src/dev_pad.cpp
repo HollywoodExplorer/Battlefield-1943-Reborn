@@ -365,6 +365,24 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       if (n == id) return st.buttons |= bit, true;
     return false;
   }
+  // Until 0.4.8.8 the graphics panel (f8_panel.cpp) opened at both sticks' clicks pressed together (L3 with R3): an
+  // action on each (sprint and crouch by default) pressed at once opened it in run pilot-ads-crouch1 (a sprint step
+  // standing a crouched soldier up), and the panel kept the pad from then on. Its chord is Start, Back, LB and RB now;
+  // the pilot keeps the stick clicks 100 ms apart still, for a build from before.
+  void SpareSticksChord(rex::hid::PadState& st) {
+    constexpr auto kApart = std::chrono::milliseconds(100);
+    const auto now = std::chrono::steady_clock::now();
+    const uint16_t fresh = st.buttons & ~sticks_held_ & 0x00C0;
+    if (fresh & 0x0080) {  // R3 waits for an L3 now or just before
+      if ((fresh & 0x0040) || now - ls_at_ < kApart) st.buttons &= ~0x0080;
+      else rs_at_ = now;
+    }
+    if (fresh & 0x0040) {  // L3 waits for an R3 just before
+      if (now - rs_at_ < kApart) st.buttons &= ~0x0040;
+      else ls_at_ = now;
+    }
+    sticks_held_ = st.buttons & 0x00C0;
+  }
   // Presses what the game binds to concept c; false (logged once a concept) when nothing it binds can be pressed.
   bool PressConcept(rex::hid::PadState& st, int c) {
     auto* ks = rex::system::kernel_state();
@@ -474,6 +492,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       PilotAmmoScan(plan_.buttons, plan_.step);
       for (const auto& [bit, c] : kConceptOf)
         if (plan_.buttons & bit) PressConcept(state, c);
+      SpareSticksChord(state);
       return;
     }
     // The brain's plan (step 0): the same actions.
@@ -481,6 +500,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     if (plan_.ads) PressConcept(state, 11);
     if (plan_.sprint && plan_.forward > 0.5f) PressConcept(state, 22);
     if (plan_.b) PressConcept(state, 16);  // B on foot: the knife; in a seat, its own binding of the concept
+    SpareSticksChord(state);
   }
 #if defined(_WIN32)
   SOCKET pilot_sock_ = INVALID_SOCKET;
@@ -493,7 +513,9 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   std::chrono::steady_clock::time_point request_next_{}, suicide_at_{}, deploy_next_{}, spawn_next_{};
   std::map<uint32_t, uint32_t> magazines_;
   bool bindings_logged_ = false;
-  std::set<int> unbound_told_;  // each weapon state's last logged count
+  std::set<int> unbound_told_;
+  uint16_t sticks_held_ = 0;  // the stick clicks given last poll
+  std::chrono::steady_clock::time_point ls_at_{}, rs_at_{};  // their last new presses  // each weapon state's last logged count
   // Each change of the weapon state's count (the hooked objects': PilotMagazines), with the plan's step and the time:
   // a shot a line, a reload's refill.
   void LogMagazine() {

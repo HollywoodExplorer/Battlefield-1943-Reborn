@@ -190,6 +190,13 @@ int main() {
       s.pos[0] = float(6 * t + (i % 2 ? 0.1 : 0.0));
     });
     Check(Near(SprintTime(jitter), 4.0, 0.3), "SprintTime over uneven ticks: the whole 4 s");
+    // Draw speed (the user, 5 Dec 2026): a switch's press at the step's start to another weapon in hand.
+    auto draw = Track(0, 2, [](double t, Sample& s) { s.held = t < 0.62 ? "Thompson" : "M18_US"; });
+    Check(Near(DrawTime(draw), 0.65, 0.051), "DrawTime: from the step's start to the first sample of another weapon");
+    auto blank = Track(0, 2, [](double t, Sample& s) { s.held = t < 0.3 ? "" : t < 0.9 ? "Thompson" : "M18_US"; });
+    Check(Near(DrawTime(blank), 0.9, 0.051), "DrawTime: an empty name first (a life's start) is not a weapon");
+    auto same = Track(0, 2, [](double, Sample& s) { s.held = "Thompson"; });
+    Check(std::isnan(DrawTime(same)), "DrawTime: no change, no time");
   }
   // The runner: a missing spot (Review Focus 1).
   {
@@ -278,6 +285,28 @@ int main() {
     s.t = 19, s.pos[2] = 20;
     a = r.Tick(s);
     Check(a.kind == Action::kInput && a.input.move[1] == 1.0f, "a new life 10 s later: straight again");
+  }
+  // A new life starts its own count of getting nearer (runs pilot-ads-wake, pilot-ads-crouch1: the last life's best,
+  // about 1.5 m, held against a life spawned 11 m off, and the time since the last death counted as time without
+  // getting nearer: each new life went the brain's way at once and was given up within seconds, four lives running).
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Sample s = AtSpot(0);
+    s.yaw = 3.14159265f;
+    Action a{};
+    for (double t = 0; t <= 3; t += 0.25) s.t = t, s.pos[2] = float(std::max(0.0, 10 - 4 * t)), a = r.Tick(s);
+    s.pos[2] = 0, s.yaw = 0.3f;  // there, 0.3 rad off its heading and never turning
+    for (double t = 3; t <= 40 && a.kind != Action::kRespawn; t += 0.5) s.t = t, a = r.Tick(s);
+    Check(a.kind == Action::kRespawn, "stuck 0.3 rad off for 20 s: a new life");
+    Sample dead{};
+    for (double t = s.t + 0.5; t < s.t + 10; t += 0.5) dead.t = t, r.Tick(dead);  // 10 s on the deploy screen
+    Sample born = AtSpot(dead.t + 0.5);
+    born.pos[2] = 11, born.yaw = 3.14159265f;  // 11 m off, facing it
+    a = r.Tick(born);
+    Check(a.kind == Action::kInput && a.input.move[1] > 0, "the new life, 11 m off: straight there, not the brain's way");
+    born.t += 1, born.pos[2] = 7;
+    a = r.Tick(born);
+    Check(a.kind == Action::kInput && a.input.move[1] > 0, "and getting nearer: still on its way, no new life");
   }
   // A class for the steps after it (`kit <n>`: the deploy screen's) and the game's weapon actions: every
   // weapon of every class (the user, 5 Dec 2026).
@@ -400,6 +429,24 @@ int main() {
     Check(a.kind == Action::kInput && (a.input.buttons & kCrouch), "crouched sprint: crouch at its start");
     a = r.Tick(AtSpot(1.0));
     Check(a.kind == Action::kInput && !(a.input.buttons & kCrouch), "crouched sprint, standing at 1 s: no press");
+  }
+  // A standing sprint that starts crouched stands up first, then sprints (run pilot-ads-crouch2: the sprint's click with
+  // the stand's crouch at once, the stand cancelled the sprint, 4.48 m/s; and both sticks' clicks at once opened the
+  // graphics panel before 0.4.8.8).
+  {
+    Runner r(Parse("at flat\nstep s hold=sprint move=0,1 seconds=3\n"), WakeSpots(), "Wake_Island");
+    Sample down = AtSpot(0);
+    down.crouched = true;
+    Action a = r.Tick(down);
+    Check(a.kind == Action::kInput && (a.input.buttons & kCrouch) && !(a.input.buttons & kSprint),
+          "a sprint from a crouch: stand up first, no sprint yet");
+    down.t = 0.4;
+    a = r.Tick(down);
+    Check(a.kind == Action::kInput && !(a.input.buttons & kSprint), "still crouched: no sprint");
+    Sample up = AtSpot(0.7);
+    a = r.Tick(up);
+    Check(a.kind == Action::kInput && (a.input.buttons & kSprint) && !(a.input.buttons & kCrouch),
+          "standing: the sprint");
   }
   // The runner: a death mid-step, a rerun, a second death fails.
   {

@@ -8494,8 +8494,8 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
       plan->request = 1;
       if (static int told = -1; told != a.step) {  // asked each tick until the life ends: told once a step
         told = a.step;
-        if (a.kit >= 0) REXLOG_INFO("BF pilot test: a new life of kit {} for step {}", a.kit, a.step);
-        else REXLOG_INFO("BF pilot test: no way to {} from here: a new life near it", a.spot.name);
+        REXLOG_INFO("BF pilot test: a new life for step {} (kit {}): {}", a.step, a.kit,
+                    a.kit_change ? "another class's life" : "no way to " + a.spot.name + " from here");
       }
       return true;
     case bf1943::pilot::Action::kSpawnAt:
@@ -8564,6 +8564,9 @@ void PilotTick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& list
       plan.fire = bot.fire, plan.sprint = bot.sprint, plan.ads = bot.ads && bot.enemy, plan.alive = 1;
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
       plan.b = (now < bot.melee_until && ms % 500 < 125) || now < bot.press_until;
+      // A course's walk to a spot is the brain's way only: none of its fighting, so no shot or knife of its own lands in
+      // a step's measure (B stays, to get out of a seat).
+      if (bf1943::pilot::CourseOn()) plan.fire = plan.ads = 0, plan.b = now < bot.press_until;
     }
     if (!soldier && bf1943::pilot::CourseOn()) CourseTick(ctx, base, bot, p, 0, nullptr, now, &plan);
   send:

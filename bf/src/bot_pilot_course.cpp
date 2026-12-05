@@ -29,7 +29,8 @@ constexpr double kNoProgress = 20.0;   // s without getting 2 m nearer a spot: a
 constexpr double kStraight = 35.0, kStraightTurn = 0.6, kStraightStall = 5.0;
 
 const char* const kMetrics[] = {"speed",      "drift",     "rise",          "air_time",     "yaw_rate",   "pitch_rate",
-                                "pitch_min",  "pitch_max", "time_to_speed", "time_to_stop", "sprint_time"};
+                                "pitch_min",  "pitch_max", "time_to_speed", "time_to_stop", "sprint_time",
+                                "draw_time"};
 
 double Wrap(double a) { return std::remainder(a, 2 * kPi); }
 double Dist2D(const float a[3], const float b[3]) { return std::hypot(a[0] - b[0], a[2] - b[2]); }
@@ -333,6 +334,18 @@ double SprintTime(const std::vector<Sample>& s) {
   return best;
 }
 
+// The step's first weapon in hand (an empty name, before a life's first switch, is none) to the first sample of
+// another: a switch pressed at the step's start, its draw (the server's name of the weapon in hand, bots.cpp).
+double DrawTime(const std::vector<Sample>& s) {
+  std::string from;
+  for (const Sample& x : s) {
+    if (x.held.empty()) continue;
+    if (from.empty()) from = x.held;
+    else if (x.held != from) return x.t - s.front().t;
+  }
+  return std::nan("");
+}
+
 Runner::Runner(Course course, std::vector<Spot> spots, std::string map)
     : course_(std::move(course)), spots_(std::move(spots)), map_(std::move(map)) {}
 
@@ -369,7 +382,7 @@ Action Runner::Position(const Sample& s, const Spot& spot, double heading, int k
   }
   if (kit >= 0 && life_kit_ != kit) {  // another class's life: a new one, deployed with this class
     if (kit_asked_at_ < 0) kit_asked_at_ = s.t;
-    kit_respawn_ = true;
+    kit_respawn_ = a.kit_change = true;
     return a.kind = Action::kRespawn, a;
   }
   const double d = Dist2D(s.pos, spot.pos);
@@ -434,8 +447,11 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
                      : m == "pitch_max"     ? PitchMax(samples)
                      : m == "time_to_speed" ? TimeToSpeed(samples, release)
                      : m == "time_to_stop"  ? TimeToStop(samples, release)
+                     : m == "draw_time"     ? DrawTime(samples)
                                             : SprintTime(samples);
-    if (std::isnan(v)) results_.push_back({st.name, m, 0, "failed", std::string("never moved; ") + note});
+    if (std::isnan(v))
+      results_.push_back({st.name, m, 0, "failed",
+                          std::string(m == "draw_time" ? "the weapon in hand never changed; " : "never moved; ") + note});
     else results_.push_back({st.name, m, v, "ok", note});
   }
 }
@@ -564,12 +580,17 @@ Action Runner::Tick(const Sample& s) {
     a.input.move[0] = moving ? st.move[0] : 0, a.input.move[1] = moving ? st.move[1] : 0;
     if (st.look[0] != 0 || st.look[1] != 0) a.input.raw_look = true, a.input.look[0] = st.look[0], a.input.look[1] = st.look[1];
     a.input.buttons = moving ? st.hold : uint16_t(st.hold & ~kSprint);
+    // A standing sprint from a crouch: stand up first (the crouch's press below), then sprint. The two at once, the
+    // stand cancelled the sprint (run pilot-ads-crouch2: 4.48 m/s); and before 0.4.8.8 both sticks' clicks together
+    // opened the graphics panel, which kept the pad.
+    if (!st.crouch && s.crouched) a.input.buttons &= uint16_t(~kSprint);
     if (st.press && std::fmod(t, st.press_every) < kPress) a.input.buttons |= st.press;
     // The pose is a toggle: pressed while the soldier's differs from the step's, 0.6 s apart for the game to show it.
     // A sprint stands the soldier up, so a crouched sprint's press is at its start only.
     if (s.t - crouch_at_ < kPress) {
       a.input.buttons |= kCrouch;
-    } else if (s.crouched != st.crouch && s.t - crouch_at_ >= kPoseWait && (!(st.hold & kSprint) || t < kPress)) {
+    } else if (s.crouched != st.crouch && s.t - crouch_at_ >= kPoseWait &&
+               (!(st.hold & kSprint) || !st.crouch || t < kPress)) {
       crouch_at_ = s.t;
       a.input.buttons |= kCrouch;
     }
