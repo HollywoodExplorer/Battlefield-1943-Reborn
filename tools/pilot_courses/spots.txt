@@ -1,0 +1,7 @@
+# The pilot's test spots: <map> <name> <x> <y> <z> <heading> [<team>] (bots.cpp YawTo: forward = (-sin h, 0, cos h);
+# team: the side whose home spawn it is near, 1 the US, 2 Japan; the flags start neutral, so only the home bases spawn).
+# Found by tools/find_spots.py from bf/data/bots/navmesh/<map>.nav (25 x 10 m within 0.2 m), nearest the home spawn
+# (4 Dec 2026, run pilot-spawns-*: one home spawn a side, five neutral flags).
+Wake_Island flat -558.0 228.80 27.0 -1.5708 1    # the US carrier's deck, 7 m from its spawn (Japan's: -161 230.30 -539)
+Guadalcanal flat -306.0 181.82 -298.0 -1.5708 1  # by the US base, a straight route from its spawn (Japan's: 185 190.07 375 0)
+Iwo_Jima flat -470.0 18.81 110.0 -1.5708 1       # by the US base, 27 m from its spawn (Japan's: 93 21.10 -467)
