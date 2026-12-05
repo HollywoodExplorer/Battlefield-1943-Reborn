@@ -270,6 +270,15 @@ REX_HOOK_RAW(sub_824EBA48) {
   __imp__sub_824EBA48(ctx, base);
   const int64_t half_second = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                   std::chrono::milliseconds(500)).count();
+#if defined(BF_DEV_TOOLS)
+  // BF_DEV_NO_SIGN_IN_ASK=1 (tests): not asked, so the switch stalls as before and the restart (game_menu.cpp
+  // SwitchStalled) takes over.
+  static const bool no_ask = [] {
+    const char* v = std::getenv("BF_DEV_NO_SIGN_IN_ASK");
+    return v && *v == '1';
+  }();
+  if (no_ask) return;
+#endif
   if (failing && g_cut_watch.exchange(false)) g_sign_in_ask_at = Now() + half_second;
   if (int64_t at = g_sign_in_ask_at.load(); at && Now() > at && g_sign_in_ask_at.compare_exchange_strong(at, 0)) {
     REXLOG_INFO("BF online: no sign in again after the switch's cut: asked for, as the game's menu asks");
