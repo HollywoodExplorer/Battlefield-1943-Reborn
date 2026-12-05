@@ -22,6 +22,9 @@ import time
 from pathlib import Path
 
 
+WALK_WINDOWS = 20  # 5 s each: --walk ends the run once it has these (the first line is the stick's start)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", required=True, help="the developer build's folder (bf1943 or bf1943.exe in it)")
@@ -47,6 +50,8 @@ def main():
                     "joining (BF_WALK_TEST: speed, steps back and the largest step every 5 s)")
     ap.add_argument("--walk-stick", default="", help="with --walk: lx (strafe, default), ly (forward), rx (turn right: "
                     "the summary's turn rate), ry (BF_WALK_STICK)")
+    ap.add_argument("--after-leave", type=float, default=0, metavar="S", help="when the player leaves the server, "
+                    "the game kept running S s more (what it does back at the menu, e.g. a backend switch's sign in)")
     ap.add_argument("--trace", type=float, default=15.0, help="the bots' trace: a snapshot every that many seconds "
                     "and every action (0: off); tools/bot_trace.py reads it")
     a = ap.parse_args()
@@ -71,7 +76,7 @@ def main():
     (out / "user" / "bf1943-settings.txt").write_text(settings)
 
     maps = ["wake", "guadalcanal", "iwo", "coral"] if a.maps == "all" else a.maps.split(",")
-    env = dict(os.environ, BF_AUTO_JOIN="1", BF_TEST_HOST=f"3,{a.rate},{a.bots}",
+    env = dict(os.environ, BF_AUTO_JOIN="1", BF_TEST_HOST=f"{os.environ.get('BF_TEST_HOST_DELAY', '3')},{a.rate},{a.bots}",
                BF_TEST_MAPS=a.maps, BF_TEST_TIME_LIMIT=str(a.minutes), BF_TEST_TICKETS=str(a.tickets))
     if a.spectate:  # no pilot: the spawn screen's first press only (past Loading complete, no soldier)
         env.update(BF_BOT_SPECTATE=str(a.spectate), BF_SPAWN_PRESSES="a")
@@ -97,7 +102,7 @@ def main():
     proc = subprocess.Popen(args, env=env, cwd=build, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     server_log = out / "user" / "private_match" / "server.log"
     deadline = time.time() + 600 + len(maps) * (a.minutes * 60 + 150)
-    ends = 0
+    ends, walked = 0, False
     try:
         while proc.poll() is None and time.time() < deadline:
             time.sleep(5)
@@ -111,6 +116,17 @@ def main():
                 break
             if "left the game" in text:  # the player is gone (dropped, or the client quit): nothing more to play
                 print("  the player left the server before the rotation ended", flush=True)
+                if a.after_leave > 0:
+                    print(f"  the game kept running {a.after_leave:.0f} s more (--after-leave)", flush=True)
+                    end = time.time() + a.after_leave
+                    while proc.poll() is None and time.time() < end:
+                        time.sleep(1)
+                break
+            # A walk test is measured, not played out: a round tied at the time limit waits for the next ticket lost
+            # (match_rules.cpp), which a soldier turning on the spot among a few bots may not give for many minutes.
+            if a.walk >= 0 and log.exists() and log.read_text(errors="replace").count("BF walk test: ") >= WALK_WINDOWS + 1:
+                walked = True
+                print(f"  the walk test has its {WALK_WINDOWS} windows", flush=True)
                 break
     finally:
         if proc.poll() is None:
@@ -124,7 +140,7 @@ def main():
     if trace.exists():
         print(f"\nthe bots' trace: {trace}", flush=True)
         subprocess.run([sys.executable, str(Path(__file__).with_name("bot_trace.py")), str(trace), "--png", str(out / "heat")])
-    return 0 if ends >= len(maps) else 1
+    return 0 if ends >= len(maps) or walked else 1
 
 
 def summarize(log, server_log, maps, ends, code, out):
