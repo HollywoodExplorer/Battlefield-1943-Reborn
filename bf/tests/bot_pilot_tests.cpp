@@ -5,6 +5,8 @@
 #include "bot_pilot_plan.h"
 
 #include <cmath>
+#include <fstream>
+#include <sstream>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -295,6 +297,22 @@ int main() {
     auto res = r.TakeResults();
     Check(res.size() == 1 && res[0].status == "death" && Near(res[0].value, 4.0, 0.01), "the death at 4 s is the result");
     Check(a.kind == Action::kSpawnAt, "and the next step goes on");
+  }
+  // The courses in tools/pilot_courses (run from the repository's root).
+  for (const char* file : {"tools/pilot_courses/movement.course", "tools/pilot_courses/quick.course"}) {
+    std::ifstream f(file);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    Course c;
+    std::string error;
+    const bool ok = ParseCourse(ss.str(), &c, &error);
+    if (!ok) std::printf("  %s: %s\n", file, error.c_str());
+    Check(ok && !c.steps.empty(), file);
+    if (std::string(file).find("movement") != std::string::npos) {
+      int acts = 0;
+      for (const Step& st : c.steps) acts += st.kind == Step::kAct;
+      Check(acts >= 30, "the movement course has at least 30 steps");
+    }
   }
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures;
