@@ -1,0 +1,222 @@
+# The bot pilot: a test driver that plays like a bot (design, 4 Dec 2026)
+
+## Intent
+
+The pilot drives a real player's soldier with nobody at the controls. Today it can only follow the bots' plan
+(move, aim, fire, sprint, B) or run a fixed walk/turn/jump test. It should become as capable as a bot, and improve
+whenever the bots do, with two modes:
+
+- **Test mode**: a diagnostic course of required tests, each measured and compared with the original game.
+- **Play mode**: it plays a match on its own, navigates to the map's features (flags, vehicles, emplacements, water)
+  and, eventually, fights like a bot.
+
+Why: the tick-rate, frame-rate and platform work needs proof that the game still plays as the Xbox 360 game did, and
+that proof has to come from the same path a person's input takes (controller, prediction, our input hooks, the
+network). Bot sims cover the server; only a pilot covers the player's game.
+
+## Goals
+
+1. A course of tests run by one command, unattended, on the Mac first and on Windows and the Deck in batched rounds.
+2. Every value compared with **the reference: the original game at 30 ticks a second and 30 frames a second, with
+   Reborn's timing and logic adjustments switched off** (the recompiled code is the Xbox's own; the Xbox itself is not
+   measured).
+3. The pilot respawns and carries on when it dies, including when a test kills it.
+4. A comprehensive movement catalogue (below), then weapons, swimming, emplacements and vehicles.
+5. Play mode: the bots' brain (`Think`) drives the pilot; anything the bots learn, the pilot gets without separate
+   work.
+
+## Non-goals
+
+- Public or official servers: hosted test matches only, as today.
+- Player builds: everything here is developer-build only (`BF_DEV_TOOLS`), off unless a test asks for it.
+- Measuring a real Xbox 360.
+- Arbitrary teleporting and mid-air spawns in the first phases (see Later).
+- Network conditions (lag, loss): the network test plan's, optional, later.
+
+## Anti-goals (a failure even if it works)
+
+- The server writing the player's input or position directly to make a test pass: the input must go through the
+  player's controller path, or the tests prove nothing about it.
+- Tests that fail on noise: every tolerance comes from repeated reference runs, not a guess.
+- A pilot brain separate from the bots': two brains drift apart and the pilot stops improving with the bots.
+- A course that stops at the first problem: a failed or interrupted step is recorded and the course goes on.
+
+## Constraints
+
+- Developer builds only; hosted matches only; test runs muted; nobody at the machine steers a run
+  (`BF_TEST_NO_HOST_INPUT`, keyboard and mouse off as a pad).
+- No SDK changes without the user's OK; Windows and Linux behavior of player builds unchanged.
+- Iterate on the Mac; run all three machines once enough changes are batched.
+- Commit locally; push only when asked.
+
+## Approaches
+
+- **A. Server-side test director (chosen).** The server already thinks for the player's soldier with the bots' brain
+  (`bots.cpp` `PilotTick`) and sends a plan that the player's game turns into controller input (`dev_pad.cpp`). A test
+  director on the server runs a course, overriding the brain's plan step by step; the plan message grows to cover
+  every control; the server spawns the pilot and practice targets where a step needs them and measures what it is
+  authoritative over. Play mode is the brain with no course. Picked: one brain shared with the bots, and the server
+  can set up what tests need (spawns, targets).
+- B. Client-side scripts (extend `BF_WALK_TEST` and `BF_MATCH_SCRIPT` in `auto_join.cpp`). Quickest for button
+  tests, but no navigation, targets or spawns, and it does not improve with the bots.
+- C. Python runs the course, commanding the server's pilot over the network step by step. Easy to edit, but more
+  moving parts and timing jitter between steps; A's course file gives most of that flexibility.
+
+## How it works (decided)
+
+### Pieces
+
+1. **Plan v2** (server -> player's game, UDP, once a server tick). Today: forward, strafe, yaw error, pitch error,
+   fire, sprint, ADS, alive, B. Added: jump, crouch (the pose toggle), reload, weapon slot wanted (primary, secondary,
+   thrown, kit tool, knife), throw/place, detonate, enter/exit, the left trigger and right trigger as analog values,
+   and later vehicle controls (throttle, brake, steer, the right stick for turrets and planes). A version number and the
+   course step number, so the player's game can log which step each input belongs to.
+2. **The player's game** (`dev_pad.cpp`) maps plan v2 onto the controller, through the game's own button layout, and
+   reports back to the server once a second what only it sees (ammo in the magazine and in reserve, the weapon held,
+   the view's position and turn), on a second UDP port.
+3. **The test director** (server, a new `bot_pilot.cpp` beside `bots.cpp`): reads a course file, runs its steps in
+   order, overrides the brain's plan during a step, measures, and logs one result line per step.
+4. **Spawning**: the pilot spawned at a named spawn point (the game's own spawn call, `sub_8236B688(spawn point,
+   player)`, as the bots' spawns use) before a step that needs a place: the carrier, a land flag its team holds, a
+   vehicle seat. Named spots that are not spawn points (the water, an emplacement) are reached by walking from the
+   nearest spawn point.
+5. **Practice targets**: bots with their thinking off (`Think` skipped, no input written), spawned at a step's spot,
+   standing, crouched or strafing on a set pattern; on either team.
+6. **Course files**: plain text, one step a line, in `tools/pilot_courses/` (e.g. `quick.course`, `full.course`).
+   Read by the server at the match's start (`BF_PILOT_COURSE=<file>`); a new test needs no rebuild.
+7. **Results**: one line per step in the server log (`BF pilot test: <step> <metric> <value> ...`) and a JSON
+   lines file beside it; `tools/pilot_rounds.py` and `tools/regress.py` read the file, compare with the reference and
+   print PASS/FAIL per step.
+
+### Death and respawning
+
+- When the pilot dies during a step, the step is marked interrupted (the cause, where it was), the pilot respawns at
+  the step's spawn point (or its team's default one), and the step runs once more. A second interruption fails the
+  step and the course moves on.
+- Steps that are expected to kill (a fall from height, the explosive pack's blast at close range) say so in the course
+  file; their death is the measurement, not an interruption.
+- The deploy screen: the pilot deploys as today (A), or at the step's spawn point when one is named.
+
+### The reference
+
+- A reference run: the full course at 30 ticks and 30 frames a second, with every Reborn adjustment that changes
+  timing or gameplay switched off (each has a cvar or developer switch; the builder lists them, e.g.
+  `bf_move_tick_scale`, recoil and aim smoothing, head bob, frame pacing), three times.
+- Its values become `tools/pilot_reference.json`: each metric's value and its tolerance (the spread of the three runs,
+  with a floor per metric kind). The user confirms the file once; it is committed and changed only on purpose.
+- Every later run compares with it. A metric outside its tolerance fails its step. Metrics that vary by nature (a
+  route's time through bots) are recorded, never checked.
+
+## The test catalogue
+
+Each test: where, what the pilot does, what is measured. "Windows" are the 5 s windows the walk test already uses.
+Speeds are across the ground, from the server's position (authoritative) and the player's view (what the player sees);
+both are recorded. Turn rates come from the view.
+
+### Movement (the carrier's deck, a short stretch; no full-length walks)
+
+| Test | Input | Measured |
+|---|---|---|
+| Stand still | nothing, 5 s | drift (should be 0), view steadiness |
+| Walk forward, back, strafe left, strafe right | full stick, one direction each, 2 windows | speed each |
+| Walk diagonals (4) | full stick at 45 degrees | speed each (the game's diagonal speed) |
+| Half stick | 50% forward | speed (the stick's response) |
+| Start and stop | full stick from still; release at speed | time to 90% speed; time to still |
+| Sprint | sprint toggle, forward | speed, how long a sprint lasts, recovery before the next |
+| Sprint turning | sprint with a turn | speed while turning; whether the turn ends the sprint |
+| Turn | right stick full left, full right, half | yaw rate each |
+| Look | right stick full up, full down | pitch rate; the pitch limits |
+| Jump standing | A, standing | rise, time in the air |
+| Jump moving | A while walking forward, back, left, right, each diagonal | rise, distance covered in the air, speed after landing |
+| Jump sprinting | A while sprinting | rise, distance; whether the sprint survives the jump |
+| Jump cadence | A held / pressed again on landing | the shortest time between jumps |
+| Crouch | crouch toggle | time down, time up, the view's drop |
+| Crouch walk | crouched, forward, back, strafe, diagonals | speed each |
+| Crouch and jump | A while crouched | whether it stands, jumps, or nothing |
+| Crouch sprint | sprint while crouched | whether it stands to sprint; speed |
+| Walk off an edge | walk off the deck into the sea | fall time, landing in water, damage taken |
+
+### Land (a land flag's spawn point)
+
+| Test | Input | Measured |
+|---|---|---|
+| Walk on flat ground | forward, strafe | speed (against the deck's) |
+| Slopes | up and down a known slope | speed each way |
+| Fall from height | walk off a known drop (expected death allowed) | fall speed, damage at landing |
+
+### Water (walk from the carrier's deck, or a beach)
+
+| Test | Input | Measured |
+|---|---|---|
+| Swim | forward, back, strafe, diagonals | speed each |
+| Swim sprint | sprint in water | speed (or that it cannot) |
+| Into and out of water | from a beach | time to start swimming, time to stand |
+
+### Weapons (the carrier, practice targets at known ranges; each kit in turn)
+
+| Test | Input | Measured |
+|---|---|---|
+| Full magazine | fire held until empty, primary | shots, rate of fire, time to empty |
+| Reload | reload with rounds left; reload empty | time each; rounds after |
+| Aim down sights | ADS on and off | time to zoom in and out; the view's zoom |
+| Recoil and spread | bursts at a target at 10, 25, 50 m | hits, the view's kick per shot |
+| Secondary | switch, fire a magazine, reload | switch time, rate, reload time |
+| Thrown explosive | grenade or explosive pack at a target at known range | throw distance, fuse or detonation time, damage at distances |
+| Rifle grenade, anti-tank | fire at a target or a parked vehicle | flight time, damage |
+| Knife | at a standing target | reach, swings to kill |
+| Damage | each weapon at targets at 10, 25, 50 m | damage per hit, shots to kill |
+| Tool | the repair tool on a damaged vehicle | repair rate |
+
+### Emplacements and vehicles (later phases)
+
+| Test | Input | Measured |
+|---|---|---|
+| Fixed guns (HMG, Bofors AA) | walk to it, B, traverse full left/right/up/down, fire | enter time, traverse rates, rate of fire |
+| Jeep, tank, boat, landing craft | spawn in the seat or walk and enter; full throttle, full lock | top speed, acceleration (0 to 8 m/s), turn rate |
+| Plane | from its spawn: take off, climb, level, bail out | take-off speed, climb rate, parachute fall speed |
+
+## Play mode
+
+- The pilot with no course: `Think` as the bots use it, the pilot's own spawn choices, and the bots' goals (flags,
+  enemies). New abilities the bots gain (driving, flying, fighting better) reach the pilot through plan v2 as the
+  pilot's message grows to carry them.
+- "Navigate to a feature": a course step or a play-mode goal of the form `goto <feature>` (a flag, a vehicle kind,
+  an emplacement, the water, a named spot), using the bots' paths.
+- Runs report what the pilot did (time at flags, captures, kills, deaths, vehicle time), as the bot trace does.
+
+## Phases
+
+1. Plan v2, the director, course files, results lines, death and respawn handling; the movement catalogue on the
+   carrier; the reference run for movement.
+2. Weapons on the carrier with practice targets (needs the soldier's health and the magazine's count: see Open).
+3. Spawning at land flags; land and water tests.
+4. Emplacements and vehicles.
+5. Play mode's `goto <feature>` and reports.
+6. Fighting: the pilot fights as bots do, measured against bots (kills, deaths, time to kill).
+
+`regress.py` gets a quick course (a few minutes: the core movement and one magazine) and a full course.
+
+## Open (for the builder to find; each blocks only its tests)
+
+- The soldier's health (for damage and practice targets) and the magazine's count (for magazine and reload tests): not
+  mapped yet (vehicle health is: `VehicleHealth`). Find both, or measure from the player's game (the HUD's numbers).
+- The game's button layout for crouch, reload and the weapon slots on the controller (`docs/input-concepts.md` has
+  the concepts: 15 the pose toggle, 20 reload, 22 sprint; the pad mapping is the game's default layout).
+- Whether the spawn call works for a human player mid-round (it does for bots), and what the deploy screen does
+  meanwhile.
+- The list of Reborn adjustments to switch off for the reference run, each with its switch.
+- Whether a server-side position write moves a player's soldier cleanly (the Later teleport).
+
+## Later
+
+- Teleporting to any spot and mid-air starts (a server-side position write, if it moves the soldier cleanly).
+- Network conditions on courses (optional, the network test plan).
+- Other maps' courses (Guadalcanal, Iwo Jima, Coral Sea's planes).
+
+## Calls made here (not the user's)
+
+- A new `bot_pilot.cpp` for the director (bots.cpp is 10,000 lines); the brain stays in bots.cpp.
+- Course files as plain text in `tools/pilot_courses/`; results as JSON lines plus log lines.
+- A step interrupted by a death runs once more, then fails.
+- Tolerances from three reference runs' spread, with a floor per metric kind.
+- Weapons on the carrier (open, flat, near spawns); land and water after spawning at flags works.
