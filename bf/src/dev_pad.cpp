@@ -481,6 +481,10 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     state.thumb_rx = stick(plan_.raw_look ? plan_.look_x : plan_.yaw_error * turn_gain_ * yaw_sign_);
     state.thumb_ry = stick(plan_.raw_look ? plan_.look_y : plan_.pitch_error * turn_gain_ * pitch_sign_);
     if (plan_.step) {  // a course's step: its buttons as they are
+      if (plan_.step != logged_step_) {  // its start on this side's clock (tools/pilot_weapons.py: draws, reloads)
+        logged_step_ = plan_.step;
+        REXLOG_INFO("BF pilot step: {} begins", plan_.step);
+      }
       LogMagazine();
       if (!bindings_logged_) {
         auto* ks = rex::system::kernel_state();
@@ -516,6 +520,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   std::chrono::steady_clock::time_point request_next_{}, suicide_at_{}, deploy_next_{}, spawn_next_{};
   std::map<uint32_t, uint32_t> magazines_;
   bool bindings_logged_ = false;
+  uint16_t logged_step_ = 0;
   std::set<int> unbound_told_;
   uint16_t sticks_held_ = 0;  // the stick clicks given last poll
   std::chrono::steady_clock::time_point ls_at_{}, rs_at_{};  // their last new presses  // each weapon state's last logged count

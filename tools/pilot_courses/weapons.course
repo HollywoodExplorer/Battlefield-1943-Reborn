@@ -4,18 +4,23 @@
 # weapon in hand (the server's); the player's game logs each change of the magazine's count ("BF pilot magazine",
 # dev_pad.cpp). Expected (class-loadouts): rifleman 8, rifle grenade 3, grenades 2; infantry 30, anti-tank 3, grenades
 # 2; scout 5, pistol 7, two charges (placed, then set off). Each switch measures its draw (draw_time: the press to the
-# new weapon in hand, the server's). Explosive steps may kill the pilot (death=expected).
+# new weapon in hand, the server's); fire is held through the gun's and the secondary's switches, so the player's log
+# times the draw to the first shot (tools/pilot_weapons.py draw_fire). gun_few leaves the magazine part full for a
+# manual reload (reload); an empty one refills on its own after a timer (reload_empty: ammo is unlimited). Explosive
+# steps may kill the pilot (death=expected).
 kit 0
 at base_us
 step gun_taps press=fire/0.5 seconds=6
 step gun_hold hold=fire seconds=4
-step rest seconds=1
+step rest seconds=4
+step gun_few press=fire/10 seconds=1
+step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
-step to_secondary press=next_weapon/10 seconds=2 measure=draw_time
+step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
 step secondary_taps press=fire/1.5 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 seconds=2 measure=draw_time
+step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
@@ -29,13 +34,15 @@ kit 1
 at base_us
 step gun_taps press=fire/0.5 seconds=6
 step gun_hold hold=fire seconds=4
-step rest seconds=1
+step rest seconds=4
+step gun_few press=fire/10 seconds=1
+step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
-step to_secondary press=next_weapon/10 seconds=2 measure=draw_time
+step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
 step secondary_taps press=fire/1.5 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 seconds=2 measure=draw_time
+step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
@@ -49,13 +56,15 @@ kit 2
 at base_us
 step gun_taps press=fire/0.5 seconds=6
 step gun_hold hold=fire seconds=4
-step rest seconds=1
+step rest seconds=4
+step gun_few press=fire/10 seconds=1
+step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
-step to_secondary press=next_weapon/10 seconds=2 measure=draw_time
+step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
 step secondary_taps press=fire/1.5 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 seconds=2 measure=draw_time
+step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
@@ -69,13 +78,15 @@ kit 0
 at base_jp
 step gun_taps press=fire/0.5 seconds=6
 step gun_hold hold=fire seconds=4
-step rest seconds=1
+step rest seconds=4
+step gun_few press=fire/10 seconds=1
+step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
-step to_secondary press=next_weapon/10 seconds=2 measure=draw_time
+step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
 step secondary_taps press=fire/1.5 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 seconds=2 measure=draw_time
+step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
@@ -89,13 +100,15 @@ kit 1
 at base_jp
 step gun_taps press=fire/0.5 seconds=6
 step gun_hold hold=fire seconds=4
-step rest seconds=1
+step rest seconds=4
+step gun_few press=fire/10 seconds=1
+step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
-step to_secondary press=next_weapon/10 seconds=2 measure=draw_time
+step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
 step secondary_taps press=fire/1.5 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 seconds=2 measure=draw_time
+step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
@@ -109,13 +122,15 @@ kit 2
 at base_jp
 step gun_taps press=fire/0.5 seconds=6
 step gun_hold hold=fire seconds=4
-step rest seconds=1
+step rest seconds=4
+step gun_few press=fire/10 seconds=1
+step rest_r seconds=1
 step gun_reload press=reload/10 seconds=5
-step to_secondary press=next_weapon/10 seconds=2 measure=draw_time
+step to_secondary press=next_weapon/10 hold=fire seconds=2 measure=draw_time death=expected
 step secondary_taps press=fire/1.5 seconds=9 death=expected
 step rest2 seconds=1
 step secondary_reload press=reload/10 seconds=5
-step to_gun press=next_weapon/10 seconds=2 measure=draw_time
+step to_gun press=next_weapon/10 hold=fire seconds=2 measure=draw_time
 step to_thrown_1 press=previous_weapon/10 seconds=1.5 measure=draw_time
 step throw_1 press=fire/10 seconds=3 death=expected
 step to_thrown_2 press=previous_weapon/10 seconds=1.5 measure=draw_time
