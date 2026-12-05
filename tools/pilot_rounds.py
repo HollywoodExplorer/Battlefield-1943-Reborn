@@ -16,10 +16,70 @@ import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+
+RESTARTED = re.compile(r"BF restart: started again \(PID (\d+)")
+
+
+def pid_alive(pid):
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+class Game:
+    """The game, followed when it starts itself again (a backend switch that never signed in, an update): the program
+    before logs "BF restart: started again (PID n)", and the new one writes the same log (the old one is
+    bf1943.previous.log by then)."""
+
+    def __init__(self, proc, log):
+        self.proc, self.pid, self.log, self.restarts = proc, proc.pid, log, 0
+
+    def running(self):
+        if self.pid == self.proc.pid and self.proc.poll() is None:
+            return True
+        if self.pid != self.proc.pid and pid_alive(self.pid):
+            return True
+        for f in (self.log.with_name("bf1943.previous.log"), self.log):
+            pids = RESTARTED.findall(f.read_text(errors="replace")) if f.exists() else []
+            if pids and int(pids[-1]) != self.pid and int(pids[-1]) != self.proc.pid and pid_alive(int(pids[-1])):
+                self.pid, self.restarts = int(pids[-1]), self.restarts + 1
+                print(f"  the game started itself again (PID {self.pid}): followed", flush=True)
+                return True
+        return False
+
+    def stop(self):
+        if self.pid == self.proc.pid:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(20)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+        elif pid_alive(self.pid):
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(self.pid), "/F"], capture_output=True)
+            else:
+                os.kill(self.pid, signal.SIGTERM)
+                for _ in range(40):
+                    if not pid_alive(self.pid):
+                        break
+                    time.sleep(0.5)
+                else:
+                    os.kill(self.pid, signal.SIGKILL)
+
+    def code(self):
+        return self.proc.returncode if self.pid == self.proc.pid else 0  # a followed game: stopped by us
 
 
 WALK_WINDOWS = 20  # 5 s each: --walk ends the run once it has these (the first line is the stick's start)
@@ -100,11 +160,12 @@ def main():
     print(f"pilot rounds: {len(maps)} map(s) at {a.rate} Hz ({a.minutes} min, {a.bots} bots), the game started at "
           f"{a.start_rate or a.rate} Hz; logs in {out}", flush=True)
     proc = subprocess.Popen(args, env=env, cwd=build, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    game = Game(proc, log)
     server_log = out / "user" / "private_match" / "server.log"
     deadline = time.time() + 600 + len(maps) * (a.minutes * 60 + 150)
     ends, walked = 0, False
     try:
-        while proc.poll() is None and time.time() < deadline:
+        while game.running() and time.time() < deadline:
             time.sleep(5)
             text = server_log.read_text(errors="replace") if server_log.exists() else ""
             n = text.count("BF rotation: the round is over")
@@ -119,7 +180,7 @@ def main():
                 if a.after_leave > 0:
                     print(f"  the game kept running {a.after_leave:.0f} s more (--after-leave)", flush=True)
                     end = time.time() + a.after_leave
-                    while proc.poll() is None and time.time() < end:
+                    while game.running() and time.time() < end:
                         time.sleep(1)
                 break
             # A walk test is measured, not played out: a round tied at the time limit waits for the next ticket lost
@@ -129,13 +190,10 @@ def main():
                 print(f"  the walk test has its {WALK_WINDOWS} windows", flush=True)
                 break
     finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(20)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-    summarize(log, server_log, maps, ends, proc.returncode, out)
+        game.stop()
+    if game.restarts:
+        print(f"the game started itself again {game.restarts} time(s)", flush=True)
+    summarize(log, server_log, maps, ends, game.code(), out)
     trace = server_log.parent / "user" / "bot_trace.jsonl"
     if trace.exists():
         print(f"\nthe bots' trace: {trace}", flush=True)
