@@ -41,10 +41,13 @@
 namespace bf1943 {
 void GameCommand(const std::string& name, const std::string& args);  // auto_join.cpp: as the game's menu sends it
 void DevScanGuestRanges(const uint8_t* base, const std::function<void(uint64_t, uint64_t)>& fn);  // bots.cpp
+std::vector<std::pair<uint32_t, uint32_t>> PilotMagazines(const uint8_t* base);  // below: each weapon state's count
 }
 #include <functional>
 #include <fmt/format.h>
 #include <rex/system/kernel_state.h>
+#include "guest_readable.h"
+#include <rex/hook.h>
 #if defined(_WIN32)
 #include <winsock2.h>
 #else
@@ -59,6 +62,59 @@ void DevScanGuestRanges(const uint8_t* base, const std::function<void(uint64_t, 
 
 namespace bf1943 {
 namespace {
+
+// Where a found count lives, for a hook that reads it without a scan: the object holding each of its addresses (the
+// nearest word before it that points to a vtable in the image), the places that point into those objects, and the
+// places that point to those places' objects, in the heaps and the image's data (marked "image": a path from there
+// is stable). Each logged as "BF pilot ammo trace".
+void TraceHolders(const uint8_t* base, const std::vector<uint32_t>& at) {
+  auto* mem = rex::system::kernel_state()->memory();
+  const auto readable = [&](uint32_t a, uint32_t n) { return a >= 0x10000 && GuestCommittedReadable(mem, a, n); };
+  const auto be32 = [&](uint32_t a) {
+    const uint8_t* p = base + a;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  const auto code = [](uint32_t a) { return a >= 0x82000000u && a < 0x84000000u; };
+  const auto holder = [&](uint32_t a, uint32_t reach) -> std::pair<uint32_t, uint32_t> {  // object start, vtable
+    for (uint32_t off = 0; off <= reach && off <= a; off += 4) {
+      const uint32_t o = (a & ~3u) - off;
+      if (!readable(o, 4)) break;
+      const uint32_t v = be32(o);
+      if (code(v) && readable(v, 4) && code(be32(v))) return {o, v};
+    }
+    return {0, 0};
+  };
+  const auto every = [&](auto&& fn) {  // the heaps, then the image's data
+    DevScanGuestRanges(base, [&](uint64_t s, uint64_t e) {
+      for (uint64_t a = s; a + 4 <= e; a += 4) fn(uint32_t(a), false);
+    });
+    for (uint64_t r = 0x82000000; r < 0x84000000; r += 0x10000)
+      if (readable(uint32_t(r), 0x10000))
+        for (uint64_t a = r; a < r + 0x10000; a += 4) fn(uint32_t(a), true);
+  };
+  std::vector<uint32_t> objects;
+  for (uint32_t a : at) {
+    const auto [o, v] = holder(a, 0x2000);
+    REXLOG_INFO("BF pilot ammo trace: count at {:08X} in an object at {:08X} (+{:#x}), vtable {:08X}", a, o, a - o, v);
+    if (o) objects.push_back(o);
+  }
+  for (int level = 1; level <= 2 && !objects.empty(); ++level) {
+    std::vector<uint32_t> next;
+    int logged = 0;
+    every([&](uint32_t a, bool image) {
+      const uint32_t w = be32(a);
+      for (uint32_t o : objects)
+        if (w >= o && w < o + 0x40 && logged < 60) {
+          const auto [ho, hv] = image ? std::pair<uint32_t, uint32_t>{0, 0} : holder(a, 0x1000);
+          REXLOG_INFO("BF pilot ammo trace: level {}: {:08X}{} points to {:08X}+{:#x}; it is in an object at {:08X} "
+                      "(+{:#x}), vtable {:08X}", level, a, image ? " (image)" : "", o, w - o, ho, ho ? a - ho : 0, hv);
+          ++logged;
+          if (ho && std::find(next.begin(), next.end(), ho) == next.end()) next.push_back(ho);
+        }
+    });
+    objects = std::move(next);
+  }
+}
 
 // BF_PILOT_AMMO_SCAN=<rounds> (a course's steps, the player's game): where the player's game keeps the magazine's count
 // (the server's weapon has none: run pilot-weapon-probe2). At the first press of fire, every place in guest memory
@@ -133,6 +189,19 @@ void PilotAmmoScan(uint16_t buttons, int step) {
     return false;
   });
   if (firing && !fire) std::erase_if(cands, [](const Candidate& c) { return c.down == 0; });
+  static bool traced = false;
+  if (firing && !fire && !traced) {  // the count: the words stepping most by one (one count and its mirrors)
+    uint16_t most = 0;
+    for (const Candidate& c : cands)
+      if (c.kind == 0) most = std::max(most, c.ones);
+    if (most >= 20) {
+      traced = true;
+      std::vector<uint32_t> at;
+      for (const Candidate& c : cands)
+        if (c.kind == 0 && c.ones + 2 >= most) at.push_back(c.at);
+      TraceHolders(base, at);
+    }
+  }
   firing = fire;
   const auto now = std::chrono::steady_clock::now();
   if (now < next_log && step == last_step) return;
@@ -148,6 +217,9 @@ void PilotAmmoScan(uint16_t buttons, int step) {
     out += fmt::format(" [{:08X}{} {} ones {} jumps {} up {}]", top[i]->at, "wht"[top[i]->kind], top[i]->last,
                        top[i]->ones, top[i]->jumps, top[i]->up);
   REXLOG_INFO("BF pilot ammo scan: step {} fire {}: {} left:{}", step, int(fire), cands.size(), out);
+  std::string mags;
+  for (const auto& [obj, count] : PilotMagazines(base)) mags += fmt::format(" [{:08X}: {}]", obj, count);
+  REXLOG_INFO("BF pilot magazine (hooked): step {}:{}", step, mags);
 }
 
 struct Press {
@@ -427,5 +499,40 @@ rex::IModule* DevPadModule() {
 }
 
 }  // namespace bf1943
+
+// The player's game's weapon state (run pilot-ammo-trace1: the magazine's count found by BF_PILOT_AMMO_SCAN lay at +0x114
+// of an object whose constructor sub_8246BFF0 stores the vtables 0x82022A70 and, at +144, 0x82022A3C, and whose
+// destructor sub_82466B18 puts them back): each made is kept, each destroyed forgotten, so the count is read at once,
+// wherever the heap puts it.
+namespace {
+std::mutex g_weapon_states_mutex;
+std::vector<uint32_t> g_weapon_states;
+}  // namespace
+namespace bf1943 {
+std::vector<std::pair<uint32_t, uint32_t>> PilotMagazines(const uint8_t* base) {
+  std::lock_guard lock(g_weapon_states_mutex);
+  std::vector<std::pair<uint32_t, uint32_t>> out;
+  for (const uint32_t obj : g_weapon_states) {
+    const uint8_t* p = base + obj + 0x114;
+    out.push_back({obj, uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]});
+  }
+  return out;
+}
+}  // namespace bf1943
+REX_EXTERN(__imp__sub_8246BFF0);
+REX_HOOK_RAW(sub_8246BFF0) {
+  const uint32_t self = ctx.r3.u32;
+  __imp__sub_8246BFF0(ctx, base);
+  std::lock_guard lock(g_weapon_states_mutex);
+  g_weapon_states.push_back(self);
+}
+REX_EXTERN(__imp__sub_82466B18);
+REX_HOOK_RAW(sub_82466B18) {
+  {
+    std::lock_guard lock(g_weapon_states_mutex);
+    std::erase(g_weapon_states, ctx.r3.u32);
+  }
+  __imp__sub_82466B18(ctx, base);
+}
 
 #endif  // BF_DEV_TOOLS
