@@ -284,8 +284,11 @@ std::vector<Press> ParseScript(const std::string& s) {
 class DevPadDriver final : public rex::hid::IInputDriver {
  public:
   DevPadDriver() {
+    // BF_DEV_PAD_ALSO=<script> (tests): presses added to a bot pilot's, the menu driver still walking the menus (a
+    // BF_DEV_PAD script turns it off: auto_join.cpp): a chord at a time in a hosted match.
     const char* script = std::getenv("BF_DEV_PAD");
-    presses_ = ParseScript(script ? script : "");
+    const char* also = std::getenv("BF_DEV_PAD_ALSO");
+    presses_ = ParseScript(script && *script ? script : also ? also : "");
     REXLOG_INFO("BF dev pad: {} scripted presses, real pads ignored for this run", presses_.size());
   }
 
