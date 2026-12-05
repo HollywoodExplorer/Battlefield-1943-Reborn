@@ -241,22 +241,43 @@ double PitchMax(const std::vector<Sample>& s) {
   for (const Sample& x : s) m = std::max(m, double(x.pitch));
   return m;
 }
+namespace {
+// Speeds and their timing over uneven server positions (a tick moves 0.1 m, the next 0.3 m): a condition counts from
+// the first pair where it holds for 0.2 s (every pair starting in that time), not from one pair.
+constexpr double kHold = 0.2;
+template <class F>
+double FirstHeld(const std::vector<Pair>& ps, double from, double end, F ok) {
+  for (size_t i = 0; i < ps.size(); ++i) {
+    if (ps[i].t < from || ps[i].t >= end || !ok(ps[i])) continue;
+    bool held = true;
+    for (size_t j = i + 1; j < ps.size() && ps[j].t < ps[i].t + kHold; ++j) held = held && ok(ps[j]);
+    if (held) return ps[i].t;
+  }
+  return -1;
+}
+double SpeedBefore(const std::vector<Pair>& ps, double end) {  // the median over the second before `end`
+  std::vector<double> last;
+  for (const Pair& p : ps)
+    if (p.t >= end - 1.0 && p.t < end) last.push_back(p.metres / p.dt);
+  return Median(last);
+}
+}  // namespace
+
+// NaN: the soldier never got going (under 0.5 m/s), so there is nothing to time.
 double TimeToSpeed(const std::vector<Sample>& s, double release) {
   const auto pairs = Pairs(s);
-  if (pairs.empty()) return 0;
+  if (s.empty()) return std::nan("");
   const double end = release > 0 ? release : s.back().t;
-  std::vector<double> last;
-  for (const Pair& p : pairs)
-    if (p.t >= end - 1.0 && p.t < end) last.push_back(p.metres / p.dt);
-  const double full = Median(last);
-  for (const Pair& p : pairs)
-    if (p.t < end && p.metres / p.dt >= 0.9 * full) return p.t - s.front().t;
-  return end - s.front().t;
+  const double full = SpeedBefore(pairs, end);
+  if (full < 0.5) return std::nan("");
+  const double t = FirstHeld(pairs, s.front().t, end, [&](const Pair& p) { return p.metres / p.dt >= 0.9 * full; });
+  return (t < 0 ? end : t) - s.front().t;
 }
 double TimeToStop(const std::vector<Sample>& s, double release) {
-  for (const Pair& p : Pairs(s))
-    if (p.t >= release && p.metres / p.dt < 0.3) return p.t - release;
-  return s.empty() ? 0 : s.back().t - release;
+  const auto pairs = Pairs(s);
+  if (s.empty() || SpeedBefore(pairs, release) < 0.5) return std::nan("");
+  const double t = FirstHeld(pairs, release, 1e300, [](const Pair& p) { return p.metres / p.dt < 0.3; });
+  return (t < 0 ? s.back().t : t) - release;
 }
 // A stretch goes on through dips under 0.25 s: the server's positions come unevenly (a tick moves 0.1 m, the next
 // 0.3 m), and single ticks of a 6 m/s sprint read under the threshold (run pilot-seq: 0.57 s of a 4 s sprint).
@@ -350,7 +371,8 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
                      : m == "time_to_speed" ? TimeToSpeed(samples, release)
                      : m == "time_to_stop"  ? TimeToStop(samples, release)
                                             : SprintTime(samples);
-    results_.push_back({st.name, m, v, "ok", note});
+    if (std::isnan(v)) results_.push_back({st.name, m, 0, "failed", std::string("never moved; ") + note});
+    else results_.push_back({st.name, m, v, "ok", note});
   }
 }
 
@@ -369,7 +391,7 @@ Action Runner::Tick(const Sample& s) {
     const Spot& spot = *FindSpot(spots_, map_, st.spot);
     if (phase_ == Phase::kStart) {
       phase_ = Phase::kPosition;  // every step starts at its spot's start, facing the way it moves
-      since_ = s.t, t0_ = s.t, deaths_on_way_ = 0, samples_.clear();
+      since_ = s.t, t0_ = s.t, deaths_on_way_ = 0, respawns_on_way_ = 0, samples_.clear();
       best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t;
     }
     if (phase_ == Phase::kPosition) {
@@ -386,6 +408,12 @@ Action Runner::Tick(const Sample& s) {
       const bool moves = st.kind == Step::kAct && (st.move[0] != 0 || st.move[1] != 0);
       const double face = spot.heading + (moves ? kStrafeSign * std::atan2(st.move[0], st.move[1]) : 0.0);
       Action a = Position(s, spot, face);
+      // A death asked for that never comes (the game ignoring it) must not ask forever: the 5th time, give up.
+      if (a.kind == Action::kRespawn && ++respawns_on_way_ > kMaxDeathsOnWay) {
+        blocked_.push_back({st.spot, "could not reach " + st.spot + " (stuck, " + std::to_string(kMaxDeathsOnWay) +
+                                         " new lives asked)"});
+        continue;
+      }
       if (a.kind != Action::kInput || a.input.look[0] != 0) return a;
       needs_position_ = false;
       if (st.kind == Step::kAt) {
@@ -434,7 +462,7 @@ Action Runner::Tick(const Sample& s) {
           continue;
         }
         results_.push_back({st.name, "", 0, "interrupted", "died at " + std::to_string(s.t - t0_) + " s"});
-        phase_ = Phase::kPosition, since_ = s.t, deaths_on_way_ = 0, samples_.clear();
+        phase_ = Phase::kPosition, since_ = s.t, deaths_on_way_ = 0, respawns_on_way_ = 0, samples_.clear();
         best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t;
         continue;
       }

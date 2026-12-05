@@ -86,6 +86,15 @@ class Game:
 WALK_WINDOWS = 20  # 5 s each: --walk ends the run once it has these (the first line is the stick's start)
 
 
+def course_end(text):
+    """The server log's line that ends a course: done, or never started (a course or spots file it could not read)."""
+    for line in text.splitlines():
+        if "BF pilot test: course done" in line or "BF pilot test: the course is not run" in line or (
+                "BF pilot test: the course " in line and " has no steps" in line):
+            return line[line.index("BF pilot test:"):]
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", required=True, help="the developer build's folder (bf1943 or bf1943.exe in it)")
@@ -210,8 +219,8 @@ def main():
             if ends >= len(maps):
                 time.sleep(5)
                 break
-            if a.course and "BF pilot test: course done" in text:
-                print("  " + text[text.index("BF pilot test: course done"):].splitlines()[0], flush=True)
+            if a.course and course_end(text):
+                print("  " + course_end(text), flush=True)
                 break
             if "left the game" in text:  # the player is gone (dropped, or the client quit): nothing more to play
                 print("  the player left the server before the rotation ended", flush=True)
@@ -243,7 +252,7 @@ def main():
         for r in rows:
             name = f"{r['step']}.{r['metric']}" if r["metric"] else r["step"]
             print(f"  {r['status']:11} {name:32} {r['value']:9.3f}  {r['note']}")
-        done = server_log.exists() and "BF pilot test: course done" in server_log.read_text(errors="replace")
+        done = server_log.exists() and "BF pilot test: course done" in (course_end(server_log.read_text(errors="replace")) or "")
         return 0 if done and not any(r["status"] in ("failed", "skipped") for r in rows) else 1
     return 0 if ends >= len(maps) or walked or (left and a.after_leave > 0) else 1  # a leave asked for (BF_TEST_LEAVE)
 

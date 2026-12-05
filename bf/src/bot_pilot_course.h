@@ -100,7 +100,7 @@ class Runner {
   size_t index_ = 0;
   Phase phase_ = Phase::kStart;
   bool needs_position_ = false, last_alive_ = false;
-  int tries_ = 0, deaths_on_way_ = 0;
+  int tries_ = 0, deaths_on_way_ = 0, respawns_on_way_ = 0;
   double since_ = -1, t0_ = 0;
   double best_ = 1e9, best_err_ = 1e9, improved_at_ = 0;  // nearest, best facing, when it last got better
   double crouch_at_ = -1e9;  // the last pose press

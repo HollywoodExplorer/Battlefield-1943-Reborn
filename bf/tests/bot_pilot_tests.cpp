@@ -139,6 +139,19 @@ int main() {
     Check(Near(TimeToStop(stop, 3.0), 0.2, 0.06), "TimeToStop 0.2 s");
     auto start = Track(0, 3, [](double t, Sample& s) { s.pos[0] = float(t < 0.5 ? 4 * t * t : 1.0 + 4 * (t - 0.5)); });
     Check(Near(TimeToSpeed(start, 0), 0.45, 0.1), "TimeToSpeed about 0.45 s");
+    // Uneven server positions (final review, Important 2): one stale or long tick decides neither.
+    auto stale_stop = Track(0, 6, [](double t, Sample& s) {
+      const double u = (t > 3.09 && t < 3.11) ? t - 0.05 : t;
+      s.pos[0] = float(u < 3 ? 4 * u : u < 3.2 ? 12 + 4 * (u - 3) - 10 * (u - 3) * (u - 3) : 12.4);
+    });
+    Check(Near(TimeToStop(stale_stop, 3.0), 0.2, 0.07), "TimeToStop 0.2 s through a stale tick");
+    auto spike_start = Track(0, 3, [](double t, Sample& s) {
+      s.pos[0] = float(t > 0.04 && t < 0.06 ? 0.4 : t < 0.5 ? 4 * t * t : 1.0 + 4 * (t - 0.5));
+    });
+    Check(Near(TimeToSpeed(spike_start, 0), 0.45, 0.1), "TimeToSpeed about 0.45 s through a long tick");
+    auto frozen = Track(0, 5, [](double, Sample& s) { s.pos[0] = 3; });
+    Check(std::isnan(TimeToSpeed(frozen, 0)) && std::isnan(TimeToStop(frozen, 3.0)),
+          "a soldier that never moved: no start or stop time");
     auto sprint = Track(0, 8, [](double t, Sample& s) { s.pos[0] = float(t < 5 ? 6 * t : 30 + 4 * (t - 5)); });
     Check(Near(SprintTime(sprint), 5.0, 0.15), "SprintTime 5 s over the walk");
     // The server's positions come unevenly (a tick moves 0.1 m, the next 0.3 m): a sprint at 6 m/s still reads whole.
@@ -333,6 +346,31 @@ int main() {
       respawns += r.Tick(s).kind == Action::kRespawn;
     }
     Check(respawns == 1, "no turn for 20 s: one respawn asked");
+  }
+  // The runner: stuck and alive, and the asked-for death never comes (final review, Important 1): after 4 respawns
+  // asked the spot is given up, its steps skipped, the course done (never asking forever).
+  {
+    Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    Sample stuck = AtSpot(0);
+    stuck.pos[0] = 100;
+    Action a{};
+    int respawns = 0;
+    for (double t = 0; t < 200 && a.kind != Action::kDone; t += 0.5) {
+      stuck.t = t;
+      a = r.Tick(stuck);
+      respawns += a.kind == Action::kRespawn;
+    }
+    auto res = r.TakeResults();
+    Check(a.kind == Action::kDone && respawns == 4, "never dies: 4 respawns asked, then the course goes on");
+    Check(res.size() == 1 && res[0].status == "skipped", "never dies: the spot's step skipped");
+  }
+  // The runner: a metric with no value (a soldier that never moved) is failed, not ok 0.
+  {
+    Runner r(Parse("at flat\nstep ss move=0,1 seconds=2 release_after=1 measure=time_to_speed\n"), WakeSpots(),
+             "Wake_Island");
+    for (int i = 0; i <= 50; ++i) r.Tick(AtSpot(i * 0.05));
+    auto res = r.TakeResults();
+    Check(res.size() == 1 && res[0].status == "failed" && res[0].value == 0, "never moved: time_to_speed failed");
   }
   // The runner: no live samples (Review Focus 4).
   {
