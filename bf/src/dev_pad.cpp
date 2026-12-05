@@ -40,7 +40,11 @@
 
 namespace bf1943 {
 void GameCommand(const std::string& name, const std::string& args);  // auto_join.cpp: as the game's menu sends it
+void DevScanGuestRanges(const uint8_t* base, const std::function<void(uint64_t, uint64_t)>& fn);  // bots.cpp
 }
+#include <functional>
+#include <fmt/format.h>
+#include <rex/system/kernel_state.h>
 #if defined(_WIN32)
 #include <winsock2.h>
 #else
@@ -55,6 +59,96 @@ void GameCommand(const std::string& name, const std::string& args);  // auto_joi
 
 namespace bf1943 {
 namespace {
+
+// BF_PILOT_AMMO_SCAN=<rounds> (a course's steps, the player's game): where the player's game keeps the magazine's count
+// (the server's weapon has none: run pilot-weapon-probe2). At the first press of fire, every place in guest memory
+// holding <rounds> (a full magazine, the class's: 30 the Thompson) as a word, a half word or a whole float is a
+// candidate, read before the shot (the game waits on its pad read); each poll after, one whose value leaves 0..rounds
+// is dropped and its steps down and up are counted; at fire's release, one that never stepped down is dropped. The
+// candidates left are logged each second: the magazine steps down a shot at a time and fills at the reload.
+void PilotAmmoScan(uint16_t buttons, int step) {
+  static const int full = [] {
+    const char* v = std::getenv("BF_PILOT_AMMO_SCAN");
+    return v && *v ? std::atoi(v) : 0;
+  }();
+  if (full <= 0 || full > 1000) return;
+  struct Candidate {
+    uint32_t at;
+    uint8_t kind;  // 0 a word, 1 a half word, 2 a float
+    int16_t last;
+    uint16_t down, up, ones, jumps;  // ones: steps down by exactly one (a shot); jumps: any other change
+  };
+  static std::vector<Candidate> cands;
+  static bool scanned = false, firing = false;
+  static int last_step = -1;
+  static auto next_log = std::chrono::steady_clock::now();
+  auto* ks = rex::system::kernel_state();
+  const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
+  if (!base) return;
+  const auto be32 = [&](uint32_t a) {
+    const uint8_t* p = base + a;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  const auto value = [&](const Candidate& c) -> int {  // -1: not a count
+    const uint32_t w = be32(c.at & ~3u);
+    if (c.kind == 0) return w <= uint32_t(full) ? int(w) : -1;
+    if (c.kind == 1) {
+      const uint32_t h = (c.at & 2) ? (w & 0xFFFF) : (w >> 16);
+      return h <= uint32_t(full) ? int(h) : -1;
+    }
+    float f;
+    std::memcpy(&f, &w, 4);
+    return f >= 0 && f <= float(full) && f == std::floor(f) ? int(f) : -1;
+  };
+  const bool fire = buttons & bf1943::pilot::kFire;
+  if (fire && !scanned) {
+    scanned = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    float ff = float(full);
+    uint32_t fw;
+    std::memcpy(&fw, &ff, 4);
+    DevScanGuestRanges(base, [&](uint64_t start, uint64_t end) {
+      for (uint64_t a = start; a + 4 <= end; a += 4) {
+        const uint32_t w = be32(uint32_t(a));
+        if (w == uint32_t(full)) cands.push_back({uint32_t(a), 0, int16_t(full), 0, 0, 0, 0});
+        else if (w == fw) cands.push_back({uint32_t(a), 2, int16_t(full), 0, 0, 0, 0});
+        else {
+          if ((w >> 16) == uint32_t(full)) cands.push_back({uint32_t(a), 1, int16_t(full), 0, 0, 0, 0});
+          if ((w & 0xFFFF) == uint32_t(full)) cands.push_back({uint32_t(a + 2), 1, int16_t(full), 0, 0, 0, 0});
+        }
+      }
+    });
+    REXLOG_INFO("BF pilot ammo scan: {} places hold {} ({:.0f} ms)", cands.size(), full,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  }
+  if (!scanned) return;
+  std::erase_if(cands, [&](Candidate& c) {
+    const int v = value(c);
+    if (v < 0) return true;
+    if (v < c.last) c.down += uint16_t(c.last - v);
+    else if (v > c.last) ++c.up;
+    if (v == c.last - 1) ++c.ones;
+    else if (v != c.last) ++c.jumps;
+    c.last = int16_t(v);
+    return false;
+  });
+  if (firing && !fire) std::erase_if(cands, [](const Candidate& c) { return c.down == 0; });
+  firing = fire;
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next_log && step == last_step) return;
+  next_log = now + std::chrono::seconds(1), last_step = step;
+  std::vector<const Candidate*> top;
+  for (const Candidate& c : cands) top.push_back(&c);
+  const size_t n = std::min<size_t>(top.size(), 20);
+  const auto score = [](const Candidate* c) { return int(c->ones) - 2 * int(c->jumps); };  // a count, not a swing
+  std::partial_sort(top.begin(), top.begin() + n, top.end(),
+                    [&](const Candidate* a, const Candidate* b) { return score(a) > score(b); });
+  std::string out;
+  for (size_t i = 0; i < n; ++i)
+    out += fmt::format(" [{:08X}{} {} ones {} jumps {} up {}]", top[i]->at, "wht"[top[i]->kind], top[i]->last,
+                       top[i]->ones, top[i]->jumps, top[i]->up);
+  REXLOG_INFO("BF pilot ammo scan: step {} fire {}: {} left:{}", step, int(fire), cands.size(), out);
+}
 
 struct Press {
   double at;
@@ -176,8 +270,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       {bf1943::pilot::kJump, 0x1000},    // A
       {bf1943::pilot::kCrouch, 0x0080},  // the right stick's click (a toggle: run try-btn-rs, 4 Dec 2026)
       {bf1943::pilot::kSprint, 0x0040},  // the left stick's click
-      // ponytail: X as reload is the game's layout but unconfirmed (nothing to see with a full magazine); phase 2's
-      // magazine count confirms it.
+      // X: reload (run pilot-ammo-scan2: the magazine's count went 22 to 30 and 19 to 30 at its presses).
       {bf1943::pilot::kReload, 0x4000},
       {bf1943::pilot::kB, 0x2000},       // B: the knife, enter and exit
   };
@@ -251,6 +344,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     state.thumb_rx = stick(plan_.raw_look ? plan_.look_x : plan_.yaw_error * turn_gain_ * yaw_sign_);
     state.thumb_ry = stick(plan_.raw_look ? plan_.look_y : plan_.pitch_error * turn_gain_ * pitch_sign_);
     if (plan_.step) {  // a course's step: its buttons as they are
+      PilotAmmoScan(plan_.buttons, plan_.step);
       for (const auto& [bit, pad] : kPadFor)
         if (plan_.buttons & bit) state.buttons |= pad;
       if (plan_.buttons & bf1943::pilot::kFire) state.right_trigger = 255;

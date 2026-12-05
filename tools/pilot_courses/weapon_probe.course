@@ -1,0 +1,8 @@
+# Finding the magazine's count (BF_PILOT_AMMO_SCAN=<full magazine>, dev_pad.cpp): fire the gun in hand dry, reload,
+# fire part of a magazine, reload with rounds left. Run pilot-ammo-scan2 (the Thompson, 30): the count steps down a shot.
+at flat
+step fire_mag hold=fire seconds=8
+step reload_empty press=reload/10 seconds=5
+step fire_part hold=fire seconds=1
+step reload_part press=reload/10 seconds=5
+step fire_again hold=fire seconds=2
