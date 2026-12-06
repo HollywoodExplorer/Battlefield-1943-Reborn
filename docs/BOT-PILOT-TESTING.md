@@ -305,6 +305,9 @@ checks it against the reference.
 
 ## Things that will bite you
 
+- The match goes through the main servers, and they turn away a build older than the latest release. The game just
+  sits in the menus with "refused by the version gate" in its log. Pass `--lan` to host on the match's own backend
+  instead, or merge the new release first.
 - Don't rebuild the dev build while a run is using it.
 - If a run gets killed, find its process ID and kill that. Don't kill by name, you'll take out other runs too.
 - On the Mac there's no `timeout` command. Background the run and wait on it instead.
