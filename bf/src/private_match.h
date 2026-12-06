@@ -17,15 +17,22 @@ struct PrivateMatchOptions {
   // 13 Nov 2026, Network type LAN: the match's server answers the sign-in and matchmaking itself (lan_backend.cpp),
   // for this network's players, with no internet: nothing is registered with the main backend, no router is asked.
   bool lan = false;
+  bool local = false;  // with lan: its backend answers this PC only (the map editor app's match, nobody else joins)
+  int lan_port = 0;    // with lan: its backend's FESL port (lan_backend.cpp bf_lan_backend_port); 0: 18241
   bool listed = false;  // Online: shown in everybody's server browser (Community), not only joined by its address
   uint16_t port = 0;    // the UDP port players reach it on; 0: the first free one from 18300
   int tick = 0;         // its tick rate (30, 60, 75, 100); 0: this game's own
   int bots = 0;         // bots in the match (bots.cpp, --bf_bots); 0: none
   // 27 Nov 2026 (TekRantGaming: "custom match screen parity in settings and bot counts ... a toggle for daybreak and
   // nightops presets like the servers have"): the match's size (player_limits.h kServerSizes: 24, 32, 64; the bots fill
-  // to it) and its event (gm_host.cpp bf_world_event: 0 Classic, 1 Night Ops, 2 Daybreak).
+  // to it) and its event (gm_host.cpp bf_world_event: 0 Classic, 1 Night Ops, 2 Daybreak; 3 Reborn Operations since
+  // 0.4.8.9).
   int size = 24;
   int event = 0;
+  // Reborn Operations (event 3), as the server manager passes them (server_rotation.cpp): its times ("night", "dawn",
+  // "plain", separated by commas) and how its rounds are dealt ("deck" shuffled, "alternate" the times in turn, "list"
+  // the maps' own order, an entry "wake:night" with its time). Coral Sea plays its rounds when it is in maps.
+  std::string rotation_times, rotation_style;
   std::string password;  // only players who know it are let in; empty: none
   // The match's world (gm_host.cpp's bf_world_*; world_sync.cpp follows it).
   bool day_night = false;
@@ -40,6 +47,9 @@ struct PrivateMatchOptions {
   // servers; -1: the map's own; else the count) and a round's time limit in minutes (0: none; a round then ends only
   // when a team has no tickets left).
   int tickets = 0, time_limit = 0;
+  // The map editor's match (map_editor.cpp): the server reads this game's maps folder and takes the editor's reload
+  // requests from its control folder. Empty: an ordinary match.
+  std::string maps_dir, editor_control;
 };
 
 struct PrivateMatchStatus {
@@ -49,6 +59,11 @@ struct PrivateMatchStatus {
   std::string reachable;  // "true", "false" or "null" (not known yet)
   int players = 0;
   uint16_t port = 0;  // the UDP port players reach it on
+  // How many times the server was started again after a fault (0.4.8.9: a server whose crash guards passed over damage
+  // ends at a round's end with exit code 3, server_rotation.cpp bf_server_restart_when_damaged, and is started again
+  // here with the same settings and port, as the server manager does for a dedicated server). A change: the host's game
+  // joins it again.
+  int restarts = 0;
 };
 
 // The game's folders as the app resolved them (bf1943_app.h): the server reads the same game, keeps its own user folder.
@@ -56,6 +71,9 @@ void NotePrivateMatchPaths(const std::filesystem::path& game, const std::filesys
 // Starts the server (an earlier one is stopped first); false with the reason when it cannot start.
 bool StartPrivateMatch(const PrivateMatchOptions& options, std::string* why);
 void StopPrivateMatch();
+// lan_backend.cpp: FESL ports for the map editor app's own backend that nothing on this PC holds (18241 when free;
+// Theater 5 above, the registry 9 above); 0: none free.
+int FreeLocalBackendPort();
 PrivateMatchStatus ReadPrivateMatchStatus();
 
 // This PC's address on its network (the one other PCs of the network reach it at), or empty when it has none.
