@@ -192,17 +192,58 @@ at each reload checks the ammunition the game gives.
 
 ### Emplacements and vehicles (later phases)
 
+The user's rules (5 Dec 2026):
+
+- **No ammunition and no reload timers on vehicles' and mounted guns: heat only.** Firing fills a heat gauge; when it
+  is full the gun stops until the heat has gone down. Dissipation is timed from partial heat and from full heat (they
+  may not fall at the same speed), and from almost-full heat.
+- **The planes' bomb**: a countdown after each bomb dropped.
+- **Every discrepancy is the point.** A difference between tick rates (the bots' landing craft: 0 to 8 m/s in
+  0.67-0.70 s at 30 Hz, 0.97-1.13 s at 60 and 100 Hz, three seeds), between sides, between first and third person, or
+  between mouse and stick is a finding to record and account for, not a side question.
+- **Sides**: boats, jeeps and tanks are believed the same for both teams (the user: no numerical differences
+  expected); each is tested on both sides to confirm it. Planes differ by design: the American Corsair and the
+  Japanese Zero handle differently, and each is measured on its own (their difference is the reference, not a fault).
+- **Camera**: most vehicles and mounted guns have a first- and a third-person view. Every test of a seat with both is
+  run in both, and the camera's distance from the vehicle is measured in each (a wrong distance at a tick rate, or a
+  bug, shows here).
+- **Mouse and stick**: aiming is driven by the pad's right stick and by the mouse (simulated), each test in both:
+  mouse aiming is where inconsistencies have been found.
+
 **Every vehicle type** the maps have, both sides' (found from each level's vehicle spawn points, which the server
 already records and names), and every fixed gun. Each in every seat that has controls (the driver's, the gunners').
-The vehicles' weapons as the soldiers': every ammunition type expended and reloaded.
+
+**Mounted guns** (fixed guns, and the guns of jeeps, boats, tanks and planes), each:
+
+| Test | Measured |
+|---|---|
+| Horizontal range | the full sweep left and right: a full circle, or its two extents |
+| Vertical range | the lowest and highest aim |
+| Aim time | bottom to top, top to bottom; a full right circle (or right extent), a full left circle (or left extent); the diagonals |
+| Heat | fire until full: the time to fill and the rate; the stop at full; dissipation from full heat; from almost full; from partial heat |
+| Getting on and off | enter and exit time |
+
+Expected ranges (the user; each confirmed by the tests):
+
+| Gun | Horizontal | Vertical |
+|---|---|---|
+| Boat .50 cal | full circle | limited |
+| Jeep .50 cal | full circle | limited |
+| Land-mounted .50 cal | limited, its own extents (may differ per placement: unconfirmed, every placement tested) | limited |
+| Anti-aircraft gun | full circle | a half sphere: a lower limit, straight up at the top |
+
+**Vehicles:**
 
 | Test | Input | Measured |
 |---|---|---|
-| Fixed guns (machine-gun nests, anti-aircraft guns, any other fixed gun a map has) | walk to it, B, traverse full left/right/up/down, fire until it overheats or reloads | enter and exit time, traverse rates, rate of fire, overheat or reload time |
-| Jeeps | spawn in the seat or walk and enter; full throttle, full lock, brake, reverse | top speed, acceleration (0 to 8 m/s), braking distance, turn rate, reverse speed; the passenger gun as a fixed gun |
-| Tanks | as jeeps; the turret and the main gun, the machine gun | speeds as jeeps; turret traverse, the gun's reload, every shell and the machine gun's ammunition |
-| Landing craft and boats | as jeeps, on water; beaching | speeds as jeeps; time to beach; the gun as a fixed gun |
-| Planes | from its spawn: take off, climb, level, turn, dive; guns and bombs; bail out | take-off speed, climb rate, top speed, turn rate, the guns' rate and heat, bomb count and reload, parachute fall speed |
+| Jeeps | spawn in the seat or walk and enter; full throttle, full lock, brake, reverse | top speed, acceleration (0 to 8 m/s), braking distance, turn rate, reverse speed; the passenger gun as a mounted gun |
+| Tanks | as jeeps; the turret and its guns | speeds as jeeps; turret traverse; the guns as mounted guns |
+| Landing craft and boats | as jeeps, on water; beaching | speeds as jeeps; time to beach; the gun as a mounted gun |
+| Planes (Corsair, Zero: each its own) | from its spawn: take off, climb, level, turn, dive; guns; bombs; bail out | take-off speed, climb rate, top speed, turn rate, the guns as mounted guns, the bomb's countdown after each drop, parachute fall speed |
+| Bombers | enter the radio room (its nearest flag captured by either team first: any player may use them once that flag is taken); the camera moves to the bombers; steer left and right; drop | the radio room's activation, steering rate, the drop, the return to the soldier outside the radio room, the cooldown between uses |
+
+The bombers' cooldown is long: their tests are spread through the other vehicle tests (a course takes the radio room
+whenever the cooldown has run), so no course waits on it.
 
 ## Play mode
 
@@ -236,7 +277,9 @@ The vehicles' weapons as the soldiers': every ammunition type expended and reloa
   meanwhile; and setting the player's kit (and side) before it, as the bots' are, for each class pass.
 - Each weapon's ammunition: magazine and reserve counts per ammunition type (the kit's weapon list is mapped:
   `bots.cpp` kit weapons, +0x1B8), and whether the game has a knife lunge.
-- The vehicles' and fixed guns' seats with controls, and their weapons' ammunition and heat.
+- The vehicles' and fixed guns' seats with controls, their heat (vehicles' and mounted guns' only gauge), the planes'
+  bomb countdown, the bombers' cooldown and the radio room's flag; the camera's distance in first and third person;
+  the pilot's simulated mouse aiming.
 - The spots themselves: one `flat`, `water`, `slope`, `drop` and `range` on each of Wake Island, Guadalcanal and Iwo
   Jima, found from the bots' navigation data (the level's walkable cells and their heights) and checked in a run.
 - The list of Reborn adjustments to switch off for the reference run, each with its switch.
