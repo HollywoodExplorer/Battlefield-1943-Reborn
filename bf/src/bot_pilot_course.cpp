@@ -32,7 +32,7 @@ constexpr double kStraight = 35.0, kStraightTurn = 0.6, kStraightStall = 5.0;
 
 const char* const kMetrics[] = {"speed",      "drift",     "rise",          "air_time",     "yaw_rate",   "pitch_rate",
                                 "pitch_min",  "pitch_max", "time_to_speed", "time_to_stop", "sprint_time",
-                                "draw_time",  "seat_time"};
+                                "draw_time",  "seat_time", "top_speed",   "time_to_8",    "stop_time",  "stop_distance"};
 
 double Wrap(double a) { return std::remainder(a, 2 * kPi); }
 double Dist2D(const float a[3], const float b[3]) { return std::hypot(a[0] - b[0], a[2] - b[2]); }
@@ -318,6 +318,32 @@ double TimeToSpeed(const std::vector<Sample>& s, double release) {
     if (x.mid < end && x.rate >= 0.9 * full) return x.mid - s.front().t;
   return end - s.front().t;
 }
+// A vehicle's (the spec's jeep tests): the fastest span; the time from the step's start to 8 m/s (NaN: never); and,
+// from a step that starts moving (a brake), the time to under 0.3 m/s and the way taken till then (NaN: not moving).
+double TopSpeed(const std::vector<Sample>& s) {
+  double top = 0;
+  for (const Span& x : SpeedSpans(s)) top = std::max(top, x.rate);
+  return top;
+}
+double TimeTo8(const std::vector<Sample>& s) {
+  for (const Span& x : SpeedSpans(s))
+    if (x.rate >= 8.0) return x.mid - s.front().t;
+  return std::nan("");
+}
+double StopTime(const std::vector<Sample>& s) {
+  const auto sp = SpeedSpans(s);
+  if (sp.empty() || sp.front().rate < 0.5) return std::nan("");
+  for (const Span& x : sp)
+    if (x.rate < 0.3) return x.mid - s.front().t;
+  return std::nan("");
+}
+double StopDistance(const std::vector<Sample>& s) {
+  const double t = StopTime(s);
+  if (std::isnan(t)) return t;
+  double way = 0;
+  for (size_t i = 1; i < s.size() && s[i].t - s.front().t <= t; ++i) way += Dist2D(s[i - 1].pos, s[i].pos);
+  return way;
+}
 double TimeToStop(const std::vector<Sample>& s, double release) {
   if (s.empty()) return std::nan("");
   const auto sp = SpeedSpans(s);
@@ -504,6 +530,10 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
                      : m == "time_to_stop"  ? TimeToStop(samples, release)
                      : m == "draw_time"     ? DrawTime(samples)
                      : m == "seat_time"     ? SeatTime(samples)
+                     : m == "top_speed"     ? TopSpeed(samples)
+                     : m == "time_to_8"     ? TimeTo8(samples)
+                     : m == "stop_time"     ? StopTime(samples)
+                     : m == "stop_distance" ? StopDistance(samples)
                                             : SprintTime(samples);
     if (std::isnan(v))
       results_.push_back({st.name, m, 0, "failed",

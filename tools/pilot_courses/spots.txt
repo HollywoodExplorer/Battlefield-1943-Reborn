@@ -21,3 +21,10 @@ Wake_Island jeep_jp_spawn -86.7 223.00 -279.6 1.5708 2 # 7 m from Japan's Kuroga
 # A drive (tools/find_spots.py's mesh: 73 m clear ahead of it, the longest straight run ahead of any jeep on the three maps)
 Wake_Island jeep_e_spawn 262.5 225.80 -140.8 3.1416 2 # 7 m from the jeep at 262.5 225.8 -147.8 (kurogane+willys, facing -x)
 Wake_Island jeep_e 262.5 225.80 -145.8 3.1416 2       # 2 m to its side, facing it
+# The pilot's test map (custom:pilot_range, tools/pilot_courses/maps; the server names it Pilot_range): a 400 m strip at
+# x -400 from z -500 to -100, 225 m up; each side's jeep and tank at z -480 facing up it (+z).
+Pilot_range range_start -400.0 225.30 -470.0 0.0 2  # its strip's south end, 10 m past the vehicles, facing up it
+Pilot_range jeep_jp_spawn -404.0 225.30 -489.0 0.0 2  # 9 m behind Japan's Kurogane (at -404 -480)
+Pilot_range jeep_jp -402.0 225.30 -480.0 1.5708 2     # 2 m to its east side, facing it
+Pilot_range jeep_us_spawn -412.0 225.30 -489.0 0.0 1  # 9 m behind the US Willys (at -412 -480)
+Pilot_range jeep_us -414.0 225.30 -480.0 -1.5708 1    # 2 m to its west side, facing it

@@ -495,6 +495,38 @@ int main() {
     const Action a = r.Tick(s);
     Check(a.kind == Action::kInput && a.input.move[0] == 0.5f && (a.input.buttons & kThrottle), "seated: no strip");
   }
+  // A vehicle's metrics (the spec's jeep tests): top_speed, time_to_8 (0 to 8 m/s), and from a brake, stop_time and
+  // stop_distance. 2 m/s/s from a stop for 10 s (8 m/s at 4 s, 20 at 10), then 20 m/s braked at 5 m/s/s (4 s, 40 m).
+  {
+    Runner r(Parse("at flat\nstep go hold=throttle seconds=10 measure=top_speed,time_to_8\n"
+                   "step stop hold=brake seconds=6 measure=stop_time,stop_distance\n"),
+             WakeSpots(), "Wake_Island");
+    Sample s = AtSpot(0);
+    s.vehicle = "Kurogane";
+    r.Tick(s);
+    const double t0 = 1.0 / 30;
+    for (int i = 1; i <= 300; ++i) {
+      const double t = i / 30.0;
+      s.t = t0 + t, s.pos[2] = float(t * t);
+      r.Tick(s);
+    }
+    for (int i = 1; i <= 181; ++i) {
+      const double t = i / 30.0, tt = std::min(t, 4.0);
+      s.t = t0 + 10 + t, s.pos[2] = float(100 + 20 * tt - 2.5 * tt * tt);
+      r.Tick(s);
+    }
+    double top = -1, to8 = -1, stop_t = -1, stop_d = -1;
+    for (const Result& x : r.TakeResults()) {
+      if (x.metric == "top_speed") top = x.value;
+      if (x.metric == "time_to_8") to8 = x.value;
+      if (x.metric == "stop_time") stop_t = x.value;
+      if (x.metric == "stop_distance") stop_d = x.value;
+    }
+    Check(Near(top, 19.8, 0.4), "top_speed: the fastest span");
+    Check(Near(to8, 4.0, 0.15), "time_to_8: 0 to 8 m/s");
+    Check(Near(stop_t, 4.0, 0.25), "stop_time: the brake to a stop");
+    Check(Near(stop_d, 40.0, 1.5), "stop_distance: the way it took");
+  }
   // The runner: a step's samples end where it left the strip (sprint_turn's speed read 2.5 to 6.07 m/s in the reference
   // runs, by how long it stood at the edge).
   {

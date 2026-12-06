@@ -16,7 +16,8 @@
 // (enter, B on foot, pressed over and over: on a gun or off it).
 // Buttons (joined by +, the game's actions): jump crouch sprint reload fire ads melee next_weapon previous_weapon
 // quick_switch view throttle brake. Metrics: speed drift rise air_time yaw_rate pitch_rate
-// pitch_min pitch_max time_to_speed time_to_stop sprint_time draw_time seat_time.
+// pitch_min pitch_max time_to_speed time_to_stop sprint_time draw_time seat_time top_speed time_to_8 stop_time
+// stop_distance.
 // Spots, one a line: <map> <name> <x> <y> <z> <heading> [<team>] (the map as bots.cpp's MapFileName: Wake_Island,
 // ...; the team whose spawns reach it: on Wake Island and Iwo Jima the US starts on its carrier and landing craft).
 #pragma once
