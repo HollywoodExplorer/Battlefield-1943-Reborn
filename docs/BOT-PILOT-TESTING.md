@@ -4,11 +4,13 @@ The bot pilot takes over the player's controller and runs a scripted course: wal
 drive a jeep down a strip, fill a tank's machine gun with heat and let it cool. Every step gets measured, and the
 numbers get compared against the original game.
 
-The whole point is finding things that don't match. The Xbox 360 ran at 30 ticks and 30 frames a second, so that's our
-truth. We get baselines at 30/30 first, then run the same courses at other tick rates and frame rates and look at what
-changed. If a jeep brakes shorter at 60 Hz, or a bolt-action cycles faster, that's a finding, not noise.
+This tool is for finding and fixing bugs at other tick rates and frame rates. The Xbox 360 ran at 30 ticks and 30
+frames a second, so 30/30 is our truth, and the baselines come from there. Run the same course at 60 Hz, or 120 fps, or
+whatever you're working on, and compare it to the baseline. If a jeep brakes shorter at 60 Hz, or a bolt-action cycles
+faster, that's a bug to track down, not noise.
 
-Right now we're still building the tools, so every run is 30/30. Other rates come once the tools are done.
+If you touch anything timing related, run the courses that cover it at the rates you changed and check them against
+30/30 before you call it done.
 
 The design and the full test list are in `docs/superpowers/specs/2026-12-04-bot-pilot-design.md`.
 
@@ -41,14 +43,25 @@ The quick course takes about two minutes. When it finishes you'll see a line lik
 BF pilot test: course done (12 ok, 0 failed, 0 skipped)
 ```
 
+To test another rate, run the same course with a different `--rate` or `--fps` and check it against the reference
+(see Checking against the reference below):
+
+```
+python3 tools/pilot_rounds.py \
+  --build bf/out/build/mac-arm64-dev --game input/pkg --settings ~/pilot/muted-settings.txt \
+  --version 0.4.8.8 --rate 60 --fps 60 --maps wake --minutes 30 \
+  --course tools/pilot_courses/quick.course --out runs/quick-wake-60
+python3 tools/pilot_reference.py check runs/quick-wake-60/results.jsonl
+```
+
 The options you'll use most:
 
 | Option | What it does |
 |---|---|
 | `--course` | the course file to run |
 | `--maps` | `wake`, `guadalcanal`, `iwo`, `coral`, `all`, or `custom:<map>` for a custom map |
-| `--rate` | the match's tick rate. Keep it at 30 for baselines |
-| `--fps` | the client's frame rate, 30 to 240 in steps of 30, or unlimited |
+| `--rate` | the match's tick rate. 30 is the baseline, anything else is what you're testing |
+| `--fps` | the client's frame rate, 30 to 240 in steps of 30, or unlimited. 30 is the baseline |
 | `--minutes` | the round's time limit. Give it plenty, the run ends when the course does |
 | `--out` | where the run's user folder, game log and results go |
 | `--spots` | a different spots file (the default is `tools/pilot_courses/spots.txt`) |
