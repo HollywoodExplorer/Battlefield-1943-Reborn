@@ -15,7 +15,7 @@
 // timer) stops at the first that works, so the next step knows what is in hand. until=vehicle: once its seat changes
 // (enter, B on foot, pressed over and over: on a gun or off it).
 // Buttons (joined by +, the game's actions): jump crouch sprint reload fire ads melee next_weapon previous_weapon
-// quick_switch view throttle brake. Metrics: speed drift rise air_time yaw_rate pitch_rate
+// quick_switch view throttle brake alt_fire. Metrics: speed drift rise air_time yaw_rate pitch_rate
 // pitch_min pitch_max time_to_speed time_to_stop sprint_time draw_time seat_time top_speed time_to_8 stop_time
 // stop_distance.
 // Spots, one a line: <map> <name> <x> <y> <z> <heading> [<team>] (the map as bots.cpp's MapFileName: Wake_Island,
@@ -41,7 +41,8 @@ enum Button : uint16_t {
   kMouseAim = 4096,  // not a button: aim=mouse, the step's look is the mouse's movement (the player's game: dev_pad.cpp)
   // A vehicle's throttle and brake (concepts 0 and 2, docs/input-concepts.md; the Kurogane binds them LT and LB, run
   // pilot-views4-wake: which drives forward is the drive probe's to find).
-  kThrottle = 8192, kBrake = 16384
+  kThrottle = 8192, kBrake = 16384,
+  kAltFire = 32768  // concept 8: a tank's machine gun (RB in its bindings: the user, 6 Dec 2026)
 };
 
 struct Step {

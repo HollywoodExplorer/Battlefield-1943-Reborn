@@ -59,7 +59,8 @@ bool Buttons(const std::string& v, uint16_t* out, std::string* bad) {
                                                              {"melee", kMelee}, {"next_weapon", kNextWeapon},
                                                              {"previous_weapon", kPreviousWeapon},
                                                              {"quick_switch", kQuickSwitch}, {"view", kView},
-                                                             {"throttle", kThrottle}, {"brake", kBrake}};
+                                                             {"throttle", kThrottle}, {"brake", kBrake},
+                                                             {"alt_fire", kAltFire}};
   *out = 0;
   std::stringstream ss(v);
   for (std::string name; std::getline(ss, name, '+');) {

@@ -245,6 +245,29 @@ Expected ranges (the user; each confirmed by the tests):
 The bombers' cooldown is long: their tests are spread through the other vehicle tests (a course takes the radio room
 whenever the cooldown has run), so no course waits on it.
 
+**Tanks** (the user, 6 Dec 2026): the hull (driving) and the turret (the cannon's aim) are controlled independently,
+and the treads let the hull turn in place, without moving forward. The cannon fires slow shots on a reload timer (the
+red circle on the HUD); holding RB fires the machine gun, which is heat based. So a tank's tests are: the hull's
+speeds and its turn in place (left and right, standing still: the turn rate), the turret's traverse and the gun's
+pitch while the hull stands, the turret held on a heading while the hull turns (the two independent), the cannon's
+reload time, and the machine gun as a mounted gun (heat).
+
+### The test map (`custom:pilot_range`)
+
+The user chose a custom test map for the vehicle tests (6 Dec 2026): `tools/pilot_courses/make_range_map.cpp` builds
+`tools/pilot_courses/maps/pilot_range.bfmap` with the map editor's file code (a 400 m strip and a 120 m turning pad on
+Wake Island's sea, each side's jeep and tank at the strip's south end, a landing craft beside it). Runs host it with
+`pilot_rounds.py --maps custom:pilot_range` and the settings line `cvar.bf_maps_dir = <repo>/tools/pilot_courses/maps`.
+
+To add (the user, 6 Dec 2026; after this week, when usage resets):
+
+- **A ramp** for acceleration on a slope (up and down): a vehicle's speed and its time to a speed climbing, against the
+  flat strip's.
+- **A drop at the ramp's end, of a known height**, for the vehicle's fall: its fall speed, the landing (damage to the
+  vehicle and its driver), and the time to drive on. A few heights (a ramp per height, or one ramp ending over
+  stepped ground) to find where damage starts.
+- The same drop serves the soldier's fall tests (phase 3's `drop` spot) on a known height.
+
 ## Play mode
 
 - The pilot with no course: `Think` as the bots use it, the pilot's own spawn choices, and the bots' goals (flags,
@@ -266,6 +289,33 @@ whenever the cooldown has run), so no course waits on it.
 6. Fighting: the pilot fights as bots do, measured against bots (kills, deaths, time to kill).
 
 `regress.py` gets a quick course (a few minutes: the core movement and one magazine) and a full course.
+
+## Status (6 Dec 2026)
+
+The user's direction: build the tools and test them at 30 Hz / 30 fps only, for the baselines (the Xbox 360's rate is
+the truth); runs at other tick rates come once the tools are done. Usage is low this week: documentation, tests and a
+PR of the existing pilot tools first; the ramp, drop and the remaining vehicles after the reset.
+
+Done (branch `bot-pilot`, local commits; the 30 Hz numbers are in the session memory files):
+
+- Phase 1 and 2: courses, results, the director, death and respawn, spots, movement and weapons baselines.
+- `at <spot> spawn`: the side's spawn point (and its copies and spawn spots) moved to a spot, the nearest flag taken;
+  a plain `at` puts them back. Redeploy respawns.
+- Seats: `until=vehicle`, the seat in each sample, the seated pilot steering in place; buttons `view` (D-pad up),
+  `throttle` (LT), `brake` (LB), `alt_fire` (RB), `aim=mouse` (the simulated mouse); `tap=` for a press's length.
+- Scans (dev builds): `BF_PILOT_TIMER_SCAN` (found nothing for the put-away weapon timers), `BF_PILOT_HEAT_SCAN`
+  (finds and watches a heat gauge: the AA gun's), the camera's place (`BF pilot view`).
+- `tools/pilot_vehicles.py`: per step, a seat's parts and limits, turn rates, the camera's distances, the heat gauge.
+- Measured at 30 Hz: the AA gun (range, aim rates, heat, mouse and stick, aim mode), the tripod machine gun, the
+  jeeps (driving, cameras), the tanks (driving, turret, cameras).
+
+Next:
+
+1. The tank run `runs/pilot-tank3` (`tank_range.course`: the cannon's reload timer scanned on step 13, the machine
+   gun's heat on steps 14-15): read it with `pilot_vehicles.py` and the "BF pilot timer: step 13" lines.
+2. Tests (`bf/tests/bot_pilot_tests.cpp`, the tools' self-tests), then the PR of the pilot tools.
+3. After the reset: the tank's turn in place and turret-hold steps, the ramp and drop, landing craft and boats, the jeep
+   passenger's .50 cal, planes, bombers, first and third person and mouse and stick in every seat.
 
 ## Open (for the builder to find; each blocks only its tests)
 

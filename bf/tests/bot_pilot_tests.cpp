@@ -323,6 +323,9 @@ int main() {
     // A seat's view (first and third person: the d-pad's up, the user, 5 Dec 2026).
     Course seat = Parse("at flat\nstep v press=view/2 seconds=1\n");
     Check(seat.steps[1].press == kView, "view");
+    // alt_fire: concept 8, a tank's machine gun held (RB in its bindings; the user, 6 Dec 2026).
+    Course mg = Parse("at flat\nstep mg hold=alt_fire seconds=1\n");
+    Check(mg.steps[1].hold == kAltFire, "alt_fire");
     // aim=mouse: the step's look is the mouse's movement, not the right stick (the user, 5 Dec 2026: mouse and stick
     // aiming both tested); a bit of the step's buttons the player's game reads.
     {
