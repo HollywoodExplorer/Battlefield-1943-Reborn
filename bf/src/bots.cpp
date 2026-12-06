@@ -8458,12 +8458,21 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
   };
   bf1943::pilot::Sample s;
   s.t = std::chrono::duration<double>(now.time_since_epoch()).count();
-  s.alive = soldier && pos;
+  const uint32_t seat_v = Readable(player + 312, 4) ? Load32(base, player + 312) : 0;
+  const bool in_seat = seat_v && seat_v != soldier && Readable(seat_v, 0x100) && VehicleName(base, seat_v) != "Infantry";
+  s.alive = pos && (soldier || in_seat);  // seated: the seat's place stands for the soldier's
   if (pos) std::copy(pos, pos + 3, s.pos);
   s.yaw = bot.yaw, s.pitch = bot.pitch;
   if (const auto it = actor_tracks.find(player); soldier && it != actor_tracks.end() && it->second.soldier == soldier)
     s.crouched = it->second.crouched;
   if (soldier && Readable(soldier, 0x204)) s.held = HeldWeapon(base, soldier);
+  // Its seat: the vehicle or fixed gun it sits in (player+312, as a bot's seat is read: sub_82398B98's result).
+  if (in_seat) s.vehicle = VehicleName(base, seat_v);  // on foot player+312 is the soldier itself ("Infantry")
+  static std::string was_seat;
+  if (s.vehicle != was_seat) {
+    was_seat = s.vehicle;
+    REXLOG_INFO("BF pilot test: the pilot {}", s.vehicle.empty() ? "is on foot" : "sits in " + s.vehicle);
+  }
   static bool was_crouched = false;
   if (s.crouched != was_crouched) {
     was_crouched = s.crouched;
@@ -8577,7 +8586,19 @@ void PilotTick(PPCContext& ctx, uint8_t* base, const std::vector<uint32_t>& list
       // a step's measure (B stays, to get out of a seat).
       if (bf1943::pilot::CourseOn()) plan.fire = plan.ads = 0, plan.b = now < bot.press_until;
     }
-    if (!soldier && bf1943::pilot::CourseOn()) CourseTick(ctx, base, bot, p, 0, nullptr, now, &plan);
+    if (bf1943::pilot::CourseOn() && !(soldier && pos[0] + pos[1] + pos[2] != 0)) {
+      // In a seat (a fixed gun, a vehicle: run pilot-aa1-wake): no soldier's place, so the seat's place and the aim
+      // its game sends stand for them, and the course goes on (else it is taken for dead).
+      const uint32_t v = Load32(base, p + 312);
+      float at[3] = {};
+      const bool seated = v && v != soldier && Readable(v, 0x100) && VehicleName(base, v) != "Infantry" &&
+                          Position(ctx, base, v, at);
+      if (seated) {
+        const uint32_t input = Load32(base, p + 280), cur = input ? Load32(base, input + 352) : 0;
+        if (cur) bot.yaw = LoadF(base, cur + 136), bot.pitch = LoadF(base, cur + 140);
+      }
+      CourseTick(ctx, base, bot, p, soldier, seated ? at : nullptr, now, &plan);
+    }
   send:
     sendto(sock, reinterpret_cast<const char*>(&plan), int(sizeof(plan)), 0, reinterpret_cast<const sockaddr*>(&to),
            int(sizeof(to)));

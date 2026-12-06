@@ -301,6 +301,158 @@ void DeadlineSweep(const uint8_t* base, int step, const std::vector<TimerCandida
               repeated);
 }
 
+// BF_PILOT_HEAT_SCAN=<fire step>,<cool step> (the player's game): where a mounted gun's heat lives (the user, 5 Dec
+// 2026: no ammunition, heat only; it climbs a shot at a time from 0, so the timer scan, steady and not 0, missed it:
+// run pilot-aa3-wake). At the fire step's start every guest word is kept (each once, not its mirrors); 1.5 s in, those
+// that went up (a float from 0 to 10000, or a word from 0 to 100000) are the candidates. An automatic's heat saws (up
+// a shot, down between: dropping any that fell kept only flags, run pilot-aa4-wake), so through the fire step none is
+// dropped; at its end those that changed 10 times or more and rose stay, and at the cool step's end those with sane
+// values all along that only fell while cooling (and fell) are logged with their values every 0.5 s from the firing's start: "BF pilot heat: <addr> f|w N changes, every
+// 0.5 s from firing: v v v ...".
+void PilotHeatScan(int step) {
+  static const std::pair<int, int> steps = [] {
+    const char* v = std::getenv("BF_PILOT_HEAT_SCAN");
+    int a = 0, b = 0;
+    if (v && std::sscanf(v, "%d,%d", &a, &b) == 2) return std::pair<int, int>{a, b};
+    return std::pair<int, int>{0, 0};
+  }();
+  if (!steps.first) return;
+  struct Cand {
+    uint32_t at;
+    bool is_float;
+    float start, peak, last;
+    uint16_t changes = 0;
+    std::vector<float> series;  // every 0.5 s from the fire step's start
+    size_t cool_index = 0;      // the series' first value of the cool step
+  };
+  struct Range {
+    uint32_t start;
+    std::vector<uint32_t> words;
+  };
+  static std::vector<Range> snap;
+  static std::vector<Cand> cands;
+  static std::vector<uint32_t> watch;  // the gauges found, watched after
+  static int phase = 0;  // 0 waiting, 1 snapshot taken, 2 the fire step, 3 the cool step, 4 watching
+  static std::chrono::steady_clock::time_point fire_at, last_poll, last_sample;
+  auto* ks = rex::system::kernel_state();
+  const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
+  if (!base) return;
+  const auto word = [&](uint32_t a) {
+    const uint8_t* p = base + a;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  const auto as_float = [](uint32_t w, float* f) {
+    const uint32_t exp = (w >> 23) & 0xFF;
+    std::memcpy(f, &w, 4);
+    return (w == 0 || (exp != 0 && exp != 0xFF)) && *f >= 0 && *f <= 10000;
+  };
+  const auto value = [&](const Cand& c) {
+    const uint32_t w = word(c.at);
+    if (!c.is_float) return float(w);
+    float f;
+    std::memcpy(&f, &w, 4);
+    return f;
+  };
+  const auto now = std::chrono::steady_clock::now();
+  const float t = std::chrono::duration<float>(now - fire_at).count();
+  if (phase == 0 && step == steps.first) {
+    std::vector<bool> seen(1u << 27);
+    DevScanGuestRanges(base, [&](uint64_t s, uint64_t e) {
+      Range r{uint32_t(s), {}};
+      r.words.reserve(size_t((e - s) / 4));
+      for (uint64_t a = s; a + 4 <= e; a += 4) {
+        bool dup = false;
+        if (a >= 0xA0000000u) {
+          const uint32_t phys = (uint32_t(a) & 0x1FFFFFFF) >> 2;
+          dup = seen[phys];
+          seen[phys] = true;
+        }
+        r.words.push_back(dup ? 0xFFFFFFFFu : word(uint32_t(a)));  // a mirror's word: never a candidate
+      }
+      snap.push_back(std::move(r));
+    });
+    phase = 1, fire_at = last_sample = std::chrono::steady_clock::now();
+    REXLOG_INFO("BF pilot heat scan: step {}: memory kept", step);
+    return;
+  }
+  if (phase == 1 && step == steps.first && t >= 1.5f) {
+    for (const Range& r : snap)
+      for (size_t i = 0; i < r.words.size(); ++i) {
+        const uint32_t was = r.words[i];
+        if (was == 0xFFFFFFFFu) continue;
+        const uint32_t a = r.start + uint32_t(i * 4), w = word(a);
+        if (w == was) continue;
+        float f0, f1;
+        if (as_float(was, &f0) && as_float(w, &f1) && f1 > f0) cands.push_back({a, true, f0, f1, f1, 1, {f0}, 0});
+        else if (w > was && w <= 100000) cands.push_back({a, false, float(was), float(w), float(w), 1, {float(was)}, 0});
+      }
+    snap.clear();
+    snap.shrink_to_fit();
+    phase = 2, last_poll = now;
+    REXLOG_INFO("BF pilot heat scan: {} rose in the first 1.5 s of firing", cands.size());
+    return;
+  }
+  if (phase == 2 && step != steps.first) {  // the fire step's end: a gauge changes often and ends up, or peaked up
+    std::erase_if(cands, [](const Cand& c) { return c.changes < 10 || c.peak <= c.start; });
+    for (Cand& c : cands) c.cool_index = c.series.size();
+    phase = 3;
+    REXLOG_INFO("BF pilot heat scan: {} changed 10 times or more while firing and rose", cands.size());
+  }
+  if (phase == 3 && step != steps.first && step != steps.second) {  // the cool step's end: the curves
+    // A gauge: sane values all along (heap reused for other things reads as garbage floats: run pilot-aa5-wake), up
+    // while firing, and while cooling only down, and down in the end.
+    std::erase_if(cands, [](const Cand& c) {
+      for (float v : c.series)
+        if (!(v >= 0 && v <= 10000) || (v != 0 && v < 1e-6f)) return true;
+      if (c.cool_index == 0 || c.cool_index >= c.series.size()) return true;
+      for (size_t i = c.cool_index + 1; i < c.series.size(); ++i)
+        if (c.series[i] > c.series[i - 1]) return true;
+      return !(c.series.back() < c.series[c.cool_index]);
+    });
+    REXLOG_INFO("BF pilot heat scan: {} came down after", cands.size());
+    int n = 0;
+    for (const Cand& c : cands) {
+      if (n++ >= 80) break;
+      std::string curve;
+      for (float v : c.series) curve += fmt::format(" {:.3g}", v);
+      REXLOG_INFO("BF pilot heat: {:08X} {} {} changes, every 0.5 s from firing:{}", c.at, c.is_float ? 'f' : 'w',
+                  c.changes, curve);
+    }
+    // The gauge (run pilot-aa6-wake: a float from 0 that reached 1.0 at overheat): its holder traced (the object and
+    // what points to it, for a read without a scan), then watched for the rest of the course.
+    for (const Cand& c : cands)
+      if (c.is_float && c.peak == 1.0f && c.series.front() == 0.0f && watch.size() < 4) watch.push_back(c.at);
+    if (!watch.empty()) TraceHolders(base, watch);
+    phase = 4, cands.clear();
+    return;
+  }
+  if (phase == 4) {  // "BF pilot heat watch: step N <addr> <value>" at each change, at most 20 a second
+    if (std::chrono::duration<float>(now - last_poll).count() < 0.05f) return;
+    last_poll = now;
+    static std::vector<float> seen_v;
+    seen_v.resize(watch.size(), -1.0f);
+    for (size_t i = 0; i < watch.size(); ++i) {
+      float f;
+      const uint32_t w = word(watch[i]);
+      std::memcpy(&f, &w, 4);
+      if (f == seen_v[i]) continue;
+      seen_v[i] = f;
+      REXLOG_INFO("BF pilot heat watch: step {} {:08X} {:.4f}", step, watch[i], f);
+    }
+    return;
+  }
+  if ((phase != 2 && phase != 3) || std::chrono::duration<float>(now - last_poll).count() < 0.05f) return;
+  last_poll = now;
+  const bool sample = std::chrono::duration<float>(now - last_sample).count() >= 0.5f;
+  if (sample) last_sample = now;
+  for (Cand& c : cands) {
+    const float v = value(c);
+    if (v != c.last) ++c.changes, c.peak = std::max(c.peak, v);
+    c.last = v;
+    if (sample && c.series.size() < 200) c.series.push_back(v);
+  }
+}
+
 // BF_PILOT_TIMER_SCAN=<step>,... (the player's game): where a put-away weapon's timer lives (the held weapon's run at
 // its state's +0x130/+0x134; a launcher's, emptied and swapped away, does not). At each listed step's start, every
 // place in guest memory (each once, not its mirrors) holding a normal float from 0 to 100000 or a word from 1 to 2^30
@@ -556,14 +708,14 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     sticks_held_ = st.buttons & 0x00C0;
   }
   // Presses what the game binds to concept c; false (logged once a concept) when nothing it binds can be pressed.
-  bool PressConcept(rex::hid::PadState& st, int c) {
+  bool PressConcept(rex::hid::PadState& st, int c, bool quiet = false) {
     auto* ks = rex::system::kernel_state();
     const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
     bool pressed = false;
     std::string ids;
     if (base)
       for (const uint32_t id : DevConceptInputs(base, c)) pressed = PressInput(st, id) || pressed, ids += fmt::format(" {}", id);
-    if (!pressed && unbound_told_.insert(c).second)
+    if (!pressed && !quiet && unbound_told_.insert(c).second)
       REXLOG_WARN("BF bot pilot: concept {} has no binding to press (inputs:{})", c, ids.empty() ? " none" : ids);
     return pressed;
   }
@@ -657,20 +809,30 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       LogMagazine();
       WatchState();
       Shots();
-      if (!bindings_logged_) {
+      {  // the game's bindings, again at each change (a seat has its own: run pilot-aa2-wake's B unbound on the gun)
         auto* ks = rex::system::kernel_state();
         if (const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr) {
           const std::string text = DevBindingsText(base);
-          if (!text.empty()) {
-            bindings_logged_ = true;
+          if (!text.empty() && text != bindings_logged_) {
+            bindings_logged_ = text;
             REXLOG_INFO("BF bot pilot: the game's bindings:{}", text);
           }
         }
       }
       PilotAmmoScan(plan_.buttons, plan_.step);
       PilotTimerScan(plan_.step);
-      for (const auto& [bit, c] : kConceptOf)
-        if (plan_.buttons & bit) PressConcept(state, c);
+      PilotHeatScan(plan_.step);
+      for (const auto& [bit, c] : kConceptOf) {
+        if (!(plan_.buttons & bit)) continue;
+        // melee is B, the game's enter and exit too: in a seat B is bound to another concept (on foot 13 is B as well;
+        // 21 the vehicle's actions), so the first bound of them.
+        if (bit == bf1943::pilot::kMelee) {
+          for (const int alt : {16, 13, 21})
+            if (PressConcept(state, alt, /*quiet=*/alt != 21)) break;
+          continue;
+        }
+        PressConcept(state, c);
+      }
       SpareSticksChord(state);
       return;
     }
@@ -678,7 +840,9 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     if (plan_.fire && std::fabs(plan_.yaw_error) < 0.12f) PressConcept(state, 7);
     if (plan_.ads) PressConcept(state, 11);
     if (plan_.sprint && plan_.forward > 0.5f) PressConcept(state, 22);
-    if (plan_.b) PressConcept(state, 16);  // B on foot: the knife; in a seat, its own binding of the concept
+    if (plan_.b)  // B on foot: the knife; in a seat another concept's (as a course's melee, above)
+      for (const int alt : {16, 13, 21})
+        if (PressConcept(state, alt, /*quiet=*/alt != 21)) break;
     SpareSticksChord(state);
   }
 #if defined(_WIN32)
@@ -691,7 +855,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   bool bad_plan_logged_ = false;
   std::chrono::steady_clock::time_point request_next_{}, suicide_at_{}, deploy_next_{}, spawn_next_{};
   std::map<uint32_t, uint32_t> magazines_;
-  bool bindings_logged_ = false;
+  std::string bindings_logged_;
   uint16_t logged_step_ = 0;
   std::set<int> unbound_told_;
   uint16_t sticks_held_ = 0;  // the stick clicks given last poll

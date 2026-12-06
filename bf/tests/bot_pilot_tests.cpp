@@ -389,10 +389,41 @@ int main() {
     Check(!res.empty() && res[0].metric == "draw_time" && Near(res[0].value, 4.03, 0.05),
           "until=held: its draw_time is the step's start to the change");
   }
+  // until=vehicle: a step that presses enter (B, the melee button on foot) ends once the pilot's seat changes (on a
+  // gun, or off it); its seat_time is the wait to that change.
+  {
+    Runner r(Parse("at flat\nstep enter press=melee/1 seconds=10 until=vehicle measure=seat_time\nstep b seconds=1\n"),
+             WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    Sample s = AtSpot(0.5);
+    for (; s.t < 1.7; s.t += 1.0 / 30) r.Tick(s);
+    s.vehicle = "aa_bofors";
+    const Action a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.step == 2, "until=vehicle: seated, the next step starts");
+    auto res = r.TakeResults();
+    Check(!res.empty() && res[0].metric == "seat_time" && Near(res[0].value, 1.70, 0.05),
+          "until=vehicle: its seat_time is the step's start to the change");
+    Check(!res.empty() && Has(res[0].note, "seat ->aa_bofors"), "a step's note lists its seats (on foot: -)");
+  }
+  // Seated (a gun beside its spot, aimed anywhere): the next step starts where it is, no walk back to the spot and no
+  // turn to its heading (run pilot-aa2-wake: 2.5 m off and aim 3.1 rad off, the walk pressed B to get out).
+  {
+    Runner r(Parse("at flat\nstep enter press=melee/1 seconds=10 until=vehicle\nstep sweep look=1,0 seconds=2\n"),
+             WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    Sample s = AtSpot(0.5);
+    r.Tick(s);
+    s.t = 1.0, s.vehicle = "Bofors", s.pos[0] += 2.5f, s.yaw = 3.1f;
+    r.Tick(s);
+    s.t = 1.1;
+    const Action a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.step == 2 && a.input.look[0] == 1.0f && a.input.raw_look,
+          "seated: the next step runs where it is");
+  }
   {
     Course c;
     std::string e;
-    Check(!ParseCourse("step a until=x\n", &c, &e), "until wants 'held'");
+    Check(!ParseCourse("step a until=x\n", &c, &e), "until wants 'held' or 'vehicle'");
   }
   // The runner: out of the surveyed strip (25 m along the heading, 5 m either side) a step stops moving (a sprint
   // that turns ran Wake's off the deck in run pilot-move-wake4); its time still runs.

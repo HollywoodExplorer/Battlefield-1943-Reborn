@@ -11,10 +11,11 @@
 //               [release_after=<s>] [crouch=1] [death=expected] [until=held] [tap=<s>]
 //               [measure=<metric>,...]
 // until=held ends the step once the weapon in hand changes: a switch pressed over and over (a weapon's wait for its
-// timer) stops at the first that works, so the next step knows what is in hand.
+// timer) stops at the first that works, so the next step knows what is in hand. until=vehicle: once its seat changes
+// (enter, B on foot, pressed over and over: on a gun or off it).
 // Buttons (joined by +, the game's actions): jump crouch sprint reload fire ads melee next_weapon previous_weapon
 // quick_switch. Metrics: speed drift rise air_time yaw_rate pitch_rate
-// pitch_min pitch_max time_to_speed time_to_stop sprint_time draw_time.
+// pitch_min pitch_max time_to_speed time_to_stop sprint_time draw_time seat_time.
 // Spots, one a line: <map> <name> <x> <y> <z> <heading> [<team>] (the map as bots.cpp's MapFileName: Wake_Island,
 // ...; the team whose spawns reach it: on Wake Island and Iwo Jima the US starts on its carrier and landing craft).
 #pragma once
@@ -44,6 +45,7 @@ struct Step {
   float tap = 0;  // tap=<s>: each press held this long (0: kPress, 0.2 s), shorter than press's period
   bool crouch = false, death_expected = false;
   bool until_held = false;  // until=held: the step ends once the weapon in hand changes (a wait for a weapon)
+  bool until_vehicle = false;  // until=vehicle: the step ends once its seat changes (entering or leaving a gun)
   int kit = -1;  // the class its life is deployed with (the course's last `kit` line: the deploy screen's selectKit); -1 any
   std::vector<std::string> measure;
   int line = 0;
@@ -73,6 +75,7 @@ struct Sample {
   bool alive = false;
   bool crouched = false;  // its pose as the server tracks the player's presses (bots.cpp ActorTrack)
   std::string held;       // the weapon in its hands, by the server's name ("Thompson"; empty before a life's first switch)
+  std::string vehicle;    // the vehicle or fixed gun it sits in ("aa_bofors"; empty on foot)
 };
 // What the pilot is to do this tick. raw_look: look is the right stick as is; else look[0], look[1] are the aim's yaw
 // and pitch errors (radians), which the player's game steers by as it does the brain's.

@@ -31,7 +31,7 @@ constexpr double kStraight = 35.0, kStraightTurn = 0.6, kStraightStall = 5.0;
 
 const char* const kMetrics[] = {"speed",      "drift",     "rise",          "air_time",     "yaw_rate",   "pitch_rate",
                                 "pitch_min",  "pitch_max", "time_to_speed", "time_to_stop", "sprint_time",
-                                "draw_time"};
+                                "draw_time",  "seat_time"};
 
 double Wrap(double a) { return std::remainder(a, 2 * kPi); }
 double Dist2D(const float a[3], const float b[3]) { return std::hypot(a[0] - b[0], a[2] - b[2]); }
@@ -167,8 +167,8 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
             return fail("press wants <buttons>/<seconds>, not '" + w + "'");
           if (!Buttons(v.substr(0, slash), &st.press, &bad)) return fail("unknown button '" + bad + "'");
         } else if (key == "until") {
-          if (v != "held") return fail("until wants 'held', not '" + v + "'");
-          st.until_held = true;
+          if (v != "held" && v != "vehicle") return fail("until wants 'held' or 'vehicle', not '" + v + "'");
+          (v == "held" ? st.until_held : st.until_vehicle) = true;
         } else if (key == "crouch") {
           st.crouch = v == "1";
         } else if (key == "death") {
@@ -364,6 +364,12 @@ double DrawTime(const std::vector<Sample>& s) {
   return std::nan("");
 }
 
+double SeatTime(const std::vector<Sample>& s) {
+  for (const Sample& x : s)
+    if (x.vehicle != s.front().vehicle) return x.t - s.front().t;
+  return std::nan("");
+}
+
 Runner::Runner(Course course, std::vector<Spot> spots, std::string map)
     : course_(std::move(course)), spots_(std::move(spots)), map_(std::move(map)) {}
 
@@ -403,6 +409,8 @@ Action Runner::Position(const Sample& s, const Spot& spot, double heading, int k
     kit_respawn_ = a.kit_change = true;
     return a.kind = Action::kRespawn, a;
   }
+  // Seated (a gun beside its spot): there, as it is aimed (run pilot-aa2-wake: the walk back pressed B to get out).
+  if (!s.vehicle.empty()) return a.kind = Action::kInput, a;
   const double d = Dist2D(s.pos, spot.pos);
   if (d > kAtDistance) {
     if (d < best_ - 2.0) best_ = d, improved_at_ = s.t;
@@ -442,7 +450,7 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
   float ylo = 1e9f, yhi = -1e9f, wlo = 1e9f, whi = -1e9f;
   for (const Sample& x : samples)
     ylo = std::min(ylo, x.pos[1]), yhi = std::max(yhi, x.pos[1]), wlo = std::min(wlo, x.yaw), whi = std::max(whi, x.yaw);
-  char note[320];
+  char note[400];
   std::snprintf(note, sizeof(note), "%zu samples, height %.2f to %.2f, yaw %.2f to %.2f, from %.1f %.1f %.1f",
                 samples.size(), ylo, yhi, wlo, whi, samples.empty() ? 0.0f : samples[0].pos[0],
                 samples.empty() ? 0.0f : samples[0].pos[1], samples.empty() ? 0.0f : samples[0].pos[2]);
@@ -453,6 +461,14 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
   for (const Sample& x : samples)
     if (!x.held.empty() && x.held != last) held += (held.empty() ? ", held " : ">") + x.held, last = x.held;
   std::strncat(note, held.c_str(), sizeof(note) - std::strlen(note) - 1);
+  std::string seats;  // the seats it sat in, in turn ("seat aa_bofors"; on foot "-")
+  bool any_seat = false;
+  for (const Sample& x : samples) any_seat |= !x.vehicle.empty();
+  if (any_seat)
+    for (size_t i = 0; i < samples.size(); ++i)
+      if (i == 0 || samples[i].vehicle != samples[i - 1].vehicle)
+        seats += (seats.empty() ? ", seat " : ">") + (samples[i].vehicle.empty() ? std::string("-") : samples[i].vehicle);
+  std::strncat(note, seats.c_str(), sizeof(note) - std::strlen(note) - 1);
   if (st.measure.empty()) results_.push_back({st.name, "done", st.seconds, "ok", note});
   for (const std::string& m : st.measure) {
     const double v = m == "speed"           ? GroundSpeed(samples)
@@ -466,10 +482,13 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
                      : m == "time_to_speed" ? TimeToSpeed(samples, release)
                      : m == "time_to_stop"  ? TimeToStop(samples, release)
                      : m == "draw_time"     ? DrawTime(samples)
+                     : m == "seat_time"     ? SeatTime(samples)
                                             : SprintTime(samples);
     if (std::isnan(v))
       results_.push_back({st.name, m, 0, "failed",
-                          std::string(m == "draw_time" ? "the weapon in hand never changed; " : "never moved; ") + note});
+                          std::string(m == "draw_time"   ? "the weapon in hand never changed; "
+                                      : m == "seat_time" ? "the seat never changed; "
+                                                         : "never moved; ") + note});
     else results_.push_back({st.name, m, v, "ok", note});
   }
 }
@@ -579,7 +598,8 @@ Action Runner::Tick(const Sample& s) {
     samples_.push_back(s);
     const double t = s.t - t0_;
     const auto first = std::find_if(samples_.begin(), samples_.end(), [](const Sample& x) { return !x.held.empty(); });
-    const bool changed = st.until_held && first != samples_.end() && !s.held.empty() && s.held != first->held;
+    const bool changed = (st.until_held && first != samples_.end() && !s.held.empty() && s.held != first->held) ||
+                         (st.until_vehicle && s.vehicle != samples_.front().vehicle);
     if (t >= st.seconds || changed) {
       std::vector<Sample> kept;  // up to where it left the strip: standing at its edge is not the step's movement
       for (const Sample& x : samples_)

@@ -12,3 +12,6 @@ Guadalcanal base_us -306.0 181.82 -298.0 0.0 1
 Guadalcanal base_jp 185.0 190.07 375.0 0.0 2       # the flat spot's start
 Iwo_Jima base_us -470.0 18.81 110.0 -1.5708 1      # the flat spot's start
 Iwo_Jima base_jp 93.0 21.10 -467.0 0.0 2
+# Fixed guns (tools/level_objects.py --vehicles: each spawner's place and facing): the pilot stands 2.5 m behind the
+# gun, facing as it does, and presses enter (B).
+Wake_Island aa_us -514.9 228.80 11.5 3.1416 1      # the carrier's south AA gun (aa_bofors at -514.9 228.2 9.0, facing -z)
