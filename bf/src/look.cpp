@@ -228,6 +228,11 @@ struct DevMouse {
     return 0.0;
   }
 };
+// The pilot's mouse (dev_pad.cpp, a course step's aim=mouse: the user, 5 Dec 2026, mouse and stick aiming both tested):
+// counts a second across and down, moved each frame as the PC's mouse moves (OnMouseMove's three: the soldier's look,
+// the vehicle mouse and its stick); once it has moved, mouse look is on as with Keyboard & mouse.
+std::atomic<double> g_pilot_mouse_x{0.0}, g_pilot_mouse_y{0.0};
+std::atomic<bool> g_pilot_mouse_seen{false};
 const DevMouse& GetDevMouse() {
   static const DevMouse m = [] {
     DevMouse d;
@@ -252,7 +257,7 @@ const DevMouse& GetDevMouse() {
 // Mouse look: Keyboard & mouse with the mouse camera, the pointer locked to the game, our menu closed.
 bool MouseLook() {
 #if defined(BF_DEV_TOOLS)
-  if (GetDevMouse().on) return true;
+  if (GetDevMouse().on || g_pilot_mouse_seen.load(std::memory_order_relaxed)) return true;
 #endif
   return REXCVAR_GET(mnk_mode) && REXCVAR_GET(mnk_mouse) && rex::input::mnk::IsMouseLookActive();
 }
@@ -450,6 +455,15 @@ void LookFrame() {
     const double d = Density(g) * GetDevMouse().Scale(dev_t - GetDevMouse().at);
     g.raw_dx += GetDevMouse().x * since * d;
     g.raw_dy += GetDevMouse().y * since * d;
+  }
+  if (const double px = g_pilot_mouse_x.load(std::memory_order_relaxed), py = g_pilot_mouse_y.load(std::memory_order_relaxed);
+      (px != 0 || py != 0) && since < kMaxStep && !menu) {
+    const double ddx = px * since * Density(g), ddy = py * since * Density(g);
+    if (std::fabs(ddx) + std::fabs(ddy) >= 2.0) bf1943::NoteMatchDevice(true);  // as OnMouseMove: the HUD's prompts
+    g.raw_dx += ddx, g.raw_dy += ddy;
+    g.vehicle_dx += ddx, g.vehicle_dy += ddy, g.vehicle_moved = now;
+    g.pad_moves.push_back({now, ddx, ddy});
+    if (g.pad_moves.size() > 4096) g.pad_moves.pop_front();
   }
   // The developer mouse in a vehicle too (BF_DEV_MOUSE_VEHICLE=1): it moves while the soldier's aim is not running.
   // BF_DEV_MOUSE_VEHICLE=<moving s>,<still s>: it moves and stops in turns (to see a turret settle).
@@ -1726,3 +1740,13 @@ void LookDevLog(const uint8_t* base) {
 }
 #endif
 }  // namespace bf1943
+
+#if defined(BF_DEV_TOOLS)
+namespace bf1943 {
+// dev_pad.cpp: the pilot's mouse, counts a second across and down (0, 0: still).
+void DevPilotMouse(double x, double y) {
+  g_pilot_mouse_x.store(x, std::memory_order_relaxed), g_pilot_mouse_y.store(y, std::memory_order_relaxed);
+  if (x != 0 || y != 0) g_pilot_mouse_seen.store(true, std::memory_order_relaxed);
+}
+}  // namespace bf1943
+#endif

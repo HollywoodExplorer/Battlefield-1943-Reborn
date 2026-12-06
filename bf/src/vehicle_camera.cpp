@@ -19,6 +19,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstdint>
+#include <cmath>
+#include <cstring>
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -117,7 +119,9 @@ REX_HOOK_RAW(sub_82294A58) {
 }
 
 namespace {
+std::atomic<uint32_t> g_last_manager{0};  // the camera manager last run (DevCameraPosition)
 void CameraManagerFrame(PPCContext& ctx, uint8_t* base) {
+  g_last_manager.store(ctx.r3.u32, std::memory_order_relaxed);
   const uint64_t ticks = g_ticks.load(std::memory_order_relaxed);
   bf1943::TickBlendCameraForManager(base, ctx.r3.u32);  // which manager it is (tick_blend.cpp's dev searches)
   // In a vehicle: the soldier's on foot camera stopped (a driver's seat, a tank's gun), or it runs in a seat (a boat's
@@ -191,3 +195,18 @@ void CameraManagerFrame(PPCContext& ctx, uint8_t* base) {
   __imp__sub_82294A58(ctx, base);
 }
 }  // namespace
+
+namespace bf1943 {
+// dev_pad.cpp (the pilot's camera test: the view's distance from a vehicle or gun, first and third person): where the
+// camera the game made last is, its transform's place (+0x50's fourth row); false before the manager has run.
+bool DevCameraPosition(const uint8_t* base, float out[3]) {
+  const uint32_t m = g_last_manager.load(std::memory_order_relaxed);
+  if (!base || m < 0x10000) return false;
+  for (int i = 0; i < 3; ++i) {
+    const uint8_t* p = base + m + 0x80 + 4 * i;
+    const uint32_t u = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+    std::memcpy(&out[i], &u, 4);
+  }
+  return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+}  // namespace bf1943

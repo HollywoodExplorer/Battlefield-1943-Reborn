@@ -9,12 +9,12 @@
 //                   steps are skipped
 //   step <name> [move=<strafe>,<forward>] [look=<x>,<y>] [hold=<buttons>] [press=<buttons>/<s>] [seconds=<s>]
 //               [release_after=<s>] [crouch=1] [death=expected] [until=held] [tap=<s>]
-//               [measure=<metric>,...]
+//               [aim=mouse] [measure=<metric>,...]
 // until=held ends the step once the weapon in hand changes: a switch pressed over and over (a weapon's wait for its
 // timer) stops at the first that works, so the next step knows what is in hand. until=vehicle: once its seat changes
 // (enter, B on foot, pressed over and over: on a gun or off it).
 // Buttons (joined by +, the game's actions): jump crouch sprint reload fire ads melee next_weapon previous_weapon
-// quick_switch. Metrics: speed drift rise air_time yaw_rate pitch_rate
+// quick_switch view. Metrics: speed drift rise air_time yaw_rate pitch_rate
 // pitch_min pitch_max time_to_speed time_to_stop sprint_time draw_time seat_time.
 // Spots, one a line: <map> <name> <x> <y> <z> <heading> [<team>] (the map as bots.cpp's MapFileName: Wake_Island,
 // ...; the team whose spawns reach it: on Wake Island and Iwo Jima the US starts on its carrier and landing craft).
@@ -32,7 +32,11 @@ namespace bf1943::pilot {
 // the gun and the kit's secondary), previous_weapon LB (18: the grenade or pack), quick_switch Y (19: the tool or blade).
 enum Button : uint16_t {
   kJump = 1, kCrouch = 2, kSprint = 4, kReload = 8, kFire = 16, kAds = 32, kMelee = 64, kNextWeapon = 128,
-  kPreviousWeapon = 256, kQuickSwitch = 512
+  kPreviousWeapon = 256, kQuickSwitch = 512,
+  // In a seat: view, the camera's first and third person (concept 21, the d-pad's up by default: the user, 5 Dec 2026;
+  // the gun's bindings in run pilot-aa3-wake, c21=Dpad:8).
+  kView = 1024,
+  kMouseAim = 4096  // not a button: aim=mouse, the step's look is the mouse's movement (the player's game: dev_pad.cpp)
 };
 
 struct Step {
@@ -44,6 +48,7 @@ struct Step {
   float press_every = 0, seconds = 0, release_after = 0;
   float tap = 0;  // tap=<s>: each press held this long (0: kPress, 0.2 s), shorter than press's period
   bool crouch = false, death_expected = false;
+  bool mouse_aim = false;  // aim=mouse: look is the mouse (1.0 = 1000 counts a second), not the right stick
   bool until_held = false;  // until=held: the step ends once the weapon in hand changes (a wait for a weapon)
   bool until_vehicle = false;  // until=vehicle: the step ends once its seat changes (entering or leaving a gun)
   int kit = -1;  // the class its life is deployed with (the course's last `kit` line: the deploy screen's selectKit); -1 any

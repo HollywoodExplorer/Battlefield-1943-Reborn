@@ -57,7 +57,7 @@ bool Buttons(const std::string& v, uint16_t* out, std::string* bad) {
                                                              {"reload", kReload}, {"fire", kFire}, {"ads", kAds},
                                                              {"melee", kMelee}, {"next_weapon", kNextWeapon},
                                                              {"previous_weapon", kPreviousWeapon},
-                                                             {"quick_switch", kQuickSwitch}};
+                                                             {"quick_switch", kQuickSwitch}, {"view", kView}};
   *out = 0;
   std::stringstream ss(v);
   for (std::string name; std::getline(ss, name, '+');) {
@@ -169,6 +169,9 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
         } else if (key == "until") {
           if (v != "held" && v != "vehicle") return fail("until wants 'held' or 'vehicle', not '" + v + "'");
           (v == "held" ? st.until_held : st.until_vehicle) = true;
+        } else if (key == "aim") {
+          if (v != "mouse") return fail("aim wants 'mouse', not '" + v + "'");
+          st.mouse_aim = true;
         } else if (key == "crouch") {
           st.crouch = v == "1";
         } else if (key == "death") {
@@ -626,6 +629,7 @@ Action Runner::Tick(const Sample& s) {
     // stand cancelled the sprint (run pilot-ads-crouch2: 4.48 m/s); and before 0.4.8.8 both sticks' clicks together
     // opened the graphics panel, which kept the pad.
     if (!st.crouch && s.crouched) a.input.buttons &= uint16_t(~kSprint);
+    if (st.mouse_aim) a.input.buttons |= kMouseAim;
     // 1 ms over: press_every is a float, and a tick on a period (3 ticks of 1/30 s for 0.1 s) fell just short of it.
     if (st.press && std::fmod(t + 1e-3, st.press_every) < (st.tap > 0 ? st.tap : kPress) + 1e-3) a.input.buttons |= st.press;
     // The pose is a toggle: pressed while the soldier's differs from the step's, 0.6 s apart for the game to show it.

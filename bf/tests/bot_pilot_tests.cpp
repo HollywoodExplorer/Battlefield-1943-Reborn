@@ -320,6 +320,21 @@ int main() {
     std::string bad;
     Check(!ParseCourse("at flat\nstep a press=y/1 seconds=1\n", &c, &bad) && Has(bad, "unknown button 'y'"),
           "a pad button by name is not an action");
+    // A seat's view (first and third person: the d-pad's up, the user, 5 Dec 2026).
+    Course seat = Parse("at flat\nstep v press=view/2 seconds=1\n");
+    Check(seat.steps[1].press == kView, "view");
+    // aim=mouse: the step's look is the mouse's movement, not the right stick (the user, 5 Dec 2026: mouse and stick
+    // aiming both tested); a bit of the step's buttons the player's game reads.
+    {
+      Runner r(Parse("at flat\nstep m look=0.5,0 aim=mouse seconds=1\n"), WakeSpots(), "Wake_Island");
+      r.Tick(AtSpot(0));
+      const Action a = r.Tick(AtSpot(0.1));
+      Check(a.kind == Action::kInput && (a.input.buttons & kMouseAim) && a.input.look[0] == 0.5f,
+            "aim=mouse: the look with the mouse bit");
+      std::string e;
+      Course c2;
+      Check(!ParseCourse("step a aim=pad\n", &c2, &e), "aim wants 'mouse'");
+    }
     Course none = Parse("at flat\nstep a seconds=1\n");
     Check(none.steps[1].kit == -1, "no kit line: any kit");
     std::string error;

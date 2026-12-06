@@ -49,6 +49,9 @@ std::vector<uint32_t> DevConceptInputs(const uint8_t* base, int c);  // native_i
 std::string DevBindingsText(const uint8_t* base);
 int DevDeployScreenKit();                       // flash_mouse.cpp: the kit the deploy screen last told the game
 std::filesystem::path MenuUserDir();            // game_menu.cpp
+void DevPilotMouse(double x, double y);         // look.cpp: the pilot's mouse, counts a second
+float VehicleViewReach();                       // tick_blend.cpp
+bool DevCameraPosition(const uint8_t* base, float out[3]);  // vehicle_camera.cpp: the camera's place: the vehicle view's distance from its root (m), -1
 namespace report {
 bool TakeScreenshot(const std::filesystem::path& user_dir);  // report.cpp: <user dir>/screenshots
 }
@@ -676,11 +679,13 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       {bf1943::pilot::kJump, 12},          {bf1943::pilot::kCrouch, 15},       {bf1943::pilot::kSprint, 22},
       {bf1943::pilot::kReload, 20},        {bf1943::pilot::kFire, 7},          {bf1943::pilot::kAds, 11},
       {bf1943::pilot::kMelee, 16},         {bf1943::pilot::kNextWeapon, 17},   {bf1943::pilot::kPreviousWeapon, 18},
-      {bf1943::pilot::kQuickSwitch, 19}};
+      {bf1943::pilot::kQuickSwitch, 19},   {bf1943::pilot::kView, 21}};
   // An input manager number (native_input.cpp PadName's) as the pad's own: an XInput button bit or a trigger. The
-  // d-pad's four (8 to 11) are not told apart yet: an action bound there is logged, not guessed.
+  // d-pad: 8 is up (the camera's view, concept 21: the user, 5 Dec 2026); 9 to 11 taken as down, left, right in
+  // XInput's order (not yet confirmed).
   bool PressInput(rex::hid::PadState& st, uint32_t id) {
-    static constexpr std::pair<uint32_t, uint16_t> kBits[] = {{2, 0x0010}, {3, 0x0020}, {4, 0x8000}, {5, 0x1000},
+    static constexpr std::pair<uint32_t, uint16_t> kBits[] = {{8, 0x0001}, {9, 0x0002}, {10, 0x0004}, {11, 0x0008},
+                                                              {2, 0x0010}, {3, 0x0020}, {4, 0x8000}, {5, 0x1000},
                                                               {6, 0x4000}, {7, 0x2000}, {13, 0x0100}, {15, 0x0200},
                                                               {16, 0x0040}, {17, 0x0080}};
     if (id == 12) return st.left_trigger = 255, true;
@@ -801,12 +806,34 @@ class DevPadDriver final : public rex::hid::IInputDriver {
     state.thumb_lx = stick(plan_.strafe), state.thumb_ly = stick(plan_.forward);
     state.thumb_rx = stick(plan_.raw_look ? plan_.look_x : plan_.yaw_error * turn_gain_ * yaw_sign_);
     state.thumb_ry = stick(plan_.raw_look ? plan_.look_y : plan_.pitch_error * turn_gain_ * pitch_sign_);
+    // aim=mouse (a course step): the look is the mouse's movement, 1.0 = 1000 counts a second (up is the mouse moved
+    // forward, its counts down negative), and the right stick stays centred.
+    if (plan_.step && (plan_.buttons & bf1943::pilot::kMouseAim)) {
+      DevPilotMouse(plan_.look_x * 1000.0, -plan_.look_y * 1000.0);
+      state.thumb_rx = state.thumb_ry = 0;
+    } else {
+      DevPilotMouse(0, 0);
+    }
     if (plan_.step) {  // a course's step: its buttons as they are
       if (plan_.step != logged_step_) {  // its start on this side's clock (tools/pilot_weapons.py: draws, reloads)
         logged_step_ = plan_.step;
         REXLOG_INFO("BF pilot step: {} begins", plan_.step);
       }
       LogMagazine();
+      {  // the camera (first or third person: the spec's camera test): its place at each move of 0.3 m or more, and the
+         // vehicle view's distance from a moving vehicle when the game knows it (none on a fixed gun: run pilot-views1)
+        auto* ks = rex::system::kernel_state();
+        const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
+        float cam[3];
+        if (DevCameraPosition(base, cam) &&
+            (plan_.step != reach_step_ || std::hypot(cam[0] - cam_logged_[0], cam[1] - cam_logged_[1], cam[2] - cam_logged_[2]) > 0.3f)) {
+          reach_step_ = plan_.step;
+          std::copy(cam, cam + 3, cam_logged_);
+          const float reach = VehicleViewReach();
+          REXLOG_INFO("BF pilot view: step {} camera at {:.2f} {:.2f} {:.2f}{}", plan_.step, cam[0], cam[1], cam[2],
+                      reach >= 0 ? fmt::format(", {:.2f} m from the vehicle", reach) : std::string());
+        }
+      }
       WatchState();
       Shots();
       {  // the game's bindings, again at each change (a seat has its own: run pilot-aa2-wake's B unbound on the gun)
@@ -856,6 +883,8 @@ class DevPadDriver final : public rex::hid::IInputDriver {
   std::chrono::steady_clock::time_point request_next_{}, suicide_at_{}, deploy_next_{}, spawn_next_{};
   std::map<uint32_t, uint32_t> magazines_;
   std::string bindings_logged_;
+  float cam_logged_[3] = {};  // the camera's place last logged
+  uint16_t reach_step_ = 0;
   uint16_t logged_step_ = 0;
   std::set<int> unbound_told_;
   uint16_t sticks_held_ = 0;  // the stick clicks given last poll
