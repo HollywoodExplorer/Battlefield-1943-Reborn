@@ -155,6 +155,14 @@ amount = 1.0
 hardness = 0.9
 square = true
 
+[[terrain]]
+shape = "level"
+pos = [-480.0, 225.0, -300.0]
+radius = 60.0
+amount = 1.0
+hardness = 0.95
+square = true
+
 [[vehicle]]
 type = "willys-mb"
 pos = [-412.0, 225.0, -480.0]
@@ -184,6 +192,22 @@ type = "type97-chiha"
 pos = [-384.0, 225.0, -480.0]
 rot = [0.0, 0.0, 0.0]
 team = "japan"
+flag = ""
+respawn = 0.0
+
+[[vehicle]]
+type = "kurogane"
+pos = [-480.0, 225.0, -330.0]
+rot = [0.0, 0.0, 0.0]
+team = "japan"
+flag = ""
+respawn = 0.0
+
+[[vehicle]]
+type = "willys-mb"
+pos = [-480.0, 225.0, -270.0]
+rot = [0.0, 0.0, 0.0]
+team = "us"
 flag = ""
 respawn = 0.0
 

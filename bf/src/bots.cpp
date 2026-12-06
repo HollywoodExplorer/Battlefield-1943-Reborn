@@ -8468,6 +8468,8 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
   if (soldier && Readable(soldier, 0x204)) s.held = HeldWeapon(base, soldier);
   // Its seat: the vehicle or fixed gun it sits in (player+312, as a bot's seat is read: sub_82398B98's result).
   if (in_seat) s.vehicle = VehicleName(base, seat_v);  // on foot player+312 is the soldier itself ("Infantry")
+  // Seated: the yaw is the vehicle's heading (a jeep's turn rate; the player's aim is the seat's own, not the vehicle's).
+  if (float hy = 0; in_seat && Heading(ctx, base, seat_v, &hy)) s.yaw = hy;
   static std::string was_seat;
   if (s.vehicle != was_seat) {
     was_seat = s.vehicle;

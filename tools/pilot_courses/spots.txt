@@ -28,3 +28,7 @@ Pilot_range jeep_jp_spawn -404.0 225.30 -489.0 0.0 2  # 9 m behind Japan's Kurog
 Pilot_range jeep_jp -402.0 225.30 -480.0 1.5708 2     # 2 m to its east side, facing it
 Pilot_range jeep_us_spawn -412.0 225.30 -489.0 0.0 1  # 9 m behind the US Willys (at -412 -480)
 Pilot_range jeep_us -414.0 225.30 -480.0 -1.5708 1    # 2 m to its west side, facing it
+Pilot_range pad_jp_spawn -480.0 225.30 -339.0 0.0 2  # 9 m behind Japan's Kurogane on the turning pad (at -480 -330)
+Pilot_range pad_jp -478.0 225.30 -330.0 1.5708 2     # 2 m to its east side, facing it
+Pilot_range pad_us_spawn -480.0 225.30 -279.0 0.0 1  # 9 m behind the US Willys on the pad (at -480 -270)
+Pilot_range pad_us -482.0 225.30 -270.0 -1.5708 1    # 2 m to its west side, facing it
