@@ -174,7 +174,7 @@ def main():
         return 2
     if a.course:  # no bots: the flags keep their first owners, nobody in the way
         a.bots, a.walk = 0, -1
-    env = dict(os.environ, BF_AUTO_JOIN="1", BF_TEST_NO_HOST_INPUT="1", BF_TEST_HOST=f"{os.environ.get('BF_TEST_HOST_DELAY', '3')},{a.rate},{a.bots}",
+    env = dict(os.environ, BF_AUTO_JOIN="1", BF_DEV_SCRIPTED="1", BF_TEST_NO_HOST_INPUT="1", BF_TEST_HOST=f"{os.environ.get('BF_TEST_HOST_DELAY', '3')},{a.rate},{a.bots}",
                BF_TEST_MAPS=a.maps, BF_TEST_TIME_LIMIT=str(a.minutes), BF_TEST_TICKETS=str(a.tickets))
     if a.spectate:  # no pilot: the spawn screen's first press only (past Loading complete, no soldier)
         env.update(BF_BOT_SPECTATE=str(a.spectate), BF_SPAWN_PRESSES="a")
