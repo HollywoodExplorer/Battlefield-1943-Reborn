@@ -24,6 +24,9 @@ constexpr double kSurveyLength = 25.0, kSurveyMin = 20.0, kSurveySpread = 0.2, k
 constexpr double kPoseWait = 0.6;      // s between pose presses
 constexpr double kPress = 0.2;         // s a press is held
 constexpr double kNoProgress = 20.0;
+// m below a step's spot on foot: fallen off it (the sea under Wake's carrier, 17 m down: run sweep weapons-60-30); a
+// jump's landing or the strip's slope stay well within it.
+constexpr double kFallen = 5.0;
 constexpr double kSpawnNear = 10.0;    // m: at <spot> spawn, a life further from the spot is not one spawned there   // s without getting 2 m nearer a spot: a respawn
 // Within kStraight of its spot the pilot walks straight there itself, turned toward it first (kStraightTurn), until
 // kStraightStall s pass without a metre nearer; then the bots' paths (runs pilot-rate2/3-100-guadalcanal: their walk
@@ -449,6 +452,12 @@ Action Runner::Position(const Sample& s, const Spot& spot, double heading, int k
     kit_respawn_ = a.kit_change = true;
     return a.kind = Action::kRespawn, a;
   }
+  // Fell off the spot mid-step (the user, 6 Dec 2026: redeploy and go on): a new life, asked until this one ends.
+  if (fell_) {
+    if (kit_asked_at_ < 0) kit_asked_at_ = s.t;
+    kit_respawn_ = true;
+    return a.kind = Action::kRespawn, a;
+  }
   // Seated (a gun beside its spot): there, as it is aimed (run pilot-aa2-wake: the walk back pressed B to get out).
   if (!s.vehicle.empty()) return a.kind = Action::kInput, a;
   const double d = Dist2D(s.pos, spot.pos);
@@ -547,6 +556,7 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
 
 Action Runner::Tick(const Sample& s) {
   const bool died = last_alive_ && !s.alive;
+  if (!s.alive) fell_ = false;
   if (!last_alive_ && s.alive) life_kit_ = deploy_kit_, kit_asked_at_ = -1;  // a new life, deployed as last asked
   // Its primary in hand tells the class it really has (a deploy that took another: run pilot-charges2-wake).
   if (s.alive && KitOfPrimary(s.held) >= 0) life_kit_ = KitOfPrimary(s.held);
@@ -644,6 +654,19 @@ Action Runner::Tick(const Sample& s) {
         continue;
       }
       phase_ = Phase::kPosition;
+      continue;
+    }
+    const Spot* here = s.vehicle.empty() ? FindSpot(spots_, map_, st.spot) : nullptr;
+    if (here && !samples_.empty() && s.pos[1] < here->pos[1] - kFallen) {  // off the platform: as a death
+      needs_position_ = true, fell_ = true;
+      if (++tries_ >= 2) {
+        results_.push_back({st.name, "", 0, "failed", "fell off twice"});
+        Next();
+        continue;
+      }
+      results_.push_back({st.name, "", 0, "interrupted", "fell off at " + std::to_string(s.t - t0_) + " s"});
+      phase_ = Phase::kPosition, since_ = s.t, deaths_on_way_ = 0, respawns_on_way_ = 0, samples_.clear();
+      best_ = 1e9, best_err_ = 1e9, improved_at_ = s.t, straight_best_ = 1e9, straight_at_ = s.t, straight_off_ = false;
       continue;
     }
     if (samples_.empty()) t0_ = s.t, left_at_ = -1;

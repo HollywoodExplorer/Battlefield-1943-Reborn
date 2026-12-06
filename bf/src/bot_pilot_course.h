@@ -146,6 +146,7 @@ class Runner {
   bool straight_off_ = false;                      // no nearer that way: the brain's way for this walk
   int life_kit_ = -1, deploy_kit_ = -1;  // the class this life was deployed with (-1 not known), the one asked at a deploy
   double kit_asked_at_ = -1;             // this life: when a new life was first asked for its class (-1 not yet)
+  bool fell_ = false;                    // this life fell off its step's spot (Position redeploys it)
   bool kit_respawn_ = false;             // Position's kRespawn is for a class: not a stuck walk's
   double left_at_ = -1;      // the step's time it left the surveyed strip (-1: not yet): later samples aren't measured
   double alive_at_ = -1e9;  // the last live sample's time  // walking to a spot: the nearest yet, and when it got 2 m nearer

@@ -638,6 +638,33 @@ int main() {
     a = r.Tick(dead);
     Check(a.kind == Action::kSpawnAt, "and the course goes on to the next step (spawn first)");
   }
+  // The runner: the pilot falls off the platform (the user, 6 Dec 2026: redeploy and go on; run sweep weapons-60-30:
+  // knocked into the sea below Wake's carrier, 17 m under the spot, every later weapon step failed).
+  {
+    Runner r(Parse("at flat\nstep s move=0,1 seconds=5 measure=speed\nstep t seconds=1 measure=drift\n"), WakeSpots(),
+             "Wake_Island");
+    Action a = r.Tick(AtSpot(0));
+    a = r.Tick(AtSpot(1));
+    Sample fell = AtSpot(2);
+    fell.pos[1] = -6;
+    a = r.Tick(fell);
+    auto res = r.TakeResults();
+    Check(res.size() == 1 && res[0].step == "s" && res[0].status == "interrupted", "a fall interrupts the step");
+    Check(a.kind == Action::kRespawn, "then the pilot redeploys");
+    fell.t = 2.5;
+    a = r.Tick(fell);
+    Check(a.kind == Action::kRespawn, "and keeps asking while it is still down there");
+    Sample dead{};
+    dead.t = 3;
+    a = r.Tick(dead);
+    Check(a.kind == Action::kSpawnAt, "dead: spawned again");
+    a = r.Tick(AtSpot(4));
+    Check(a.kind == Action::kInput && a.input.move[1] == 1.0f, "back at the spot: the step again");
+    Sample low = AtSpot(5);
+    low.pos[1] = 7;  // 3 m down: a slope or a jump's landing, not a fall
+    a = r.Tick(low);
+    Check(a.kind == Action::kInput && r.TakeResults().empty(), "3 m below the spot is not a fall");
+  }
   // The runner: cannot reach the spot (Review Focus 3).
   {
     Runner r(Parse("at flat\nstep a seconds=1\nstep b seconds=1\n"), WakeSpots(), "Wake_Island");
