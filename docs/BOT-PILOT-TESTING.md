@@ -33,7 +33,7 @@ the course and quits when it's done.
 ```
 python3 tools/pilot_rounds.py \
   --build bf/out/build/mac-arm64-dev --game input/pkg --settings ~/pilot/muted-settings.txt \
-  --version 0.4.8.8 --maps wake --minutes 30 \
+  --version 0.4.8.9 --maps wake --minutes 30 \
   --course tools/pilot_courses/quick.course --out runs/quick-wake
 ```
 
@@ -49,7 +49,7 @@ Leave out `--rate` and `--fps` and you get 30/30. To test another rate, run the 
 ```
 python3 tools/pilot_rounds.py \
   --build bf/out/build/mac-arm64-dev --game input/pkg --settings ~/pilot/muted-settings.txt \
-  --version 0.4.8.8 --rate 60 --fps 60 --maps wake --minutes 30 \
+  --version 0.4.8.9 --rate 60 --fps 60 --maps wake --minutes 30 \
   --course tools/pilot_courses/quick.course --out runs/quick-wake-60
 python3 tools/pilot_reference.py check runs/quick-wake-60/results.jsonl
 ```
@@ -67,7 +67,7 @@ The options you'll use most:
 | `--spots` | a different spots file (the default is `tools/pilot_courses/spots.txt`) |
 | `--reference` | a reference run: Reborn's adjustments set back to the original game's, at 30/30 |
 
-`--version` just keeps the what's-new screen from popping up.
+`--version` just keeps the what's-new screen from popping up. Use the current release.
 
 ## The test map
 
@@ -275,7 +275,7 @@ screenshot 4 seconds into step 14:
 ```
 BF_PILOT_TIMER_SCAN=13 BF_PILOT_HEAT_SCAN=14,15 BF_PILOT_SHOTS=14:4 python3 tools/pilot_rounds.py \
   --build bf/out/build/mac-arm64-dev --game input/pkg --settings ~/pilot/range-settings.txt \
-  --version 0.4.8.8 --maps custom:pilot_range --minutes 30 \
+  --version 0.4.8.9 --maps custom:pilot_range --minutes 30 \
   --course tools/pilot_courses/tank_range.course --out runs/tank-range
 ```
 
