@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <memory>
@@ -47,6 +48,10 @@ std::vector<std::pair<uint32_t, uint32_t>> PilotMagazines(const uint8_t* base); 
 std::vector<uint32_t> DevConceptInputs(const uint8_t* base, int c);  // native_input.cpp: the game's bindings
 std::string DevBindingsText(const uint8_t* base);
 int DevDeployScreenKit();                       // flash_mouse.cpp: the kit the deploy screen last told the game
+std::filesystem::path MenuUserDir();            // game_menu.cpp
+namespace report {
+bool TakeScreenshot(const std::filesystem::path& user_dir);  // report.cpp: <user dir>/screenshots
+}
 void FlashCall(const std::string& path);        // auto_join.cpp: a function of the game's menu
 }
 #include <functional>
@@ -487,6 +492,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       }
       LogMagazine();
       WatchState();
+      Shots();
       if (!bindings_logged_) {
         auto* ks = rex::system::kernel_state();
         if (const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr) {
@@ -570,6 +576,36 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       if (!out.empty()) REXLOG_INFO("BF pilot state: step {} {:08X}{}", plan_.step, obj, out);
     }
   }
+  // BF_PILOT_SHOTS=<step>:<s>,...: the game's own screenshot (report.cpp TakeScreenshot: the frame it presents, in the
+  // user folder's screenshots) <s> seconds into each course step named, to see what a step did (a charge placed).
+  void Shots() {
+    static const std::vector<std::pair<int, double>> want = [] {
+      std::vector<std::pair<int, double>> out;
+      const char* v = std::getenv("BF_PILOT_SHOTS");
+      for (const char* p = v; p && *p;) {
+        char* end = nullptr;
+        const long n = std::strtol(p, &end, 10);
+        if (end == p || *end != ':') break;
+        const double at = std::strtod(end + 1, &end);
+        out.push_back({int(n), at});
+        p = *end == ',' ? end + 1 : end;
+        if (!*end) break;
+      }
+      return out;
+    }();
+    if (want.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (plan_.step != shot_step_) shot_step_ = plan_.step, shot_step_at_ = now, shots_taken_.clear();
+    const double t = std::chrono::duration<double>(now - shot_step_at_).count();
+    for (size_t i = 0; i < want.size(); ++i)
+      if (want[i].first == plan_.step && t >= want[i].second && shots_taken_.insert(i).second) {
+        bf1943::report::TakeScreenshot(bf1943::MenuUserDir());
+        REXLOG_INFO("BF pilot shot: step {} at {:.1f} s", plan_.step, want[i].second);
+      }
+  }
+  uint16_t shot_step_ = 0;
+  std::chrono::steady_clock::time_point shot_step_at_{};
+  std::set<size_t> shots_taken_;
   std::map<uint32_t, std::vector<uint32_t>> watched_;
   std::chrono::steady_clock::time_point watch_next_{};
   std::chrono::steady_clock::time_point plan_at_{};
