@@ -345,7 +345,7 @@ int main() {
     Action a = r.Tick(AtSpot(0));
     Check(a.kind == Action::kRespawn && a.kit == 1, "alive at the spot in a life of no known kit: a new life, kit 1");
     Sample dead{};
-    dead.t = 1;
+    dead.t = 2;
     a = r.Tick(dead);
     Check(a.kind == Action::kSpawnAt && a.kit == 1, "dead: deploy with kit 1");
     a = r.Tick(AtSpot(2));
@@ -434,6 +434,29 @@ int main() {
     const Action a = r.Tick(s);
     Check(a.kind == Action::kInput && a.step == 2 && a.input.look[0] == 1.0f && a.input.raw_look,
           "seated: the next step runs where it is");
+  }
+  // `at <spot> spawn` (the user, 5 Dec 2026: a testing course spawns at its place, never walks there): the steps after
+  // it are placed by a life there; one alive elsewhere takes a new life, one dead deploys there.
+  {
+    Course c = Parse("at flat spawn\nstep a seconds=1\nat flat\nstep b seconds=1\n");
+    Check(c.steps[0].spawn_at && c.steps[1].spawn_at && !c.steps[2].spawn_at && !c.steps[3].spawn_at,
+          "spawn: the at line's steps, not the next at's");
+    std::string e;
+    Course bad;
+    Check(!ParseCourse("at flat walk\n", &bad, &e), "at <spot> takes only spawn after it");
+    Runner r(c, WakeSpots(), "Wake_Island");
+    Sample far = AtSpot(0);
+    far.pos[0] = 100;
+    Action a = r.Tick(far);
+    Check(a.kind == Action::kRespawn && a.spawn_at, "spawn: alive 100 m off, a new life (no walk)");
+    for (int i = 0; i < 20; ++i) far.t += 1.0 / 30, a = r.Tick(far);  // asked each tick: not 20 failed asks (run pilot-tripod3)
+    Check(a.kind == Action::kRespawn && a.spawn_at, "spawn: still asked while the life goes on");
+    Sample dead{};
+    dead.t = 1;
+    a = r.Tick(dead);
+    Check(a.kind == Action::kSpawnAt && a.spawn_at && a.spot.name == "flat", "spawn: dead, deployed at the spot");
+    a = r.Tick(AtSpot(3));
+    Check(a.kind == Action::kInput && a.step == 1, "spawn: alive at the spot, the step runs");
   }
   {
     Course c;

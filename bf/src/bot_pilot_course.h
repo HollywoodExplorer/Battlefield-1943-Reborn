@@ -5,6 +5,7 @@
 // A course, one step a line (# comments):
 //   kit <0-2>       the steps after it run in a life deployed with that class (a new life if this one is another)
 //   at <spot>       a life at its side's spawn (the player deploys), walk to the spot, face its heading
+//   at <spot> spawn a life at the spot itself (its side's spawn points moved there), facing its heading
 //   survey          walk 25 m along the heading: the ground's height within 0.2 m and 20 m covered, else the spot's
 //                   steps are skipped
 //   step <name> [move=<strafe>,<forward>] [look=<x>,<y>] [hold=<buttons>] [press=<buttons>/<s>] [seconds=<s>]
@@ -42,6 +43,7 @@ enum Button : uint16_t {
 struct Step {
   enum Kind { kAt, kSurvey, kAct } kind = kAct;
   std::string name, spot;  // spot: the course's last `at` (an act's and a survey's place)
+  bool spawn_at = false;   // that at line said spawn: the place is reached by a life there, not a walk
   float move[2]{};         // the left stick: strafe, forward (-1..1)
   float look[2]{};         // the right stick as is (x, y)
   uint16_t hold = 0, press = 0;
@@ -98,6 +100,8 @@ struct Action {
   int step = -1;  // the course's step being run (or positioned for)
   int kit = -1;   // kSpawnAt, kRespawn: the class to deploy with (-1 any)
   bool kit_change = false;  // kRespawn: for the class (else no way to the spot)
+  bool spawn_at = false;    // kSpawnAt, kRespawn: the life is to start at the spot (at <spot> spawn: the server moves
+                            // its side's spawn points there)
 };
 struct Result {
   std::string step, metric;

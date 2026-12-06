@@ -8494,6 +8494,144 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
     bot.forced_goal = false;
     return true;
   }
+  // at <spot> spawn (a testing course never walks to a gun or vehicle: the user, 5 Dec 2026): before the deploy, its
+  // side's soldier spawn points are moved to the spot (their transform's place, as Position reads it); a deploy for a
+  // plain at puts them back.
+  if (a.kind == bf1943::pilot::Action::kSpawnAt || a.kind == bf1943::pilot::Action::kRespawn) {
+    static std::map<uint32_t, std::array<float, 3>> moved;  // spawn point -> its own place
+    static std::map<uint32_t, std::vector<uint32_t>> spawn_copies;  // spawn point -> the other copies of its place
+    static std::map<uint32_t, std::array<float, 3>> spawn_offsets;  // a copy -> its offset from the spawn's place
+    static std::string moved_to;
+    const int team = a.spot.team ? a.spot.team : int(Load32(base, player + 48));
+    const std::string want = a.spawn_at ? a.spot.map + "/" + a.spot.name : std::string();
+    if (want != moved_to) {
+      for (const auto& [e, at] : moved) {  // back first
+        PPCContext call = ctx;
+        call.r3.u64 = e;
+        sub_822A7BB0(call, base);
+        if (Readable(call.r3.u32, 64)) for (int i = 0; i < 3; ++i) StoreF(base, call.r3.u32 + 48 + 4 * i, at[i]);
+        for (const uint32_t c : spawn_copies[e]) {
+          const auto it = spawn_offsets.find(c);
+          for (int i = 0; i < 3; ++i) StoreF(base, c + 4 * i, at[i] + (it != spawn_offsets.end() ? it->second[i] : 0.0f));
+        }
+      }
+      moved.clear(), spawn_copies.clear(), spawn_offsets.clear();
+      if (a.spawn_at) {
+        std::vector<uint32_t> all;
+        {
+          std::lock_guard lock(g.mutex);
+          all.assign(g.spawns.begin(), g.spawns.end());
+        }
+        for (uint32_t e : all) {
+          if (g.vehicle_spawns.count(e) || !Readable(e, 0x100) || Load32(base, e) != kSoldierSpawnVtable ||
+              int(Load32(base, e + 52)) != team)
+            continue;
+          PPCContext call = ctx;
+          call.r3.u64 = e;
+          sub_822A7BB0(call, base);
+          const uint32_t m = call.r3.u32;
+          if (!Readable(m, 64)) continue;
+          moved[e] = {LoadF(base, m + 48), LoadF(base, m + 52), LoadF(base, m + 56)};
+          StoreF(base, m + 48, a.spot.pos[0]), StoreF(base, m + 52, a.spot.pos[1] + 0.3f), StoreF(base, m + 56, a.spot.pos[2]);
+          // The deploy took the spawn's own place still (run pilot-tripod4-wake: the transform above moved, the soldier
+          // at Japan's base): every other copy of that place in the entity and its data (+20) moved too, each logged.
+          const auto& was = moved[e];
+          const uint32_t data = Load32(base, e + 20);
+          for (const auto& [obj, len] : {std::pair<uint32_t, uint32_t>{e, 0x400}, {data, 0x400}}) {
+            if (!Readable(obj, len)) continue;
+            for (uint32_t off = 0; off + 12 <= len; off += 4) {
+              const uint32_t at = obj + off;
+              if (at == m + 48) continue;
+              if (std::fabs(LoadF(base, at) - was[0]) < 0.05f && std::fabs(LoadF(base, at + 4) - was[1]) < 0.05f &&
+                  std::fabs(LoadF(base, at + 8) - was[2]) < 0.05f) {
+                spawn_copies[e].push_back(at);
+                StoreF(base, at, a.spot.pos[0]), StoreF(base, at + 4, a.spot.pos[1] + 0.3f), StoreF(base, at + 8, a.spot.pos[2]);
+                REXLOG_INFO("BF pilot test: spawn point {:08X}'s place also at {} +{:#x}: moved", e,
+                            obj == e ? "the entity" : "its data", off);
+              }
+            }
+          }
+        }
+        // The deploy put the soldier 6 m from the spawn's own place still (run pilot-tripod5-wake: -162 230 -554 by a
+        // spawn at -156 231 -560): its soldiers' points are other objects. Every transform (unit rotation rows) within
+        // 15 m of a moved spawn's place (run pilot-tripod6-wake: 332 of them, the base's props too), kept only when the
+        // spawn entity or its data points to its holder, directly or through one list (else: at the spawn's height,
+        // within 1 m), each logged and put on the spot itself (with their offsets kept the soldier came 4 m off and
+        // never settled: run pilot-tripod6).
+        if (!moved.empty()) {
+          struct Hit {
+            uint32_t m, holder, spawn;
+          };
+          std::vector<Hit> hits;
+          ForEachTitleRange(base, [&](uint64_t s0, uint64_t e0) {
+            for (uint64_t a0 = s0; a0 + 64 <= e0; a0 += 16) {
+              const uint32_t mm = uint32_t(a0);
+              const float px = LoadF(base, mm + 48), py = LoadF(base, mm + 52), pz = LoadF(base, mm + 56);
+              for (const auto& [e, was] : moved) {
+                if (!(std::fabs(px - was[0]) < 15 && std::fabs(py - was[1]) < 4 && std::fabs(pz - was[2]) < 15)) continue;
+                bool unit = true;
+                for (int r = 0; r < 3 && unit; ++r) {
+                  const float x = LoadF(base, mm + 16 * r), y = LoadF(base, mm + 16 * r + 4), z = LoadF(base, mm + 16 * r + 8);
+                  unit = std::fabs(x * x + y * y + z * z - 1.0f) < 0.01f;
+                }
+                if (!unit) break;
+                uint32_t holder = 0;
+                for (uint32_t back = 0; back <= 0x200 && !holder; back += 4) {
+                  const uint32_t o = mm - back, v = Readable(o, 4) ? Load32(base, o) : 0;
+                  if (InImage(v) && Readable(v, 4) && InImage(Load32(base, v))) holder = o;
+                }
+                hits.push_back({mm, holder, e});
+                break;
+              }
+            }
+          });
+          // Which holders the spawns refer to: a word in the entity or its data (0x400 each) that is a holder, or a list
+          // (up to 64 words) of them.
+          std::set<uint32_t> holders, referred;
+          for (const Hit& h : hits) if (h.holder) holders.insert(h.holder);
+          for (const auto& [e, was] : moved) {
+            for (const uint32_t obj : {e, Load32(base, e + 20)}) {
+              if (!Readable(obj, 0x400)) continue;
+              for (uint32_t off = 0; off < 0x400; off += 4) {
+                const uint32_t w = Load32(base, obj + off);
+                if (holders.count(w)) {
+                  referred.insert(w);
+                  REXLOG_INFO("BF pilot test: spawn {:08X} {} +{:#x} points to {:08X}", e, obj == e ? "entity" : "data", off, w);
+                } else if (Readable(w, 256)) {
+                  for (uint32_t i = 0; i < 64; ++i)
+                    if (const uint32_t x = Load32(base, w + 4 * i); holders.count(x)) {
+                      referred.insert(x);
+                      REXLOG_INFO("BF pilot test: spawn {:08X} {} +{:#x} lists {:08X} (item {})", e,
+                                  obj == e ? "entity" : "data", off, x, i);
+                    }
+                }
+              }
+            }
+          }
+          int n = 0;
+          for (const Hit& h : hits) {
+            const auto& was = moved[h.spawn];
+            const float py = LoadF(base, h.m + 52);
+            // (run pilot-tripod7-wake: none referred; at the height, six spawn spots in objects 0x80 apart, and ~20 with
+            // no holder, the client's copies of nearby things: a holder is needed)
+            const bool take = referred.empty() ? h.holder && std::fabs(py - was[1]) < 1.0f : referred.count(h.holder) != 0;
+            if (!take) continue;
+            REXLOG_INFO("BF pilot test: a spawn's transform at {:08X} ({:.1f} {:.1f} {:.1f}), holder {:08X}: on the spot",
+                        h.m, LoadF(base, h.m + 48), py, LoadF(base, h.m + 56), h.holder);
+            spawn_copies[h.spawn].push_back(h.m + 48);
+            spawn_offsets[h.m + 48] = {LoadF(base, h.m + 48) - was[0], py - was[1], LoadF(base, h.m + 56) - was[2]};
+            StoreF(base, h.m + 48, a.spot.pos[0]), StoreF(base, h.m + 52, a.spot.pos[1] + 0.3f), StoreF(base, h.m + 56, a.spot.pos[2]);
+            ++n;
+          }
+          REXLOG_INFO("BF pilot test: {} of {} transforms by the spawn points moved ({} referred to)", n, hits.size(),
+                      referred.size());
+        }
+        REXLOG_INFO("BF pilot test: team {}'s {} spawn points moved to {} ({:.1f} {:.1f} {:.1f})", team, moved.size(),
+                    a.spot.name, a.spot.pos[0], a.spot.pos[1], a.spot.pos[2]);
+      }
+      moved_to = want;
+    }
+  }
   switch (a.kind) {
     case bf1943::pilot::Action::kGoto:
       std::copy(a.spot.pos, a.spot.pos + 3, bot.forced_goal_pos);

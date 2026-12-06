@@ -23,7 +23,8 @@ constexpr double kSurveyWidth = 10.0;  // find_spots.py's rectangle
 constexpr double kSurveyLength = 25.0, kSurveyMin = 20.0, kSurveySpread = 0.2, kSurveySeconds = 15.0;
 constexpr double kPoseWait = 0.6;      // s between pose presses
 constexpr double kPress = 0.2;         // s a press is held
-constexpr double kNoProgress = 20.0;   // s without getting 2 m nearer a spot: a respawn
+constexpr double kNoProgress = 20.0;
+constexpr double kSpawnNear = 10.0;    // m: at <spot> spawn, a life further from the spot is not one spawned there   // s without getting 2 m nearer a spot: a respawn
 // Within kStraight of its spot the pilot walks straight there itself, turned toward it first (kStraightTurn), until
 // kStraightStall s pass without a metre nearer; then the bots' paths (runs pilot-rate2/3-100-guadalcanal: their walk
 // back from the strip's end stuck at 100 ticks a second, 20 and 27 steps skipped).
@@ -115,6 +116,7 @@ int KitOfPrimary(const std::string& held) {
 bool ParseCourse(const std::string& text, Course* out, std::string* error) {
   Course c;
   std::string spot;
+  bool spawn_at = false;  // the last at line's spawn
   int kit = -1;
   std::stringstream lines(text);
   int n = 0;
@@ -130,7 +132,7 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
       return false;
     };
     Step st;
-    st.line = n, st.kit = kit;
+    st.line = n, st.kit = kit, st.spawn_at = spawn_at;
     if (verb == "kit") {
       std::string v;
       if (!(words >> v) || (v != "0" && v != "1" && v != "2")) return fail("kit wants 0, 1 or 2");
@@ -139,6 +141,9 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
     }
     if (verb == "at") {
       if (!(words >> st.spot)) return fail("at needs a spot");
+      std::string how;
+      if (words >> how && how != "spawn") return fail("at <spot> takes only 'spawn' after it, not '" + how + "'");
+      st.spawn_at = spawn_at = how == "spawn";
       st.kind = Step::kAt, st.name = "at " + st.spot, spot = st.spot;
     } else if (verb == "survey") {
       st.kind = Step::kSurvey, st.name = "survey", st.spot = spot;
@@ -402,9 +407,13 @@ bool Runner::Blocked(const Step& st, std::string* note) const {
 Action Runner::Position(const Sample& s, const Spot& spot, double heading, int kit) {
   Action a;
   a.step = int(index_), a.spot = spot, a.kit = kit;
+  // Every placing action of an at <spot> spawn step says so (a stuck walk's new life too: without it the server put the
+  // spawn points back and moved them again, run pilot-tripod6-wake).
+  a.spawn_at = index_ < course_.steps.size() && course_.steps[index_].spawn_at;
   kit_respawn_ = false;
   if (!s.alive) {  // a new life gets a new try at walking straight
     straight_best_ = 1e9, straight_at_ = s.t, straight_off_ = false, deploy_kit_ = kit;
+    a.spawn_at = index_ < course_.steps.size() && course_.steps[index_].spawn_at;
     return a.kind = Action::kSpawnAt, a;
   }
   if (kit >= 0 && life_kit_ != kit) {  // another class's life: a new one, deployed with this class
@@ -415,6 +424,14 @@ Action Runner::Position(const Sample& s, const Spot& spot, double heading, int k
   // Seated (a gun beside its spot): there, as it is aimed (run pilot-aa2-wake: the walk back pressed B to get out).
   if (!s.vehicle.empty()) return a.kind = Action::kInput, a;
   const double d = Dist2D(s.pos, spot.pos);
+  // at <spot> spawn: a life there, never a walk (the user, 5 Dec 2026): one alive elsewhere ends for a new one.
+  // Asked each tick until the life ends: timed as a class's new life is (kKitChange), not counted as stuck walks (run
+  // pilot-tripod3-wake: 5 ticks' asks gave the spot up in 0.17 s); deaths on the way still end it (kMaxDeathsOnWay).
+  if (index_ < course_.steps.size() && course_.steps[index_].spawn_at && d > kSpawnNear) {
+    if (kit_asked_at_ < 0) kit_asked_at_ = s.t;
+    kit_respawn_ = a.spawn_at = true;
+    return a.kind = Action::kRespawn, a;
+  }
   if (d > kAtDistance) {
     if (d < best_ - 2.0) best_ = d, improved_at_ = s.t;
     if (s.t - improved_at_ > kNoProgress) {
@@ -532,8 +549,8 @@ Action Runner::Tick(const Sample& s) {
       const double face = spot.heading + (moves ? kStrafeSign * std::atan2(st.move[0], st.move[1]) : 0.0);
       Action a = Position(s, spot, face, st.kit);
       if (kit_respawn_ && s.t - kit_asked_at_ > kKitChange) {
-        blocked_.push_back({st.spot, "no life of kit " + std::to_string(st.kit) + " in " +
-                                         std::to_string(int(kKitChange)) + " s"});
+        blocked_.push_back({st.spot, (a.spawn_at ? "no life at " + st.spot : "no life of kit " + std::to_string(st.kit)) +
+                                         " in " + std::to_string(int(kKitChange)) + " s"});
         continue;
       }
       // A death asked for that never comes (the game ignoring it) must not ask forever: the 5th time, give up.

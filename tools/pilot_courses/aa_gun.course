@@ -23,6 +23,8 @@ step heat_fill hold=fire seconds=20
 step cool_full seconds=15
 step heat_part hold=fire seconds=3
 step cool_part seconds=12
+step heat_fill_2 hold=fire seconds=20
+step cool_full_2 seconds=15
 step rest_cold seconds=20
 step diagonal_round_up look=0.707,0.707 seconds=4 measure=yaw_rate,pitch_rate
 step diagonal_round_down look=-0.707,-0.707 seconds=4 measure=yaw_rate,pitch_rate
