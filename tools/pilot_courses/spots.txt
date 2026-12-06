@@ -18,3 +18,6 @@ Wake_Island aa_us -514.9 228.80 11.5 3.1416 1      # the carrier's south AA gun 
 Wake_Island mg_tripod -10.5 222.50 153.5 -1.5708 2 # a tripod machine gun on the ground by a flag (30cal_tripod at -8.0 222.5 153.5, facing +x; the one at 40 234.6 -140 stands 8 m up: run pilot-tripod1-wake never got there): Japan's walk
 Wake_Island jeep_jp -91.7 223.00 -279.6 1.5708 2      # Japan's Kurogane (kurogane at -93.7 223.0 -279.6, facing +z): 2 m to its side, facing it (facing along it, B never took the seat: run pilot-views3-wake)
 Wake_Island jeep_jp_spawn -86.7 223.00 -279.6 1.5708 2 # 7 m from Japan's Kurogane, clear of it (spawned 2 m off, the deploy never placed the soldier: run pilot-views5-60-wake); then the walk to jeep_jp
+# A drive (tools/find_spots.py's mesh: 73 m clear ahead of it, the longest straight run ahead of any jeep on the three maps)
+Wake_Island jeep_e_spawn 262.5 225.80 -140.8 3.1416 2 # 7 m from the jeep at 262.5 225.8 -147.8 (kurogane+willys, facing -x)
+Wake_Island jeep_e 262.5 225.80 -145.8 3.1416 2       # 2 m to its side, facing it

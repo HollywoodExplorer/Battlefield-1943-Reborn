@@ -679,7 +679,8 @@ class DevPadDriver final : public rex::hid::IInputDriver {
       {bf1943::pilot::kJump, 12},          {bf1943::pilot::kCrouch, 15},       {bf1943::pilot::kSprint, 22},
       {bf1943::pilot::kReload, 20},        {bf1943::pilot::kFire, 7},          {bf1943::pilot::kAds, 11},
       {bf1943::pilot::kMelee, 16},         {bf1943::pilot::kNextWeapon, 17},   {bf1943::pilot::kPreviousWeapon, 18},
-      {bf1943::pilot::kQuickSwitch, 19},   {bf1943::pilot::kView, 21}};
+      {bf1943::pilot::kQuickSwitch, 19},   {bf1943::pilot::kView, 21},
+      {bf1943::pilot::kThrottle, 0},       {bf1943::pilot::kBrake, 2}};
   // An input manager number (native_input.cpp PadName's) as the pad's own: an XInput button bit or a trigger. The
   // d-pad: 8 is up (the camera's view, concept 21: the user, 5 Dec 2026); 9 to 11 taken as down, left, right in
   // XInput's order (not yet confirmed).

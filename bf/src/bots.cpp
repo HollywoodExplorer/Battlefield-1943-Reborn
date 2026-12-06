@@ -8626,6 +8626,22 @@ bool CourseTick(PPCContext& ctx, uint8_t* base, Bot& bot, uint32_t player, uint3
           REXLOG_INFO("BF pilot test: {} of {} transforms by the spawn points moved ({} referred to)", n, hits.size(),
                       referred.size());
         }
+        // The flag nearest the spot (within 150 m) taken for the side (the user, 5 Dec 2026: a flag set for a test): a
+        // flag's vehicles stand only while a side holds it (run pilot-jeep1-wake: no jeep by a neutral flag). Its team
+        // and a capture just short of done (+0x80, +0xA0 99.5, +0x9C +10 a second: run bots_s1c's fields), so the
+        // game's own update finishes it as a capture.
+        {
+          const Flag* near = nullptr;
+          float best = 150.0f;
+          for (const Flag& f : g.flags)
+            if (f.entity && f.takeable && Readable(f.entity, 0xB0) && Dist2D(f.pos, a.spot.pos) < best)
+              best = Dist2D(f.pos, a.spot.pos), near = &f;
+          if (near && FlagOwner(base, *near) != team) {
+            Store32(base, near->entity + 0x80, uint32_t(team));
+            StoreF(base, near->entity + 0xA0, 99.5f), StoreF(base, near->entity + 0x9C, 10.0f);
+            REXLOG_INFO("BF pilot test: the flag {} ({:.0f} m from {}) taken for team {}", near->name, best, a.spot.name, team);
+          }
+        }
         REXLOG_INFO("BF pilot test: team {}'s {} spawn points moved to {} ({:.1f} {:.1f} {:.1f})", team, moved.size(),
                     a.spot.name, a.spot.pos[0], a.spot.pos[1], a.spot.pos[2]);
       }

@@ -58,7 +58,8 @@ bool Buttons(const std::string& v, uint16_t* out, std::string* bad) {
                                                              {"reload", kReload}, {"fire", kFire}, {"ads", kAds},
                                                              {"melee", kMelee}, {"next_weapon", kNextWeapon},
                                                              {"previous_weapon", kPreviousWeapon},
-                                                             {"quick_switch", kQuickSwitch}, {"view", kView}};
+                                                             {"quick_switch", kQuickSwitch}, {"view", kView},
+                                                             {"throttle", kThrottle}, {"brake", kBrake}};
   *out = 0;
   std::stringstream ss(v);
   for (std::string name; std::getline(ss, name, '+');) {
@@ -631,7 +632,9 @@ Action Runner::Tick(const Sample& s) {
     Action a;
     a.kind = Action::kInput, a.step = int(index_);
     bool moving = st.release_after <= 0 || t < st.release_after;
-    if (const Spot* spot = FindSpot(spots_, map_, st.spot)) {  // only the surveyed strip is known to be flat ground
+    // Only the surveyed strip is known to be flat ground; a seated pilot drives where it goes (a vehicle leaves 25 m
+    // in a second).
+    if (const Spot* spot = s.vehicle.empty() ? FindSpot(spots_, map_, st.spot) : nullptr) {
       const double h = spot->heading, dx = s.pos[0] - spot->pos[0], dz = s.pos[2] - spot->pos[2];
       const double along = -std::sin(h) * dx + std::cos(h) * dz, side = std::cos(h) * dx + std::sin(h) * dz;
       if (along > kSurveyLength || std::fabs(side) > kSurveyWidth / 2) {

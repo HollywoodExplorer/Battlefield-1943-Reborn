@@ -55,18 +55,18 @@ def grid(ps):
     return cells
 
 
-def candidates(cells):
-    """Rectangles LENGTH x WIDTH (both ways) of ground cells within SPREAD: (x, y, z, heading, i, k), not overlapping."""
+def candidates(cells, length=LENGTH, width=WIDTH, spread=SPREAD):
+    """Rectangles length x width (both ways) of ground cells within spread: (x, y, z, heading, i, k), not overlapping."""
     out, used = [], set()
     for (i, k) in sorted(cells):
         for along_x in (True, False):
-            w, h = (LENGTH, WIDTH) if along_x else (WIDTH, LENGTH)
+            w, h = (length, width) if along_x else (width, length)
             rect = [(i + a, k + b) for a in range(w) for b in range(h)]
             if any(c not in cells or c in used for c in rect):
                 continue
             lo = min(cells[c][0] for c in rect)
             hi = max(cells[c][1] for c in rect)
-            if hi - lo >= SPREAD:
+            if hi - lo >= spread:
                 continue
             used.update(rect)
             mid = (k + h / 2) * CELL if along_x else (i + w / 2) * CELL
@@ -89,6 +89,8 @@ def self_test():
     assert not candidates(grid(water)), "water has none"
     small = [(1, [(0, 10, 0), (20, 10, 0), (20, 10, 8), (0, 10, 8)])]
     assert not candidates(grid(small)), "20 x 8 m is too small"
+    assert not candidates(grid(flat), length=60), "a 40 m square has no 60 m drive"
+    assert candidates(grid(slope), spread=5), "4 m over 40 m within a 5 m spread"
     print("find_spots self-test: ok")
 
 
@@ -98,11 +100,14 @@ def main():
     ap.add_argument("--map", default="?")
     ap.add_argument("--near", help="x,z: candidates nearest it first")
     ap.add_argument("--count", type=int, default=10)
+    ap.add_argument("--length", type=int, default=LENGTH, help="m along (a vehicle's drive: 150 or more)")
+    ap.add_argument("--width", type=int, default=WIDTH, help="m across")
+    ap.add_argument("--spread", type=float, default=SPREAD, help="m of height the ground may vary within")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
-    found = candidates(grid(polys(open(a.polys))))
+    found = candidates(grid(polys(open(a.polys))), a.length, a.width, a.spread)
     if a.near:
         nx, nz = map(float, a.near.split(","))
         found.sort(key=lambda c: math.hypot(c[0] - nx, c[2] - nz))

@@ -482,6 +482,19 @@ int main() {
     a = r.Tick(far);
     Check(a.kind == Action::kInput && a.input.move[1] == 0, "26 m along: standing");
   }
+  // In a seat the strip does not hold (a vehicle leaves 25 m in a second): driving 200 m along, still driving, and its
+  // samples all kept. throttle and brake: the game's concepts 0 and 2 (docs/input-concepts.md).
+  {
+    Course c = Parse("at flat\nstep drive hold=throttle move=0.5,0 seconds=10 measure=speed\nstep stop hold=brake seconds=1\n");
+    Check(c.steps[1].hold == kThrottle && c.steps[2].hold == kBrake, "throttle and brake");
+    Runner r(c, WakeSpots(), "Wake_Island");
+    Sample s = AtSpot(0);
+    s.vehicle = "Kurogane";
+    r.Tick(s);
+    for (int i = 1; i <= 60; ++i) s.t = i / 30.0, s.pos[2] = float(i) * 4.0f, r.Tick(s);  // 120 m/s: 240 m in 2 s
+    const Action a = r.Tick(s);
+    Check(a.kind == Action::kInput && a.input.move[0] == 0.5f && (a.input.buttons & kThrottle), "seated: no strip");
+  }
   // The runner: a step's samples end where it left the strip (sprint_turn's speed read 2.5 to 6.07 m/s in the reference
   // runs, by how long it stood at the edge).
   {
