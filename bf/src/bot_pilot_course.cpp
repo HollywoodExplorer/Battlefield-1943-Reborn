@@ -2,6 +2,7 @@
 #include "bot_pilot_course.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -100,6 +101,16 @@ void Humps(const std::vector<Sample>& s, std::vector<double>* tops, std::vector<
 }
 
 }  // namespace
+
+int KitOfPrimary(const std::string& held) {
+  static constexpr std::pair<const char*, int> kPrimaries[] = {{"thompson", 0}, {"nambu100", 0}, {"garand", 1},
+                                                               {"type5", 1},    {"m1903", 2},    {"k98", 2}};
+  std::string n = held;
+  for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
+  for (const auto& [name, kit] : kPrimaries)
+    if (n == name) return kit;
+  return -1;
+}
 
 bool ParseCourse(const std::string& text, Course* out, std::string* error) {
   Course c;
@@ -462,6 +473,8 @@ void Runner::Finish(const Step& st, const std::vector<Sample>& samples) {
 Action Runner::Tick(const Sample& s) {
   const bool died = last_alive_ && !s.alive;
   if (!last_alive_ && s.alive) life_kit_ = deploy_kit_, kit_asked_at_ = -1;  // a new life, deployed as last asked
+  // Its primary in hand tells the class it really has (a deploy that took another: run pilot-charges2-wake).
+  if (s.alive && KitOfPrimary(s.held) >= 0) life_kit_ = KitOfPrimary(s.held);
   last_alive_ = s.alive;
   if (s.alive) alive_at_ = s.t;
   while (index_ < course_.steps.size()) {

@@ -336,6 +336,26 @@ int main() {
     a = r.Tick(AtSpot(2));
     Check(a.kind == Action::kInput && a.step == 1, "the new life is kit 1's: the step runs");
   }
+  // A life deployed with another class than asked (run pilot-charges2-wake: the menu driver's A on the deploy screen
+  // made a Rifleman for a Scout course): its primary's name tells, and the runner asks a new life again.
+  {
+    Runner r(Parse("kit 2\nat flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    r.Tick(AtSpot(0));
+    Sample dead{};
+    dead.t = 1;
+    r.Tick(dead);
+    Sample s = AtSpot(2);
+    s.held = "Garand";
+    Action a = r.Tick(s);
+    Check(a.kind == Action::kRespawn && a.kit_change && a.kit == 2, "a Rifleman's Garand in a Scout's life: a new life");
+    Runner ok(Parse("kit 2\nat flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
+    ok.Tick(AtSpot(0));
+    ok.Tick(dead);
+    s.held = "K98";
+    Check(ok.Tick(s).kind == Action::kInput, "the Scout's own rifle (Japan's K98): the step runs");
+    Check(KitOfPrimary("thompson") == 0 && KitOfPrimary("Type5") == 1 && KitOfPrimary("M18_US") == -1,
+          "KitOfPrimary: each class's primary on both sides, any case; anything else -1");
+  }
   {
     Runner r(Parse("at flat\nstep a seconds=1\n"), WakeSpots(), "Wake_Island");
     Check(r.Tick(AtSpot(0)).kind == Action::kInput, "no kit asked: any life will do");

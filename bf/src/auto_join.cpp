@@ -108,6 +108,18 @@ void ShowGameMenu();
 void ShowPauseMenu();
 void PressBf(const std::vector<uint16_t>& presses);
 bool DevPadOn();  // dev_pad.cpp: the developer pad drives the controller (the bot pilot, a pad script)
+// A bot pilot deploys its soldier itself (dev_pad.cpp): the menu driver presses nothing on the deploy screen.
+static bool PilotDeploys() {
+#if defined(BF_DEV_TOOLS)
+  static const bool on = [] {
+    const char* v = std::getenv("BF_BOT_PILOT");
+    return v && *v;
+  }();
+  return on;
+#else
+  return false;
+#endif
+}
 bool OnlineBackendSwitchedLately();  // online_services.cpp: a backend switch in the last 20 s
 bool OnlineBackendReady();           // online_services.cpp: signed in again since the last switch
 bool GameDialogsOpen();              // below: one of the game's dialogs is up (its numDialogs)
@@ -250,6 +262,9 @@ uint16_t Step() {
     std::string presses = "a,a,a";
 #if defined(BF_DEV_TOOLS)
     if (const char* v = std::getenv("BF_SPAWN_PRESSES"); v && *v) presses = v;
+    // A bot pilot (BF_BOT_PILOT) deploys itself with its course's class (dev_pad.cpp): only Loading complete's A. The
+    // spawn screen's two deployed whatever class it showed meanwhile (run pilot-charges2-wake: a Rifleman for a Scout).
+    else if (PilotDeploys()) presses = "a";
 #endif
     for (size_t pos = 0, i = 0; pos <= presses.size(); ++i) {
       const size_t comma = std::min(presses.find(',', pos), presses.size());
@@ -289,7 +304,7 @@ uint16_t Step() {
       REXLOG_INFO("BF menu driver: in the world ({}): no more deploy screen presses for this level",
                   LocalOnFoot() ? "on foot" : "seated");
     }
-    if ((AutoTest() || EditorApp()) && !player_spawn && g.spawning && !g.exit_chosen && !spawned && g.script.empty() &&
+    if ((AutoTest() || EditorApp()) && !player_spawn && !PilotDeploys() && g.spawning && !g.exit_chosen && !spawned && g.script.empty() &&
         Since(g.spawn_at) > 8.0 && SpawnMouseActive() && retries < 10 && Since(retry_at) > 4.0) {
       retry_at = now, ++retries;
       g.script.push_back({0.2, kA});

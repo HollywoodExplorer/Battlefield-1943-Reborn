@@ -50,6 +50,9 @@ struct Course {
   std::vector<Step> steps;
 };
 bool ParseCourse(const std::string& text, Course* out, std::string* error);
+// The class a primary weapon's name belongs to (each class has one, a side's own: 0 Infantry Thompson or Nambu100,
+// 1 Rifleman Garand or Type5, 2 Scout m1903 or K98; any case), else -1.
+int KitOfPrimary(const std::string& held);
 
 struct Spot {
   std::string map, name;
