@@ -115,7 +115,7 @@ def main():
                     "follows a bot with its thoughts upper left (LB/RB: bot, Back: fly free); the bots' thoughts on PORT")
     ap.add_argument("--out", default="runs/pilot", help="where the run's user folder and logs go")
     ap.add_argument("--fps", default="", help="the client's frame rate: 30 to 240 in steps of 30, or unlimited (the "
-                    "menu's choices; default: the settings file's)")
+                    "menu's choices; default: 30 for a --course or --reference, else the settings file's)")
     ap.add_argument("--walk", type=float, default=-1, metavar="S", help="no pilot: the soldier strafes from S s after "
                     "joining (BF_WALK_TEST: speed, steps back and the largest step every 5 s)")
     ap.add_argument("--walk-stick", default="", help="with --walk: lx (strafe, default), ly (forward), rx (turn right: "
@@ -167,6 +167,8 @@ def main():
     (out / "user" / "bf1943-settings.txt").write_text(settings)
 
     maps = ["wake", "guadalcanal", "iwo", "coral"] if a.maps == "all" else a.maps.split(",")
+    if (a.course or a.reference) and not a.fps:  # the courses' baseline is the original game's 30/30
+        a.fps = "30"
     if a.reference and (a.rate != 30 or a.fps != "30"):
         print("--reference runs at --rate 30 --fps 30 (the original game's)", file=sys.stderr)
         return 2

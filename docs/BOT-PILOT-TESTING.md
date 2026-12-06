@@ -33,7 +33,7 @@ the course and quits when it's done.
 ```
 python3 tools/pilot_rounds.py \
   --build bf/out/build/mac-arm64-dev --game input/pkg --settings ~/pilot/muted-settings.txt \
-  --version 0.4.8.8 --rate 30 --fps 30 --maps wake --minutes 30 \
+  --version 0.4.8.8 --maps wake --minutes 30 \
   --course tools/pilot_courses/quick.course --out runs/quick-wake
 ```
 
@@ -43,8 +43,8 @@ The quick course takes about two minutes. When it finishes you'll see a line lik
 BF pilot test: course done (12 ok, 0 failed, 0 skipped)
 ```
 
-To test another rate, run the same course with a different `--rate` or `--fps` and check it against the reference
-(see Checking against the reference below):
+Leave out `--rate` and `--fps` and you get 30/30. To test another rate, run the same course with a different
+`--rate` or `--fps` and check it against the reference (see Checking against the reference below):
 
 ```
 python3 tools/pilot_rounds.py \
@@ -60,8 +60,8 @@ The options you'll use most:
 |---|---|
 | `--course` | the course file to run |
 | `--maps` | `wake`, `guadalcanal`, `iwo`, `coral`, `all`, or `custom:<map>` for a custom map |
-| `--rate` | the match's tick rate. 30 is the baseline, anything else is what you're testing |
-| `--fps` | the client's frame rate, 30 to 240 in steps of 30, or unlimited. 30 is the baseline |
+| `--rate` | the match's tick rate. Defaults to 30, the baseline |
+| `--fps` | the client's frame rate, 30 to 240 in steps of 30, or unlimited. Defaults to 30 for courses |
 | `--minutes` | the round's time limit. Give it plenty, the run ends when the course does |
 | `--out` | where the run's user folder, game log and results go |
 | `--spots` | a different spots file (the default is `tools/pilot_courses/spots.txt`) |
@@ -275,7 +275,7 @@ screenshot 4 seconds into step 14:
 ```
 BF_PILOT_TIMER_SCAN=13 BF_PILOT_HEAT_SCAN=14,15 BF_PILOT_SHOTS=14:4 python3 tools/pilot_rounds.py \
   --build bf/out/build/mac-arm64-dev --game input/pkg --settings ~/pilot/range-settings.txt \
-  --version 0.4.8.8 --rate 30 --fps 30 --maps custom:pilot_range --minutes 30 \
+  --version 0.4.8.8 --maps custom:pilot_range --minutes 30 \
   --course tools/pilot_courses/tank_range.course --out runs/tank-range
 ```
 
