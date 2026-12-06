@@ -8,7 +8,8 @@
 //   survey          walk 25 m along the heading: the ground's height within 0.2 m and 20 m covered, else the spot's
 //                   steps are skipped
 //   step <name> [move=<strafe>,<forward>] [look=<x>,<y>] [hold=<buttons>] [press=<buttons>/<s>] [seconds=<s>]
-//               [release_after=<s>] [crouch=1] [death=expected] [until=held] [measure=<metric>,...]
+//               [release_after=<s>] [crouch=1] [death=expected] [until=held] [tap=<s>]
+//               [measure=<metric>,...]
 // until=held ends the step once the weapon in hand changes: a switch pressed over and over (a weapon's wait for its
 // timer) stops at the first that works, so the next step knows what is in hand.
 // Buttons (joined by +, the game's actions): jump crouch sprint reload fire ads melee next_weapon previous_weapon
@@ -40,6 +41,7 @@ struct Step {
   float look[2]{};         // the right stick as is (x, y)
   uint16_t hold = 0, press = 0;
   float press_every = 0, seconds = 0, release_after = 0;
+  float tap = 0;  // tap=<s>: each press held this long (0: kPress, 0.2 s), shorter than press's period
   bool crouch = false, death_expected = false;
   bool until_held = false;  // until=held: the step ends once the weapon in hand changes (a wait for a weapon)
   int kit = -1;  // the class its life is deployed with (the course's last `kit` line: the deploy screen's selectKit); -1 any

@@ -155,6 +155,8 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
         std::string bad;
         if (key == "move" || key == "look") {
           if (!pair(key == "move" ? st.move : st.look)) return fail("bad numbers in '" + w + "'");
+        } else if (key == "tap") {
+          if (!Number(v, &st.tap) || st.tap <= 0) return fail("bad number in '" + w + "'");
         } else if (key == "seconds" || key == "release_after") {
           if (!Number(v, key == "seconds" ? &st.seconds : &st.release_after)) return fail("bad number in '" + w + "'");
         } else if (key == "hold") {
@@ -184,6 +186,8 @@ bool ParseCourse(const std::string& text, Course* out, std::string* error) {
           return fail("unknown key '" + key + "'");
         }
       }
+      if (st.tap > 0 && st.press_every > 0 && st.tap >= st.press_every)
+        return fail("tap must be shorter than the press's period");
     } else {
       return fail("unknown line '" + verb + "'");
     }
@@ -602,7 +606,8 @@ Action Runner::Tick(const Sample& s) {
     // stand cancelled the sprint (run pilot-ads-crouch2: 4.48 m/s); and before 0.4.8.8 both sticks' clicks together
     // opened the graphics panel, which kept the pad.
     if (!st.crouch && s.crouched) a.input.buttons &= uint16_t(~kSprint);
-    if (st.press && std::fmod(t, st.press_every) < kPress) a.input.buttons |= st.press;
+    // 1 ms over: press_every is a float, and a tick on a period (3 ticks of 1/30 s for 0.1 s) fell just short of it.
+    if (st.press && std::fmod(t + 1e-3, st.press_every) < (st.tap > 0 ? st.tap : kPress) + 1e-3) a.input.buttons |= st.press;
     // The pose is a toggle: pressed while the soldier's differs from the step's, 0.6 s apart for the game to show it.
     // A sprint stands the soldier up, so a crouched sprint's press is at its start only.
     if (s.t - crouch_at_ < kPress) {

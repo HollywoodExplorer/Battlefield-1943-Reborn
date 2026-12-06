@@ -233,6 +233,170 @@ void PilotAmmoScan(uint16_t buttons, int step) {
   REXLOG_INFO("BF pilot magazine (hooked): step {}:{}", step, mags);
 }
 
+struct TimerCandidate {
+  uint32_t at;
+  bool is_float;
+  float first, last;
+  float ran;  // seconds since the first poll (-1 before it)
+};
+
+// A timer kept as the time it ends (the clock compared with it, nothing counting down: run pilot-timers2-wake found
+// no countdown ending as the launcher came back): at a scanned step's end (the weapon back in hand), each clock the
+// scan saw running (a float at 1/s) gives a window, its value now less up to 0.4 s (the
+// course presses the switch every 0.3 s), and every place in guest memory (each once) whose value lies in one is
+// counted, not round (a multiple of 0.05); one matched at an earlier sweep too is logged with the steps: "BF pilot
+// deadline: step N <addr> <value> (clock <addr> <value>), matched at steps A B". The same place at both of a weapon's
+// waits is its timer's end.
+void DeadlineSweep(const uint8_t* base, int step, const std::vector<TimerCandidate>& running) {
+  struct Clock {
+    uint32_t at;
+    bool is_float;
+    double lo, hi, now;
+  };
+  std::vector<Clock> clocks;
+  for (const TimerCandidate& c : running) {
+    if (c.ran < 1.0f) continue;
+    const double r = (c.last - c.first) / c.ran;
+    if (!c.is_float || std::abs(r - 1.0) >= 0.05) continue;  // seconds (ticks' and ms' windows matched 263135 places)
+    if (std::any_of(clocks.begin(), clocks.end(), [&](const Clock& k) {
+          return k.is_float == c.is_float && std::abs(k.now - c.last) < 1e-3;
+        }))
+      continue;  // the same clock's copies
+    clocks.push_back({c.at, c.is_float, c.last - 0.4 * r, c.last + 0.05 * r, c.last});
+  }
+  if (clocks.empty()) return;
+  static std::map<uint32_t, std::vector<int>> found;  // across the sweeps: the steps each place matched at
+  std::vector<bool> seen(1u << 27);
+  int matched = 0, repeated = 0;
+  DevScanGuestRanges(base, [&](uint64_t s, uint64_t e) {
+    for (uint64_t a = s; a + 4 <= e; a += 4) {
+      if (a >= 0xA0000000u) {
+        const uint32_t phys = (uint32_t(a) & 0x1FFFFFFF) >> 2;
+        if (seen[phys]) continue;
+        seen[phys] = true;
+      }
+      const uint8_t* p = base + a;
+      const uint32_t w = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+      float f;
+      std::memcpy(&f, &w, 4);
+      const double v = double(f);
+      if (!std::isfinite(v) || v * 20 == std::floor(v * 20)) continue;  // round numbers: constants, not v + 9.13 s
+      for (const Clock& k : clocks) {
+        if (!(v >= k.lo && v <= k.hi) || uint32_t(a) == k.at || v == k.now) continue;  // not the clock's copies
+        auto& steps = found[uint32_t(a)];
+        steps.push_back(step);
+        ++matched;
+        if (steps.size() >= 2) {
+          ++repeated;
+          std::string at;
+          for (int n : steps) at += fmt::format(" {}", n);
+          REXLOG_INFO("BF pilot deadline: step {} {:08X} {:.3f} (clock {:08X} {:.3f}), matched at steps{}", step,
+                      uint32_t(a), v, k.at, k.now, at);
+        }
+        break;
+      }
+    }
+  });
+  REXLOG_INFO("BF pilot deadline: step {}: {} clocks, {} places, {} matched before", step, clocks.size(), matched,
+              repeated);
+}
+
+// BF_PILOT_TIMER_SCAN=<step>,... (the player's game): where a put-away weapon's timer lives (the held weapon's run at
+// its state's +0x130/+0x134; a launcher's, emptied and swapped away, does not). At each listed step's start, every
+// place in guest memory (each once, not its mirrors) holding a normal float from 0 to 100000 or a word from 1 to 2^30
+// is a candidate. The first poll after drops each that has not moved; every 0.25 s after, one that stops, turns back,
+// or moves at under 0.4 or over 2.5 times its average rate (a counter in ticks or a fill in percent steps unevenly)
+// is dropped. One that ran for a second is logged when it ends, or at the step's end: "BF pilot timer: step N <addr>
+// f|w from <v0> to <v1> at <r>/s for <s> s".
+void PilotTimerScan(int step) {
+  static const std::vector<int> steps = [] {
+    std::vector<int> out;
+    for (const char* p = std::getenv("BF_PILOT_TIMER_SCAN"); p && *p;) {
+      char* end = nullptr;
+      const long n = std::strtol(p, &end, 10);
+      if (end == p) break;
+      out.push_back(int(n));
+      p = *end == ',' ? end + 1 : end;
+    }
+    return out;
+  }();
+  if (steps.empty()) return;
+  static std::vector<TimerCandidate> cands;
+  static int last_step = -1;
+  static auto last_at = std::chrono::steady_clock::now();
+  auto* ks = rex::system::kernel_state();
+  const uint8_t* base = ks && ks->memory() ? ks->memory()->virtual_membase() : nullptr;
+  if (!base) return;
+  const auto word = [&](uint32_t a) {
+    const uint8_t* p = base + a;
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+  };
+  const auto read = [&](uint32_t a, bool is_float) -> float {
+    const uint32_t w = word(a);
+    if (!is_float) return float(w);
+    float f;
+    std::memcpy(&f, &w, 4);
+    return std::isfinite(f) ? f : -1.0f;
+  };
+  const auto log = [&](int at_step, const TimerCandidate& c, const char* tail) {
+    if (c.ran < 1.0f) return;
+    REXLOG_INFO("BF pilot timer: step {} {:08X} {} from {:.3f} to {:.3f} at {:.3f}/s for {:.2f} s{}", at_step, c.at,
+                c.is_float ? 'f' : 'w', c.first, c.last, (c.last - c.first) / c.ran, c.ran, tail);
+  };
+  const auto now = std::chrono::steady_clock::now();
+  if (step != last_step) {
+    for (const TimerCandidate& c : cands) log(last_step, c, " (running)");
+    DeadlineSweep(base, last_step, cands);
+    last_step = step;
+    cands.clear();
+    cands.shrink_to_fit();
+    if (std::find(steps.begin(), steps.end(), step) == steps.end()) return;
+    std::vector<bool> seen(1u << 27);  // physical words: the views at 0xA/0xC/0xE... mirror the same memory
+    DevScanGuestRanges(base, [&](uint64_t s, uint64_t e) {
+      for (uint64_t a = s; a + 4 <= e; a += 4) {
+        if (a >= 0xA0000000u) {  // only the physical views mirror each other
+          const uint32_t phys = (uint32_t(a) & 0x1FFFFFFF) >> 2;
+          if (seen[phys]) continue;
+          seen[phys] = true;
+        }
+        const uint32_t w = word(uint32_t(a));
+        const uint32_t exp = (w >> 23) & 0xFF;
+        float f;
+        std::memcpy(&f, &w, 4);
+        if (exp != 0 && exp != 0xFF && f > 0 && f <= 100000) cands.push_back({uint32_t(a), true, f, f, -1});
+        else if (w >= 1 && w <= (1u << 30)) cands.push_back({uint32_t(a), false, float(w), float(w), -1});
+      }
+    });
+    last_at = std::chrono::steady_clock::now();
+    std::string states;
+    for (const auto& [obj, count] : PilotMagazines(base)) states += fmt::format(" {:08X}", obj);
+    REXLOG_INFO("BF pilot timer scan: step {}: {} candidates (weapon states:{})", step, cands.size(), states);
+    return;
+  }
+  const float dt = std::chrono::duration<float>(now - last_at).count();
+  if (cands.empty() || dt < 0.25f) return;
+  last_at = now;
+  std::erase_if(cands, [&](TimerCandidate& c) {
+    const float v = read(c.at, c.is_float);
+    if (c.ran < 0) {  // the first poll: a baseline for those that moved
+      if (v == c.last || v < 0) return true;
+      c.first = c.last = v, c.ran = 0;
+      return false;
+    }
+    const float step_rate = (v - c.last) / dt;
+    const float avg = c.ran > 0 ? (c.last - c.first) / c.ran : step_rate;
+    const bool steady = v >= 0 && step_rate != 0 && (step_rate > 0) == (avg > 0) &&
+                        (c.ran < 0.5f || (std::abs(step_rate) >= 0.4f * std::abs(avg) &&
+                                          std::abs(step_rate) <= 2.5f * std::abs(avg)));
+    if (steady) {
+      c.ran += dt, c.last = v;
+      return false;
+    }
+    log(step, c, "");
+    return true;
+  });
+}
+
 struct Press {
   double at;
   uint32_t buttons;  // XInput button bits, plus 0x10000 left trigger, 0x20000 right trigger, 0x3C0000 left stick
@@ -504,6 +668,7 @@ class DevPadDriver final : public rex::hid::IInputDriver {
         }
       }
       PilotAmmoScan(plan_.buttons, plan_.step);
+      PilotTimerScan(plan_.step);
       for (const auto& [bit, c] : kConceptOf)
         if (plan_.buttons & bit) PressConcept(state, c);
       SpareSticksChord(state);

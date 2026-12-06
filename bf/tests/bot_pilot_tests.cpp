@@ -438,6 +438,17 @@ int main() {
     Action a = r.Tick(s);
     Check(a.kind == Action::kInput && a.input.look[0] >= 0.3f, "0.14 rad off: turned at least as hard as 0.3 rad");
   }
+  // tap=<s>: how long each press is held (0.2 s by default), so a semi-automatic can be tapped faster than every 0.3 s
+  // (run pilot-weapons4-wake: the Garand's 0.30 s between shots was the course's).
+  {
+    Runner r(Parse("at flat\nstep t press=fire/0.1 tap=0.04 seconds=1\n"), WakeSpots(), "Wake_Island");
+    Check(r.Tick(AtSpot(0)).input.buttons & kFire, "tap=0.04: pressed at t=0");
+    Check(!(r.Tick(AtSpot(1.0 / 15)).input.buttons & kFire), "tap=0.04: released two ticks on");
+    Check(r.Tick(AtSpot(0.1)).input.buttons & kFire, "tap=0.04: pressed again at t=0.1");
+    Course c;
+    std::string e;
+    Check(!ParseCourse("step a press=fire/0.1 tap=0.2\n", &c, &e), "tap no shorter than the press's period: refused");
+  }
   // The runner: a press every 1.5 s, held 0.2 s. The pose by the soldier's (Sample::crouched): crouch pressed while it
   // differs from the step's, 0.6 s apart (a toggle; walking back to a spot sprints, which stands it up).
   {
