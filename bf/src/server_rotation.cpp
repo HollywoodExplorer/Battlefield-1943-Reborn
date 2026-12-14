@@ -43,6 +43,12 @@
 #include <rex/system/kernel_state.h>
 
 #include "sim_clock.h"
+#include "xmas_boss.h"
+#include "xmas_coral.h"
+#include "xmas_presents.h"
+#include "ctf.h"
+#include "xmas_frozen.h"
+#include "xmas_frozen_shared.h"
 #include "rotation_deck.h"
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -156,6 +162,11 @@ const char* TimeTitle(const std::string& time) {
 std::string TitleOf(const std::string& level) {
   for (const Map& m : kMaps) {
     if (level == m.level) return m.title;
+  }
+  // Wake Island Frozen is Wake Island to the bots' data, the map art and the browser (xmas_frozen.cpp).
+  if (std::string lower = level; true) {
+    for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (lower == "levels/wake_island_frozen") return bf1943::frozen::kTitle;  // (frozen::kLevel)
   }
   if (level.size() > 14 && (level.rfind("Levels/Custom_", 0) == 0 || level.rfind("levels/custom_", 0) == 0)) {
     std::string folder = level.substr(7);
@@ -358,6 +369,12 @@ void NoteLevelChange();  // modern_mode.cpp: the new level's data gets the serve
 void TeamBalanceRoundOver();    // team_balance.cpp: nothing moves between a round's end and the next level
 void TeamBalanceLevelChange();  // team_balance.cpp: a new level, a new round
 void TeamBalanceTick(PPCContext& ctx, uint8_t* base);  // team_balance.cpp: once a second
+namespace squads {
+void ServerTick(PPCContext& ctx, uint8_t* base);  // squads.cpp: the players' squad requests
+}
+namespace ctf {
+void ServerTick(PPCContext& ctx, uint8_t* base);  // ctf.cpp: Capture the Flag's rules (D322)
+}
 void BotsLevelChange();                               // bots.cpp: the old level's spawn points and bots gone
 void SimLevelEnd();                                   // below: a simulation server's clock between levels
 void BotsTick(PPCContext& ctx, uint8_t* base);        // bots.cpp: every tick
@@ -399,6 +416,9 @@ REX_HOOK_RAW(sub_82413900) {
   if (!REXCVAR_GET(server)) return;
   bf1943::TeamBalanceRoundOver();
   bf1943::MatchRulesRoundOver();
+  bf1943::xmas_boss::RoundOver();
+  bf1943::xmas_coral::RoundOver();
+  bf1943::xmas_presents::RoundOver();
   std::lock_guard lock(g.mutex);
   Parse();
   // One map: the same one again (else the server stayed on the end of round screen).
@@ -434,7 +454,7 @@ REX_HOOK_RAW(sub_823F7168) {
     Parse();
     const auto now = GameClock::now();
     if (g.pending && !g.levels.empty()) {
-      next = NextLevelLocked();
+      next = bf1943::frozen::LevelFor(NextLevelLocked());  // Wake Island Frozen in Wake Island's place when it is on
       if (now < g.due) {
         REXLOG_INFO("BF rotation: the game restarts {} after the round's end (lr {:08X}): held, {} in {:.0f} s",
                     asked.empty() ? "its level" : TitleOf(asked), uint32_t(ctx.lr), TitleOf(next),
@@ -453,6 +473,8 @@ REX_HOOK_RAW(sub_823F7168) {
   if (!name) {
     REXLOG_INFO("BF rotation: the game changes the level to {} (lr {:08X})", asked.empty() ? "its own" : asked,
                 uint32_t(ctx.lr));
+    bf1943::xmas_presents::LevelChange();  // before the unload (run p3's "*** STOP")
+    bf1943::ctf::LevelChange();
     bf1943::TeamBalanceLevelChange();
     bf1943::BotsLevelChange();
     bf1943::SimLevelEnd();
@@ -469,6 +491,8 @@ REX_HOOK_RAW(sub_823F7168) {
   }
   REXLOG_INFO("BF rotation: the game restarts {} after the round's end (lr {:08X}): {} ({}) instead",
               asked.empty() ? "its level" : TitleOf(asked), uint32_t(ctx.lr), TitleOf(next), next);
+  bf1943::xmas_presents::LevelChange();
+  bf1943::ctf::LevelChange();
   PPCContext call = ctx;
   call.r3.u64 = name;
   __imp__sub_823F7168(call, base);
@@ -1245,10 +1269,15 @@ REX_HOOK_RAW(sub_824123F0) {
   }
 #endif
   bf1943::BotsTick(ctx, base);  // bots.cpp: the bots made, spawned and driven
+  bf1943::squads::ServerTick(ctx, base);  // squads.cpp: the players' squad requests (docs/SQUADS.md)
+  bf1943::ctf::ServerTick(ctx, base);  // ctf.cpp: Capture the Flag (D322), on a server that plays it
 #if defined(BF_DEV_TOOLS)
   bf1943::BenchExplodeTick(ctx, base);  // bench_explode.cpp: BF_BENCH_EXPLODE (tools/bench)
 #endif
   bf1943::MatchRulesTick(ctx, base);  // match_rules.cpp: a round's time limit
+  bf1943::xmas_boss::ServerTick(ctx, base);  // xmas_boss.cpp: the Christmas boss mode (the event server's)
+  bf1943::xmas_coral::ServerTick(ctx, base);  // xmas_coral.cpp: Santa's Air Raid (the event server's)
+  bf1943::xmas_presents::ServerTick(ctx, base);  // xmas_presents.cpp: Present Run (the event server's)
   EditorReload(ctx, base);
   std::string next;
   {
@@ -1300,7 +1329,7 @@ REX_HOOK_RAW(sub_824123F0) {
     }
 #endif
     if (!g.pending || now < g.due) return;
-    next = NextLevelLocked();
+    next = bf1943::frozen::LevelFor(NextLevelLocked());  // Wake Island Frozen in Wake Island's place when it is on
   }
   // The name first: the game's own restart was held, so without this change the server would stay on the end of
   // round screen (no guest memory: tried again on the next tick).
